@@ -15,6 +15,7 @@ use std::collections::HashMap;
 use serde_json::{Value, json};
 
 use crate::dxf::{Drawing, Point, Shape, Style};
+use crate::features::{Cut, Kind};
 use crate::geom::{self, Extent};
 use crate::views::{Layout, Role, View};
 
@@ -27,11 +28,13 @@ pub struct Built {
     pub sketched: Vec<Role>,
     /// Whether the sketches were extruded into a solid.
     pub solid: bool,
+    /// How many of the cuts were made.
+    pub cuts: usize,
 }
 
-/// The design for a drawing's views. `solid` false gives the sketches only. `scale` turns
-/// drawing units into millimetres.
-pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: bool) -> Built {
+/// The design for a drawing's views, with `cuts` cut from the solid. `solid` false gives the
+/// sketches only. `scale` turns drawing units into millimetres.
+pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: bool, cuts: &[Cut]) -> Built {
     let [x, y, z] = layout.part_size();
     let mut features = Vec::new();
     let mut next_id = 1u32;
@@ -54,7 +57,7 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
             "id": sketch_id,
             "name": format!("{} view", capitalised(role.name())),
             "plane": {"name": plane, "type": "origin"},
-            "sketch": sketch(drawing, view, role, scale),
+            "sketch": sketch(drawing, &view.entities, view, role, scale, false),
             "suppressed": false,
             "type": "sketch",
         }));
@@ -83,6 +86,59 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
     }
 
     let solid = extrudes >= 2;
+    let mut made = 0;
+    if solid {
+        let mut counts: HashMap<&str, u32> = HashMap::new();
+        for cut in cuts {
+            let Some(view) = layout.view(cut.role) else { continue };
+            let plane = match cut.role {
+                Role::Front => "XZ",
+                Role::Top | Role::Bottom => "XY",
+                Role::Right | Role::Left => "YZ",
+                Role::Other => continue,
+            };
+            let what = match cut.kind {
+                Kind::Hole { .. } => "Hole",
+                Kind::Pocket { .. } => "Pocket",
+                Kind::Cutout { .. } => "Cutout",
+            };
+            let n = counts.entry(what).or_insert(0);
+            *n += 1;
+            let label = format!("{what} {n}");
+            let sketch_id = next_id;
+            features.push(json!({
+                "id": sketch_id,
+                "name": format!("{label} sketch"),
+                "plane": {"name": plane, "type": "origin"},
+                "sketch": sketch(drawing, &cut.entities, view, cut.role, scale, true),
+                "suppressed": false,
+                "type": "sketch",
+            }));
+            extrudes += 1;
+            let mut extent = json!({"convention": "total_distance", "direction": "positive", "distance": number((cut.depth[1] - cut.depth[0]) * scale)});
+            let mut params = vec![format!("d{extrudes}")];
+            // A cut that starts inside the part starts this far along the plane's normal; the
+            // offset is a parameter of its own.
+            if cut.depth[0] * scale > 1e-6 {
+                extent["start_offset"] = json!(number(cut.depth[0] * scale));
+                extrudes += 1;
+                params.push(format!("d{extrudes}"));
+            }
+            features.push(json!({
+                "extent": extent,
+                "id": sketch_id + 1,
+                "name": label,
+                "operation": "cut",
+                "param_names": params,
+                "profiles": {"type": "all"},
+                "sketch": sketch_id,
+                "suppressed": false,
+                "type": "extrude",
+            }));
+            next_id += 2;
+            made += 1;
+        }
+    }
     let design = json!({
         "features": features,
         "format": FORMAT,
@@ -93,7 +149,7 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
         "reserved_body_names": if extrudes > 0 { json!([body_name(name)]) } else { json!([]) },
         "units": "mm",
     });
-    Built { design, sketched, solid }
+    Built { design, sketched, solid, cuts: made }
 }
 
 fn body_name(_file: &str) -> String {
@@ -145,14 +201,15 @@ impl Placement {
     }
 }
 
-/// One view's entities as a sketch: visible edges as curves, hidden and centre lines as
-/// construction geometry, which is shown but takes no part in profiles.
-fn sketch(drawing: &Drawing, view: &View, role: Role, scale: f64) -> Value {
+/// Entities of a view as a sketch: visible edges as curves, hidden and centre lines as
+/// construction geometry, which is shown but takes no part in profiles. `all_curves` makes every
+/// entity a curve, for a cut's loop.
+fn sketch(drawing: &Drawing, entities: &[usize], view: &View, role: Role, scale: f64, all_curves: bool) -> Value {
     let placement = Placement { extent: view.extent, role, scale };
     let mut s = Sketch::new();
-    for &i in &view.entities {
+    for &i in entities {
         let entity = &drawing.entities[i];
-        let construction = entity.style != Style::Solid;
+        let construction = !all_curves && entity.style != Style::Solid;
         match &entity.shape {
             Shape::Line { a, b } => s.line(placement.place(*a), placement.place(*b), construction),
             Shape::Circle { centre, radius } => s.circle(placement.place(*centre), radius * scale, construction),
@@ -272,7 +329,8 @@ mod tests {
         let path = format!("{}/tests/drawings/{name}", env!("CARGO_MANIFEST_DIR"));
         let d = dxf::read(&std::fs::read(path).unwrap()).unwrap();
         let l = views::find(&d, None);
-        build(name.trim_end_matches(".dxf"), &d, &l, 1.0, true)
+        let cuts = crate::features::find(&d, &l).cuts;
+        build(name.trim_end_matches(".dxf"), &d, &l, 1.0, true, &cuts)
     }
 
     fn extrudes(b: &Built) -> Vec<(String, String, String)> {

@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 
 use crate::design::Built;
 use crate::dxf::{Drawing, Point, Shape, Style, Units};
+use crate::features::{Found, Kind};
 use crate::geom;
 use crate::views::{Layout, Role, Source};
 
@@ -112,7 +113,17 @@ impl Report {
 
     /// The import report SolidCraft shows: a one-line summary, one item per finding (the window
     /// groups them by title, worst first), and what the plugin read, under Details.
-    pub fn loss_report(&self, file: &str, drawing: &Drawing, layout: &Layout, built: &Built, problem: Option<&str>) -> Value {
+    #[allow(clippy::too_many_arguments)]
+    pub fn loss_report(
+        &self,
+        file: &str,
+        drawing: &Drawing,
+        layout: &Layout,
+        built: &Built,
+        found: &Found,
+        problem: Option<&str>,
+        cut_problem: Option<&str>,
+    ) -> Value {
         let names: Vec<&str> = built.sketched.iter().map(|r| r.name()).collect();
         let how = match layout.source {
             Source::Setting => "as chosen",
@@ -120,8 +131,18 @@ impl Report {
             Source::Layout => "from the layout",
             Source::Assumed => "assumed",
         };
+        let holes = found.cuts.iter().filter(|c| matches!(c.kind, Kind::Hole { .. })).count();
+        let pockets = found.cuts.len() - holes;
+        let mut cut = Vec::new();
+        if holes > 0 {
+            cut.push(plural(holes, "hole"));
+        }
+        if pockets > 0 {
+            cut.push(plural(pockets, "pocket"));
+        }
+        let cut_text = if built.cuts > 0 { format!(" and cut {}", cut.join(" and ")) } else { String::new() };
         let summary = if built.solid {
-            format!("Made the part from its {} views ({}, {how}).", list(&names), layout.projection.name())
+            format!("Made the part from its {} views{cut_text} ({}, {how}).", list(&names), layout.projection.name())
         } else if problem.is_some() {
             "Could not make a solid from the views, so they are in the design as sketches.".to_string()
         } else if !names.is_empty() {
@@ -136,6 +157,9 @@ impl Report {
         };
         if let Some(why) = problem {
             item("degraded", "No solid made", file.into(), format!("Extruding and intersecting the views failed: {why}"), "no-solid");
+        }
+        if let Some(why) = cut_problem {
+            item("degraded", "Holes and pockets not cut", file.into(), format!("Cutting them broke the solid ({why}), so it is left whole. Their sketches are not in the design."), "cuts-failed");
         }
         if let Some((plan, side)) = layout.mismatch() {
             item("degraded", "Views disagree", file.into(), format!("The plan and side views show different depths: {} and {}.", self.size(&[plan]), self.size(&[side])), "depth-mismatch");
@@ -170,9 +194,25 @@ impl Report {
         if !layout.border.is_empty() {
             item("info", "Border set aside", file.into(), "The border and title block are not part of the part.".into(), "border");
         }
-        let hidden = layout.views.iter().any(|v| v.role != Role::Other && v.entities.iter().any(|&i| drawing.entities[i].style == Style::Hidden));
-        if built.solid && hidden {
-            item("info", "Holes and pockets not cut yet", file.into(), "The solid follows each view's outline. Hidden lines are in the sketches as construction lines; cutting from them comes later.".into(), "features-not-cut");
+        if built.cuts > 0 {
+            let mut counts: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+            for c in &found.cuts {
+                let (what, shape) = match c.kind {
+                    Kind::Hole { diameter } => ("Hole", format!("{} diameter", self.size(&[diameter]))),
+                    Kind::Pocket { width, length } => ("Pocket", format!("{} pocket", self.size(&[width, length]))),
+                    Kind::Cutout { width, length } => ("Cutout", format!("cutout in a {} box", self.size(&[width, length]))),
+                };
+                let n = counts.entry(what).or_insert(0);
+                *n += 1;
+                let depth = if c.through { "through".to_string() } else { format!("{} deep", self.size(&[c.depth[1] - c.depth[0]])) };
+                item("info", "Holes and pockets cut", format!("{what} {n}"), format!("{shape}, {depth}, from the {} view.", c.role.name()), "cut");
+            }
+        }
+        if found.unsure > 0 {
+            item("info", "Shapes not cut", file.into(), format!("{} inside the views have nothing in the other views showing how deep they go, so they were not cut.", plural(found.unsure, "closed shape")), "cut-unsure");
+        }
+        if built.solid && found.unused_hidden > 0 {
+            item("info", "Hidden lines not used", file.into(), format!("{} show edges behind the part, or features not recognised yet. They are in the sketches as construction lines.", plural(found.unused_hidden, "hidden line")), "hidden-not-used");
         }
         if !self.dimensions.is_empty() {
             item("info", "Dimensions not applied yet", file.into(), format!("Sizes come from how the drawing is drawn. Its {} are listed under Details.", plural(self.dimensions.len(), "dimension")), "dimensions-not-applied");

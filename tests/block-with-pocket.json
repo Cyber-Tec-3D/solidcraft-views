@@ -1,17 +1,17 @@
 {
   "entry": "drawing",
-  "description": "The block's three views make an 80 x 50 x 30 block; its pocket is not cut yet.",
+  "description": "The block's three views make an 80 x 50 x 30 block with its 40 x 20 pocket cut 10 deep from the top.",
   "file": "drawings/block-with-pocket.dxf",
   "expect": {
     "model": {
       "body_count": 1,
       "total": {
-        "volume_mm3": 120000
+        "volume_mm3": 112000
       }
     },
     "reply": {
       "loss_report": {
-        "summary": "Made the part from its front, top and right views (third-angle, from the layout)."
+        "summary": "Made the part from its front, top and right views and cut 1 pocket (third-angle, from the layout)."
       }
     }
   }

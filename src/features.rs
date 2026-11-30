@@ -1,0 +1,383 @@
+//! Finds the holes and pockets a drawing shows, to cut from the solid the views make.
+//!
+//! A closed loop inside a view's outline (a circle, a closed polyline, or lines and arcs that
+//! close up) is the end of something cut into the part along the view's line of sight. The other
+//! views say how deep: a hole drawn as a circle in the top view shows in the front view as two
+//! hidden lines, one at each side of the circle, running as deep as the hole goes. Hidden lines
+//! at both sides give the depth. A circle with no lines at its sides in any other view is taken
+//! as a hole straight through. Visible lines at its sides mean something standing up from the
+//! part, such as a boss, which the views' outlines already make; nothing is cut for it.
+
+use std::collections::HashMap;
+
+use crate::dxf::{Drawing, Point, Shape, Style};
+use crate::geom::{self, Extent};
+use crate::views::{Layout, Role, View};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Axis {
+    X,
+    Y,
+    Z,
+}
+
+impl Axis {
+    fn index(self) -> usize {
+        match self {
+            Axis::X => 0,
+            Axis::Y => 1,
+            Axis::Z => 2,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Kind {
+    Hole { diameter: f64 },
+    Pocket { width: f64, length: f64 },
+    /// Any other closed shape, by the size of its box.
+    Cutout { width: f64, length: f64 },
+}
+
+#[derive(Clone, Debug)]
+pub struct Cut {
+    /// The view the loop is drawn in; the cut runs along its line of sight.
+    pub role: Role,
+    /// The loop's entities.
+    pub entities: Vec<usize>,
+    pub kind: Kind,
+    /// Where the cut starts and ends along the line of sight, in drawing units from the part's
+    /// lowest side.
+    pub depth: [f64; 2],
+    /// Whether it runs right through the part.
+    pub through: bool,
+}
+
+pub struct Found {
+    pub cuts: Vec<Cut>,
+    /// Hidden lines, in the views used, that no cut accounts for.
+    pub unused_hidden: usize,
+    /// Loops inside a view that were left alone because nothing showed how deep they go.
+    pub unsure: usize,
+}
+
+/// The two world axes a view shows, across and up, and the one it looks along.
+pub fn axes(role: Role) -> Option<([Axis; 2], Axis)> {
+    match role {
+        Role::Front => Some(([Axis::X, Axis::Z], Axis::Y)),
+        Role::Top | Role::Bottom => Some(([Axis::X, Axis::Y], Axis::Z)),
+        Role::Right | Role::Left => Some(([Axis::Y, Axis::Z], Axis::X)),
+        Role::Other => None,
+    }
+}
+
+/// Where a point of a view is on the part, along the two axes the view shows, measured from the
+/// part's lowest corner.
+fn world(view: &View, p: Point) -> [f64; 2] {
+    let [lo, hi] = view.extent;
+    match view.role {
+        Role::Bottom => [p[0] - lo[0], hi[1] - p[1]],
+        Role::Left => [hi[0] - p[0], p[1] - lo[1]],
+        _ => [p[0] - lo[0], p[1] - lo[1]],
+    }
+}
+
+pub fn find(drawing: &Drawing, layout: &Layout) -> Found {
+    let size = layout.part_size();
+    let biggest = size.iter().flatten().fold(0.0f64, |a, b| a.max(*b));
+    let tol = biggest * 1e-3 + 1e-6;
+    let used: Vec<&View> = layout.views.iter().filter(|v| v.role != Role::Other).collect();
+
+    let mut cuts = Vec::new();
+    let mut explained: Vec<usize> = Vec::new();
+    let mut unsure = 0;
+    for view in &used {
+        let Some((shown, along)) = axes(view.role) else { continue };
+        for (entities, kind, extent) in loops(drawing, view, tol) {
+            // The loop's range on each axis the view shows.
+            let [a, b] = [world(view, extent[0]), world(view, extent[1])];
+            let ranges = [[a[0].min(b[0]), a[0].max(b[0])], [a[1].min(b[1]), a[1].max(b[1])]];
+
+            let mut spans: Vec<[f64; 2]> = Vec::new();
+            let mut standing = false;
+            let mut hidden_used = Vec::new();
+            for other in used.iter().filter(|o| o.role != view.role) {
+                let Some((other_shown, _)) = axes(other.role) else { continue };
+                // The other view must show the line of sight and one of this view's axes.
+                let Some(d) = other_shown.iter().position(|&x| x == along) else { continue };
+                let Some((k, side)) = shown.iter().enumerate().find_map(|(k, ax)| {
+                    other_shown.iter().position(|x| x == ax).map(|side| (k, side))
+                }) else {
+                    continue;
+                };
+                let edges = sides(drawing, other, d, side, ranges[k], tol);
+                if let Some((span, ids)) = edges.hidden {
+                    spans.push(span);
+                    hidden_used.extend(ids);
+                    // The pocket's floor and any other hidden line inside its box are its too.
+                    hidden_used.extend(within(drawing, other, d, side, ranges[k], span, tol));
+                } else if edges.visible {
+                    standing = true;
+                }
+            }
+
+            let depth_size = size[along.index()].unwrap_or(0.0);
+            let depth = if let Some(first) = spans.first() {
+                // Where two views both show it, keep what they agree on.
+                let mut d = *first;
+                for s in &spans[1..] {
+                    let both = [d[0].max(s[0]), d[1].min(s[1])];
+                    if both[1] - both[0] > tol {
+                        d = both;
+                    }
+                }
+                Some([d[0].max(0.0), d[1].min(depth_size)])
+            } else if !standing && matches!(kind, Kind::Hole { .. }) && depth_size > 0.0 {
+                Some([0.0, depth_size])
+            } else {
+                None
+            };
+            match depth {
+                Some(depth) if depth[1] - depth[0] > tol => {
+                    explained.extend(hidden_used);
+                    let through = depth[0] <= tol && depth[1] >= depth_size - tol;
+                    cuts.push(Cut { role: view.role, entities, kind, depth, through });
+                }
+                _ if !standing => unsure += 1,
+                _ => {}
+            }
+        }
+    }
+
+    explained.sort_unstable();
+    explained.dedup();
+    let hidden_total = used
+        .iter()
+        .flat_map(|v| v.entities.iter())
+        .filter(|&&i| drawing.entities[i].style == Style::Hidden)
+        .count();
+    Found { cuts, unused_hidden: hidden_total.saturating_sub(explained.len()), unsure }
+}
+
+/// What a view shows at the two sides of a loop: straight lines along the line of sight at
+/// both of the loop's edges.
+struct Sides {
+    /// The hidden lines' span along the line of sight, and the lines.
+    hidden: Option<([f64; 2], Vec<usize>)>,
+    visible: bool,
+}
+
+/// In `view`, the straight lines that run along its axis `d` and sit at `range[0]` or
+/// `range[1]` on its axis `side`.
+fn sides(drawing: &Drawing, view: &View, d: usize, side: usize, range: [f64; 2], tol: f64) -> Sides {
+    let mut hidden_at = [false, false];
+    let mut visible_at = [false, false];
+    let mut span: Option<[f64; 2]> = None;
+    let mut ids = Vec::new();
+    for &i in &view.entities {
+        let entity = &drawing.entities[i];
+        if matches!(entity.style, Style::Centre | Style::Phantom) {
+            continue;
+        }
+        for seg in straight(&entity.shape) {
+            let (p, q) = (world(view, seg[0]), world(view, seg[1]));
+            // Along the line of sight: its other coordinate stays put.
+            if (p[side] - q[side]).abs() > tol || (p[d] - q[d]).abs() <= tol {
+                continue;
+            }
+            for (k, edge) in range.iter().enumerate() {
+                if (p[side] - edge).abs() <= tol {
+                    if entity.style == Style::Hidden {
+                        hidden_at[k] = true;
+                        let s = [p[d].min(q[d]), p[d].max(q[d])];
+                        span = Some(span.map_or(s, |t| [t[0].min(s[0]), t[1].max(s[1])]));
+                        ids.push(i);
+                    } else {
+                        visible_at[k] = true;
+                    }
+                }
+            }
+        }
+    }
+    let hidden = (hidden_at[0] && hidden_at[1]).then(|| (span.unwrap(), ids));
+    Sides { hidden, visible: visible_at[0] && visible_at[1] }
+}
+
+/// The hidden entities of `view` lying inside the box `range` on its axis `side` by `span` on
+/// its axis `d`.
+fn within(drawing: &Drawing, view: &View, d: usize, side: usize, range: [f64; 2], span: [f64; 2], tol: f64) -> Vec<usize> {
+    view.entities
+        .iter()
+        .copied()
+        .filter(|&i| drawing.entities[i].style == Style::Hidden)
+        .filter(|&i| {
+            geom::segments(&drawing.entities[i].shape).iter().flatten().all(|&p| {
+                let w = world(view, p);
+                w[side] >= range[0] - tol && w[side] <= range[1] + tol && w[d] >= span[0] - tol && w[d] <= span[1] + tol
+            })
+        })
+        .collect()
+}
+
+/// An entity's straight segments: a line, or a polyline's straight parts.
+fn straight(shape: &Shape) -> Vec<[Point; 2]> {
+    match shape {
+        Shape::Line { a, b } => vec![[*a, *b]],
+        Shape::Polyline { vertices, closed } => {
+            let n = vertices.len();
+            let count = if *closed { n } else { n.saturating_sub(1) };
+            (0..count).filter(|&k| vertices[k].1.abs() < 1e-9).map(|k| [vertices[k].0, vertices[(k + 1) % n].0]).collect()
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// The closed loops of visible edges inside a view's outline, touching none of its sides: each
+/// with its entities, what it looks like, and its box on the drawing.
+fn loops(drawing: &Drawing, view: &View, tol: f64) -> Vec<(Vec<usize>, Kind, Extent)> {
+    let [lo, hi] = view.extent;
+    let inside = |e: Extent| {
+        e[0][0] > lo[0] + tol && e[0][1] > lo[1] + tol && e[1][0] < hi[0] - tol && e[1][1] < hi[1] - tol
+    };
+    let mut out = Vec::new();
+    // Ends of open pieces, to chain into loops.
+    let mut open: Vec<(usize, Point, Point)> = Vec::new();
+    for &i in &view.entities {
+        let entity = &drawing.entities[i];
+        if entity.style != Style::Solid {
+            continue;
+        }
+        let segs = geom::segments(&entity.shape);
+        let Some(extent) = geom::extent_of(&segs) else { continue };
+        if !inside(extent) {
+            continue;
+        }
+        match &entity.shape {
+            Shape::Circle { radius, .. } => out.push((vec![i], Kind::Hole { diameter: 2.0 * radius }, extent)),
+            Shape::Polyline { vertices, closed: true } => out.push((vec![i], shape_kind(vertices.len(), vertices.iter().all(|v| v.1.abs() < 1e-9), extent), extent)),
+            _ => {
+                let (first, last) = (segs[0][0], segs[segs.len() - 1][1]);
+                open.push((i, first, last));
+            }
+        }
+    }
+
+    // Chain the open pieces: a group whose every end meets exactly one other end is a loop.
+    let key = |p: Point| ((p[0] / tol).round() as i64, (p[1] / tol).round() as i64);
+    let mut ends: HashMap<(i64, i64), Vec<usize>> = HashMap::new();
+    for (k, (_, a, b)) in open.iter().enumerate() {
+        ends.entry(key(*a)).or_default().push(k);
+        ends.entry(key(*b)).or_default().push(k);
+    }
+    let mut seen = vec![false; open.len()];
+    for start in 0..open.len() {
+        if seen[start] {
+            continue;
+        }
+        let mut group = vec![start];
+        seen[start] = true;
+        let mut k = 0;
+        while k < group.len() {
+            let (_, a, b) = open[group[k]];
+            for p in [a, b] {
+                for &m in &ends[&key(p)] {
+                    if !seen[m] {
+                        seen[m] = true;
+                        group.push(m);
+                    }
+                }
+            }
+            k += 1;
+        }
+        let closed = group.iter().all(|&m| {
+            let (_, a, b) = open[m];
+            ends[&key(a)].len() == 2 && ends[&key(b)].len() == 2
+        });
+        if !closed || group.len() < 2 {
+            continue;
+        }
+        let entities: Vec<usize> = group.iter().map(|&m| open[m].0).collect();
+        let all_lines = entities.iter().all(|&i| matches!(drawing.entities[i].shape, Shape::Line { .. }));
+        let extent = entities
+            .iter()
+            .filter_map(|&i| geom::extent_of(&geom::segments(&drawing.entities[i].shape)))
+            .reduce(geom::union)
+            .unwrap();
+        out.push((entities.clone(), shape_kind(entities.len(), all_lines, extent), extent));
+    }
+    out
+}
+
+/// A loop of `sides` straight sides filling its box is a pocket; anything else a cutout.
+fn shape_kind(sides: usize, straight: bool, extent: Extent) -> Kind {
+    let (width, length) = (geom::width(extent), geom::height(extent));
+    if straight && sides == 4 { Kind::Pocket { width, length } } else { Kind::Cutout { width, length } }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{dxf, views};
+
+    fn found(name: &str, setting: Option<views::Projection>) -> Found {
+        let path = format!("{}/tests/drawings/{name}", env!("CARGO_MANIFEST_DIR"));
+        let d = dxf::read(&std::fs::read(path).unwrap()).unwrap();
+        find(&d, &views::find(&d, setting))
+    }
+
+    #[test]
+    fn the_plates_four_holes_go_through_from_the_top() {
+        let f = found("plate-with-holes.dxf", None);
+        assert_eq!(f.cuts.len(), 4);
+        for c in &f.cuts {
+            assert_eq!(c.role, Role::Top);
+            assert_eq!(c.kind, Kind::Hole { diameter: 8.0 });
+            assert!(c.through);
+            assert_eq!(c.depth, [0.0, 6.0]);
+        }
+        assert_eq!(f.unused_hidden, 0);
+    }
+
+    #[test]
+    fn told_first_angle_the_plates_holes_still_go_through_along_the_other_axis() {
+        let f = found("plate-with-holes.dxf", Some(views::Projection::First));
+        assert_eq!(f.cuts.len(), 4);
+        assert!(f.cuts.iter().all(|c| c.role == Role::Front && c.through));
+    }
+
+    #[test]
+    fn the_blocks_pocket_is_10_deep_from_the_top_face() {
+        let f = found("block-with-pocket.dxf", None);
+        assert_eq!(f.cuts.len(), 1);
+        let c = &f.cuts[0];
+        assert_eq!(c.role, Role::Top);
+        assert_eq!(c.kind, Kind::Pocket { width: 40.0, length: 20.0 });
+        assert_eq!(c.depth, [20.0, 30.0]);
+        assert!(!c.through);
+        assert_eq!(f.unused_hidden, 0);
+    }
+
+    #[test]
+    fn a_blind_hole_and_a_pocket_drawn_as_four_lines() {
+        let f = found("block-with-blind-hole.dxf", None);
+        let mut cuts: Vec<(Kind, [f64; 2], bool)> = f.cuts.iter().map(|c| (c.kind.clone(), c.depth, c.through)).collect();
+        cuts.sort_by(|a, b| a.1[0].total_cmp(&b.1[0]));
+        assert_eq!(
+            cuts,
+            vec![
+                (Kind::Hole { diameter: 10.0 }, [8.0, 20.0], false),
+                (Kind::Pocket { width: 20.0, length: 20.0 }, [15.0, 20.0], false),
+            ]
+        );
+        assert_eq!(f.unused_hidden, 0);
+    }
+
+    #[test]
+    fn the_l_bracket_has_nothing_to_cut() {
+        let f = found("l-bracket.dxf", None);
+        assert!(f.cuts.is_empty());
+        // Its one hidden line is the inside corner seen through the upright leg.
+        assert_eq!(f.unused_hidden, 1);
+        assert_eq!(f.unsure, 0);
+    }
+}

@@ -2,14 +2,15 @@
 //!
 //! An importer: SolidCraft hands it the drawing the user opened (File › Open, drag and drop, or
 //! the Plugins menu), and it writes back a new design. This version reads DXF drawings, finds the
-//! front, top and side views, sketches each on its plane, and builds the part by extruding the
-//! front and intersecting the others with it. Holes, pockets and the drawing's dimensions come
-//! next; see README.md.
+//! front, top and side views, sketches each on its plane, builds the part by extruding the front
+//! and intersecting the others with it, and cuts the holes and pockets the views show. The
+//! drawing's dimensions come next; see README.md.
 
 wit_bindgen::generate!({ path: "wit", world: "importer-plugin" });
 
 mod design;
 mod dxf;
+mod features;
 mod geom;
 mod report;
 mod views;
@@ -55,14 +56,29 @@ impl Guest for Importer {
         let scale = drawing.units.to_mm().unwrap_or(1.0);
         let stem = file.name.rsplit_once('.').map_or(file.name.as_str(), |(s, _)| s);
 
-        // Build the solid and check it opens and makes one body; if not, hand over the sketches
-        // alone, so the user still gets the views to work from.
-        let mut built = design::build(stem, &drawing, &layout, scale, true);
+        // Build the solid with its holes and pockets and check it opens and makes one body. If
+        // the cuts break it, try without them; if the views make no solid, hand over the
+        // sketches alone, so the user still gets the views to work from.
+        let found = features::find(&drawing, &layout);
+        let mut built = design::build(stem, &drawing, &layout, scale, true, &found.cuts);
         let mut problem = None;
+        let mut cut_problem = None;
         if built.solid {
             if let Err(why) = check(&built.design) {
-                problem = Some(why);
-                built = design::build(stem, &drawing, &layout, scale, false);
+                if built.cuts > 0 {
+                    let plain = design::build(stem, &drawing, &layout, scale, true, &[]);
+                    if check(&plain.design).is_ok() {
+                        cut_problem = Some(why);
+                        built = plain;
+                    } else {
+                        problem = Some(why);
+                    }
+                } else {
+                    problem = Some(why);
+                }
+                if problem.is_some() {
+                    built = design::build(stem, &drawing, &layout, scale, false, &[]);
+                }
             }
         }
 
@@ -71,7 +87,7 @@ impl Guest for Importer {
             host_design::write(chunk)?;
         }
         let report = report::report(&drawing);
-        Ok(report.loss_report(&file.name, &drawing, &layout, &built, problem.as_deref()).to_string())
+        Ok(report.loss_report(&file.name, &drawing, &layout, &built, &found, problem.as_deref(), cut_problem.as_deref()).to_string())
     }
 }
 

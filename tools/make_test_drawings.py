@@ -151,11 +151,42 @@ def open_top_view():
     return doc
 
 
+def block_with_blind_hole():
+    """60 x 40 x 20 block with a 10 mm hole 12 deep and a 20 x 20 pocket 5 deep, both from the top.
+    The pocket is drawn as four separate lines, as many CAD programs save a rectangle. Third-angle,
+    said in the title block."""
+    doc, msp = new_drawing()
+    # Front view.
+    rect(msp, 0, 0, 60, 20)
+    for x in (15, 25):
+        line(msp, (x, 8), (x, 20), "HIDDEN")
+    line(msp, (15, 8), (25, 8), "HIDDEN")
+    line(msp, (20, 5), (20, 23), "CENTER")
+    for x in (30, 50):
+        line(msp, (x, 15), (x, 20), "HIDDEN")
+    line(msp, (30, 15), (50, 15), "HIDDEN")
+    # Top view, 25 above the front view.
+    ty = 45
+    rect(msp, 0, ty, 60, 40)
+    msp.add_circle((20, ty + 20), 5, dxfattribs={"layer": "OUTLINE"})
+    line(msp, (13, ty + 20), (27, ty + 20), "CENTER")
+    line(msp, (20, ty + 13), (20, ty + 27), "CENTER")
+    for a, b in [((30, ty + 10), (50, ty + 10)), ((50, ty + 10), (50, ty + 30)),
+                 ((50, ty + 30), (30, ty + 30)), ((30, ty + 30), (30, ty + 10))]:
+        line(msp, a, b)
+    dim_linear(msp, (0, -12), (0, 0), (60, 0))
+    dim_linear(msp, (-12, 0), (0, 0), (0, 20), angle=90)
+    dim_linear(msp, (-12, ty), (0, ty), (0, ty + 40), angle=90)
+    dim_linear(msp, (66, 8), (60, 8), (60, 20), angle=90)
+    border(msp, "BLOCK WITH BLIND HOLE", note="THIRD ANGLE PROJECTION")
+    return doc
+
+
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
     for name, make in [("plate-with-holes", plate_with_holes), ("l-bracket", l_bracket),
                        ("block-with-pocket", block_with_pocket),
-                       ("open-top-view", open_top_view)]:
+                       ("open-top-view", open_top_view), ("block-with-blind-hole", block_with_blind_hole)]:
         make().saveas(OUT / f"{name}.dxf")
         print(f"wrote tests/drawings/{name}.dxf")
 

@@ -19,7 +19,7 @@ for the whole idea.
 
 ## What it does now
 
-Version 0.3.0 opens a DXF drawing as a part. Open it with **File › Open** or drag it onto
+Version 0.4.0 opens a DXF drawing as a part. Open it with **File › Open** or drag it onto
 SolidCraft (or use **Plugins › Model from Views › Drawing views** if SolidCraft's own DXF reader
 takes File › Open), choose the projection if the drawing doesn't make it clear, and it opens as a
 new design with:
@@ -28,15 +28,24 @@ new design with:
   (XY), the side on Right (YZ). Visible edges are sketch curves; hidden and centre lines are
   construction lines, shown but not part of profiles;
 - the front extruded through the part's depth, and the top and side views each extruded through
-  the part and intersected with it. What is left is the solid all the views agree on.
+  the part and intersected with it. What is left is the solid all the views agree on;
+- its holes and pockets cut, each with a sketch of its own and a cut named "Hole 1",
+  "Pocket 1" and so on.
 
 The part's lowest corner sits on the origin. The import report says what it did: the views it
 found and their sizes, the projection and where it came from, the part's size, and what it has not
 carried over yet. If the views can't make a solid, the design still opens, with the sketches.
 
-Holes and pockets are not cut yet: the solid follows each view's outline, and hidden lines are in
-the sketches for reference. Sizes come from how the drawing is drawn; its dimensions are listed in
-the report but not put on the sketches yet.
+How it finds holes and pockets: a closed loop inside a view's outline (a circle, a closed
+polyline, or lines and arcs that close up) is cut along that view's line of sight. The other
+views say how deep: hidden lines at both sides of the loop, running along the line of sight, give
+where the cut starts and ends, so blind holes and pockets come out the right depth. A circle that
+nothing else accounts for is a hole straight through. Visible lines at its sides mean something
+standing up, such as a boss, and nothing is cut. Counterbores, countersinks, slots open to an
+edge and holes at an angle are not recognised yet; the report counts hidden lines it did not use.
+
+Sizes come from how the drawing is drawn; its dimensions are listed in the report but not put on
+the sketches yet.
 
 How it finds the views: entities that touch are one group, so a view's outline, hidden lines and
 centre lines hang together. The group around everything else is the border when it is on a
@@ -61,8 +70,8 @@ ellipses are not read yet. Sections, details and pictorial views are not used.
 3. First solid: sketch each view on its plane, extrude it through the part and intersect the
    extrusions. The plugin became an importer, so the drawing opens like any file. **Done in
    0.3.0.**
-4. Holes and pockets: a circle in one view that lines up with hidden lines in another becomes a
-   hole; a hidden rectangle becomes a pocket.
+4. Holes and pockets: a loop in one view, with hidden lines in another showing its depth,
+   becomes a hole or pocket cut to that depth. **Done in 0.4.0.**
 5. Dimensions: put the drawing's dimensions on the sketches with `sketch.dimension`, so the part
    is driven by them.
 
@@ -108,6 +117,7 @@ says what each one shows:
 |---|---|
 | `plate-with-holes.dxf` | 100 x 60 x 6 plate, four 8 mm through holes. Third-angle, said in its title block. Stores its dimension values, as AutoCAD does. |
 | `l-bracket.dxf` | L bracket, 60 x 50 x 30, legs 5 thick. First-angle, with a left view. |
+| `block-with-blind-hole.dxf` | 60 x 40 x 20 block with a 10 mm hole 12 deep and a 20 x 20 pocket 5 deep, the pocket drawn as four separate lines. Third-angle, said in its title block. |
 | `open-top-view.dxf` | 50 x 20 x 30 block whose top view is missing an edge: no solid, so the import gives the sketches. |
 | `block-with-pocket.dxf` | 80 x 50 x 30 block with a 40 x 20 x 10 pocket. Third-angle, with a right view. Some hidden lines have their linetype set on the line, not the layer. |
 

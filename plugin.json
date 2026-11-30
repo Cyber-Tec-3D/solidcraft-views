@@ -1,8 +1,8 @@
 {
   "id": "solidcraft-views",
   "name": "Model from Views",
-  "version": "0.3.0",
-  "description": "Opens a DXF drawing as a part: finds its front, top and side views and builds the solid they show.",
+  "version": "0.4.0",
+  "description": "Opens a DXF drawing as a part: finds its front, top and side views, builds the solid they show and cuts its holes and pockets.",
   "min_host_version": "0.52.0",
   "updates": {
     "github": "Cyber-Tec-3D/solidcraft-views"
