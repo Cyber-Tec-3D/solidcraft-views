@@ -609,7 +609,8 @@ impl Sketch {
     }
 
     /// Holds curves that meet smoothly so: a line running along an arc where they share an end,
-    /// or two arcs turning the same way through a shared end. SolidCraft does the same when you
+    /// or two arcs turning the same way through a shared end (to within about a hundredth of a
+    /// degree, as an arc rebuilt from a PDF's curves is). SolidCraft does the same when you
     /// draw a fillet; without it, moving an edge bends a rounded corner out of shape.
     fn tangents(&mut self) {
         let ends = |c: &Value| -> Vec<usize> { ["a", "b"].iter().filter_map(|k| c[*k].as_u64().map(|v| v as usize)).collect() };
@@ -634,13 +635,13 @@ impl Sketch {
                         other.is_some_and(|o| {
                             let d = [o[0] - at[0], o[1] - at[1]];
                             let (ld, lr) = ((d[0] * d[0] + d[1] * d[1]).sqrt(), (r[0] * r[0] + r[1] * r[1]).sqrt());
-                            ld > 0.0 && lr > 0.0 && (d[0] * r[0] + d[1] * r[1]).abs() < 1e-6 * ld * lr
+                            ld > 0.0 && lr > 0.0 && (d[0] * r[0] + d[1] * r[1]).abs() < 2e-4 * ld * lr
                         })
                     } else {
                         let c2 = self.pos[cj["c"].as_u64().unwrap() as usize];
                         let r2 = [at[0] - c2[0], at[1] - c2[1]];
                         let (l1, l2) = ((r[0] * r[0] + r[1] * r[1]).sqrt(), (r2[0] * r2[0] + r2[1] * r2[1]).sqrt());
-                        l1 > 0.0 && l2 > 0.0 && (r[0] * r2[1] - r[1] * r2[0]).abs() < 1e-6 * l1 * l2
+                        l1 > 0.0 && l2 > 0.0 && (r[0] * r2[1] - r[1] * r2[0]).abs() < 2e-4 * l1 * l2
                     };
                     if smooth {
                         found.push((i, j));

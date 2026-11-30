@@ -14,11 +14,20 @@ from pathlib import Path
 
 import ezdxf
 
+
+def true_values(doc):
+    """ezdxf's default dimension style shows measurements times 100 (drawn in metres, read in
+    centimetres); a drawing in millimetres shows them as they are, without trailing zeros."""
+    for style in doc.dimstyles:
+        style.dxf.dimlfac = 1
+        style.dxf.dimzin = 8
+
 OUT = Path(__file__).resolve().parent.parent / "tests" / "drawings" / "real"
 
 
 def setup(version="R2018", units=4, metric=1, layers=None):
     doc = ezdxf.new(version, setup=True)
+    true_values(doc)
     if version != "R12":
         doc.header["$INSUNITS"] = units
     doc.header["$MEASUREMENT"] = metric

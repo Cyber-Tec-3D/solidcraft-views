@@ -19,7 +19,7 @@ for the whole idea.
 
 ## What it does now
 
-Version 0.7.0 opens a DXF drawing as a part, driven by the drawing's dimensions. Open it with **File › Open** or drag it onto
+Version 0.8.0 opens a DXF or vector PDF drawing as a part, driven by the drawing's dimensions. Open it with **File › Open** or drag it onto
 SolidCraft (or use **Plugins › Model from Views › Drawing views** if SolidCraft's own DXF reader
 takes File › Open), choose the projection if the drawing doesn't make it clear, and it opens as a
 new design with:
@@ -84,6 +84,33 @@ drawing ("THIRD ANGLE PROJECTION"), or else where the top view sits: above the f
 third-angle, below it first-angle. With only two views and no note it assumes first-angle and
 says so.
 
+### PDF drawings
+
+Vector PDFs from CAD programs open the same way. A PDF has no dimension entities or layers in the
+CAD sense, so the plugin works them out:
+
+- **Lines and curves**: the first page is read with its transforms, forms and rotation. Circles
+  and arcs, which PDF draws as Bézier curves, become circles and arcs again. Dash patterns give
+  hidden and centre lines; dashes printed as separate strokes (as AutoCAD prints linetypes) are
+  joined, and short centre lines printed as one dash are recognised by running through a
+  circle's centre or between a hole's hidden sides. CAD layers exported as optional content are
+  read as layers.
+- **Dimensions**: a line ending at arrowheads (filled or hollow) or tick marks is a dimension
+  line, and lines square to its ends are its extension lines; these are set aside from the
+  views. Each is paired with the number nearest it and becomes a real dimension between its
+  extension lines' feet; a line or leader running into a circle is its diameter, or its radius
+  when its number starts with R.
+- **Scale**: each dimension's number against the length it sits by on the paper gives the scale,
+  when they agree; else a "SCALE 1:2" note; else full size, which the report flags. A note the
+  dimensions disagree with is reported, and the dimensions are used.
+- Sizes are snapped to the micrometre, so the PDF's rounding does not leave faces that should
+  meet a hair apart.
+
+Not yet: encrypted PDFs, pages after the first, text drawn as lines read as text, and angular
+dimensions.
+
+### DXF
+
 It reads ASCII DXF files up to 32 MB, AutoCAD R12 to current. Blocks are read where they are
 inserted (scaled, turned, mirrored, in arrays, nested), so a view or title block drawn as a block
 counts. Entities AutoCAD saves facing down after a mirror are read the right way round. Ellipses
@@ -108,14 +135,14 @@ Sections, details and pictorial views are not used.
    entities, sketches held as a CAD user draws them, linked cut depths and angular dimensions
    (0.7.0). **Done.**
 
-Next, still for DXF: dimensions to a slot's round end, linear dimensions at an angle, binary DXF,
-section views, and slots and steps open to an edge seen only as hidden lines. Then the other
-inputs, each feeding the same views, features and dimensions as DXF does:
+7. Vector PDF: lines, arcs and circles, hidden and centre lines (also as AutoCAD-style separate
+   dashes), dimensions rebuilt from their lines, arrowheads and numbers, and the scale worked out
+   from them. **Done in 0.8.0.**
 
-- **Vector PDF** from CAD programs: read the page's paths (lines, arcs as Bézier curves, dash
-  patterns for hidden lines) and its text. A PDF has no dimension entities, so dimensions are
-  found from their pieces: a number near a line with arrows at its ends. The drawing's scale
-  comes from comparing those numbers with the lengths they sit by.
+Next, still for DXF: dimensions to a slot's round end, linear dimensions at an angle, binary DXF,
+section views, and slots and steps open to an edge seen only as hidden lines. For PDF: angular
+dimensions, more pages, and text drawn as lines. Then the other inputs, each feeding the same
+views, features and dimensions:
 - **Scans of CAD drawings**: flatten the page, threshold it, thin the lines and fit lines and
   arcs, then as for PDF. Reading printed numbers without AI means recognising a few known fonts.
 - **Photos and field sketches**: forgiving snapping, and the user types each dimension's value.
@@ -161,7 +188,10 @@ The test drawings are made by `tools/make_test_drawings.py` and
 fillets as separate arcs, a title block inserted as a block, an inch drawing, an AutoCAD R12 file
 with no units, typed dimension texts, dimensions exploded into plain lines, and a countersink and
 counterbore, and views and holes drawn as blocks inserted turned and mirrored. Their tests check
-the volume against the true part, worked out from its dimensions.
+the volume against the true part, worked out from its dimensions. `tools/make_test_pdfs.py`
+(needs `pip install ezdxf reportlab pikepdf`) prints six of them to PDF in `tests/drawings/pdf/`:
+1:1, 1:2, with no scale note, with AutoCAD-style dashes, on a page turned 90 degrees, and as
+PDF 1.5 with object streams.
 The tidy ones:
 
 | Drawing | What it is |

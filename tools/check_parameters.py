@@ -42,6 +42,14 @@ CHANGES = [
      48000 - 270 - math.pi * 5.5 ** 2 * 4 - math.pi * 9 * 16 - math.pi * 9 * 17
      - math.pi * 3 / 3 * ((3 + 3 * math.tan(math.radians(60))) ** 2 + (3 + 3 * math.tan(math.radians(60))) * 3 + 9),
      [60, 40, 20]),
+    # PDF drawings: their dimensions read back from lines, arrowheads and text drive them too.
+    # The plate: 100 wide (d3), 6 thick (d1), holes 8 across (d5).
+    ("pdf/plate-with-holes", "d3", "120", 120 * 60 * 6 - 4 * math.pi * 16 * 6, [120, 60, 6]),
+    ("pdf/plate-with-holes", "d5", "12", 36000 - 4 * math.pi * 36 * 6, [100, 60, 6]),
+    # The block printed at 1:2: 30 tall (d2), its pocket following the top.
+    ("pdf/block-with-pocket", "d2", "40", 80 * 50 * 40 - 40 * 20 * 10, [80, 50, 40]),
+    # The bracket with AutoCAD-style dashes: base 6 thick (d1), its fillet and holes following.
+    ("pdf/mounting-bracket", "d1", "8", (80 * 8 + 6 * 42 + (9 - 9 * math.pi / 4)) * 40 - 2 * math.pi * 16 * 8 - math.pi * 25 * 6, [80, 40, 50]),
     # The L bracket: 60 wide (d1), 50 tall (d2), 30 deep (d5, on the left view).
     ("l-bracket", "d1", "80", (80 * 5 + 5 * 45) * 30, [80, 30, 50]),
     ("l-bracket", "d2", "70", (60 * 5 + 5 * 65) * 30, [60, 30, 70]),
@@ -57,7 +65,7 @@ def main():
             script = Path(out) / "change.json"
             script.write_text(json.dumps({"commands": [
                 {"command": "parameters.change", "params": {"name": param, "expression": value}}]}))
-            design = Path(out) / f"{drawing.replace('real/', 'real-')}.sc"
+            design = Path(out) / f"{drawing.replace('real/', 'real-').replace('pdf/', 'pdf-')}.sc"
             run = subprocess.run([CLI, "eval", str(script), "--in", str(design)],
                                  capture_output=True, text=True)
             got = json.loads(run.stdout) if run.returncode == 0 else {}

@@ -306,16 +306,18 @@ pub fn pdf_items(reply: &mut Value, file: &str, info: &crate::pdf::Read) {
             items.push(json!({"severity": severity, "title": title, "subject": file, "message": short(&message), "code": code}));
         }
     };
-    let ratio = if info.scale >= 1.0 { format!("1:{}", round(info.scale)) } else { format!("{}:1", round(1.0 / info.scale)) };
-    if info.scale_noted {
-        add("info", "Scale", format!("Read at {ratio}, as the drawing says."), "pdf-scale");
-    } else {
-        add("degraded", "Scale assumed", "Nothing on the drawing gives its scale, so it was read as drawn full size (1:1). If it is not, the part is the wrong size.".into(), "pdf-scale-assumed");
+    let ratio = |s: f64| if s >= 1.0 { format!("1:{}", round(s)) } else { format!("{}:1", round(1.0 / s)) };
+    match info.source {
+        crate::pdf::ScaleSource::Dimensions => add("info", "Scale", format!("Read at {}, worked out from its dimensions.", ratio(info.scale)), "pdf-scale"),
+        crate::pdf::ScaleSource::Note => add("info", "Scale", format!("Read at {}, as the drawing says.", ratio(info.scale)), "pdf-scale"),
+        crate::pdf::ScaleSource::Assumed => add("degraded", "Scale assumed", "Nothing on the drawing gives its scale, so it was read as drawn full size (1:1). If it is not, the part is the wrong size.".into(), "pdf-scale-assumed"),
+    }
+    if let Some(note) = info.note_disagrees {
+        add("degraded", "Scale note does not match", format!("The note says {}, but the dimensions say {}; the dimensions were used.", ratio(note), ratio(info.scale)), "pdf-scale-mismatch");
     }
     if info.pages > 1 {
         add("dropped", "Pages not read", format!("Only the first of its {} pages was read.", info.pages), "pdf-pages");
     }
-    add("info", "Dimensions not read from PDF yet", "Sizes come from how the drawing is drawn and its scale; the numbers on it are not read as dimensions yet.".into(), "pdf-dimensions");
 }
 
 /// At most 240 characters, which the import report allows per line.

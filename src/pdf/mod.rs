@@ -20,12 +20,25 @@ use objects::{Dict, File, Lexer, Obj};
 /// Millimetres in a point.
 const MM_PER_PT: f64 = 25.4 / 72.0;
 
+/// Where the scale came from.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ScaleSource {
+    /// The dimensions' numbers against the lengths they sit by.
+    Dimensions,
+    /// A "SCALE 1:2" note.
+    Note,
+    /// Nothing: read as full size.
+    Assumed,
+}
+
 /// What the reader says about the drawing, for the report.
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Read {
-    /// The scale the drawing is drawn at (2 for 1:2), and whether a note on it said so.
+    /// The scale the drawing is drawn at (2 for 1:2), and where that came from.
     pub scale: f64,
-    pub scale_noted: bool,
+    pub source: ScaleSource,
+    /// A scale note the dimensions do not agree with.
+    pub note_disagrees: Option<f64>,
     pub pages: usize,
 }
 
@@ -64,10 +77,23 @@ pub fn read(bytes: &[u8]) -> Result<(Drawing, Read), ReadError> {
     let mut run = Run { file: &file, out: Vec::new(), fills: 0, arrows: Vec::new(), fonts: HashMap::new() };
     let state = Gfx { ctm: base, dash: Vec::new(), width: 1.0 };
     run.content(&content, &resources, state, 0);
-    mark_dimensions(&mut run.out, &run.arrows);
+    let marked = mark_dimensions(&mut run.out, &run.arrows);
+    let found = dimensions(&run.out, &marked);
 
-    // The scale note, then everything into millimetres at full size.
-    let (scale, noted) = scale_note(&run.out).map_or((1.0, false), |s| (s, true));
+    // The scale: what the dimensions say (each number over the length it sits by, on the
+    // paper), when they agree; else a scale note; else full size.
+    let noted = scale_note(&run.out);
+    let measured = scale_from(&found);
+    let (scale, source) = match (measured, noted) {
+        (Some(m), _) => (m, ScaleSource::Dimensions),
+        (None, Some(n)) => (n, ScaleSource::Note),
+        (None, None) => (1.0, ScaleSource::Assumed),
+    };
+    let disagree = match (measured, noted) {
+        (Some(m), Some(n)) if (m / n - 1.0).abs() > 0.02 => Some(n),
+        _ => None,
+    };
+    run.out.extend(found);
     let k = MM_PER_PT * scale;
     let mut entities: Vec<Entity> = run.out.into_iter().map(|e| Entity { shape: scaled(e.shape, k), layer: e.layer, style: e.style }).collect();
     for _ in 0..run.fills {
@@ -82,7 +108,7 @@ pub fn read(bytes: &[u8]) -> Result<(Drawing, Read), ReadError> {
     for e in &entities {
         layers.entry(e.layer.clone()).or_insert(Layer { linetype: "CONTINUOUS".into(), shown: true });
     }
-    Ok((Drawing { units: Units::Millimetres, layers, entities }, Read { scale, scale_noted: noted, pages: pages.len() }))
+    Ok((Drawing { units: Units::Millimetres, layers, entities }, Read { scale, source, note_disagrees: disagree, pages: pages.len() }))
 }
 
 /// A page's content streams, decoded and joined.
@@ -121,12 +147,48 @@ fn scale_note(entities: &[Entity]) -> Option<f64> {
     })
 }
 
+/// The scale the dimensions give: each linear dimension's number over the length between its
+/// feet on the paper (mm), when they agree within 1% (rounded to a usual scale when one is that
+/// close). None with fewer than two linear dimensions read.
+fn scale_from(dims: &[Entity]) -> Option<f64> {
+    let mut ratios: Vec<f64> = dims
+        .iter()
+        .filter_map(|e| match &e.shape {
+            Shape::Dimension { kind: crate::dxf::DimensionKind::Linear, text, from: Some(a), to: Some(b), angle, .. } => {
+                let value = crate::design::dimension_value(None, text.as_deref())?;
+                let paper = if *angle == 90.0 { (b[1] - a[1]).abs() } else { (b[0] - a[0]).abs() } * MM_PER_PT;
+                (paper > 1.0).then_some(value / paper)
+            }
+            _ => None,
+        })
+        .collect();
+    if ratios.len() < 2 {
+        return None;
+    }
+    ratios.sort_by(f64::total_cmp);
+    let median = ratios[ratios.len() / 2];
+    if ratios.iter().any(|r| (r / median - 1.0).abs() > 0.01) {
+        return None;
+    }
+    const USUAL: [f64; 15] = [1.0, 2.0, 2.5, 4.0, 5.0, 10.0, 20.0, 25.0, 50.0, 100.0, 0.5, 0.4, 0.25, 0.2, 0.1];
+    Some(USUAL.iter().copied().find(|u| (median / u - 1.0).abs() < 0.01).unwrap_or(median))
+}
+
+/// A shape in page points, in millimetres at full size (`k` mm to the point), snapped to the
+/// nearest micrometre. PDF writers round coordinates to a small fraction of a point; snapping
+/// makes sizes the drawing meant exact (60.000035 is 60), so faces meant to meet do meet, which
+/// the solid modeller needs. A micrometre is far finer than any drawing is dimensioned.
 fn scaled(shape: Shape, k: f64) -> Shape {
-    let p = |q: Point| [q[0] * k, q[1] * k];
+    let snap = |v: f64| (v * 1000.0).round() / 1000.0;
+    let p = |q: Point| [snap(q[0] * k), snap(q[1] * k)];
+    let r = |v: f64| snap(v * k);
     match shape {
+        Shape::Dimension { kind, value, text, at, from, to, angle, lines } => {
+            Shape::Dimension { kind, value, text, at: at.map(p), from: from.map(p), to: to.map(p), angle, lines }
+        }
         Shape::Line { a, b } => Shape::Line { a: p(a), b: p(b) },
-        Shape::Circle { centre, radius } => Shape::Circle { centre: p(centre), radius: radius * k },
-        Shape::Arc { centre, radius, start, end } => Shape::Arc { centre: p(centre), radius: radius * k, start, end },
+        Shape::Circle { centre, radius } => Shape::Circle { centre: p(centre), radius: r(radius) },
+        Shape::Arc { centre, radius, start, end } => Shape::Arc { centre: p(centre), radius: r(radius), start, end },
         Shape::Polyline { vertices, closed } => Shape::Polyline { vertices: vertices.into_iter().map(|(q, b)| (p(q), b)).collect(), closed },
         Shape::Text { at, text } => Shape::Text { at: p(at), text },
         other => other,
@@ -728,7 +790,18 @@ pub const DIMENSION_LAYER: &str = "PDF DIMENSIONS";
 /// A PDF has no dimension entities: a dimension is lines, arrowheads and text. A line or arc
 /// with an arrowhead at an end is a dimension or leader line; a line crossing square at a
 /// dimension line's end is its extension line. Both go on the dimension layer.
-fn mark_dimensions(entities: &mut [Entity], arrows: &[[Point; 2]]) {
+/// What `mark_dimensions` found, in page coordinates.
+#[derive(Default)]
+struct Marked {
+    /// Dimension lines: marked at both ends.
+    dims: Vec<(Point, Point)>,
+    /// Leaders: the marked end (the tip) and the other.
+    leaders: Vec<(Point, Point)>,
+    /// Extension lines' ends.
+    extensions: Vec<(Point, Point)>,
+}
+
+fn mark_dimensions(entities: &mut [Entity], arrows: &[[Point; 2]]) -> Marked {
     let tol = 0.5; // points
     // Tick marks (as architectural dimensions use): a short line crossing the end of another
     // line at an angle, its middle on that end. A short chamfer edge meets lines at its ends,
@@ -771,6 +844,26 @@ fn mark_dimensions(entities: &mut [Entity], arrows: &[[Point; 2]]) {
     for &i in &ticks {
         entities[i].layer = DIMENSION_LAYER.to_string();
     }
+    // Hollow arrowheads: three short lines closing a small triangle.
+    let small = 3.0 / MM_PER_PT;
+    let short_lines: Vec<(usize, Point, Point)> = lines.iter().copied().filter(|&(_, a, b)| dist(a, b) < small).collect();
+    let mut marks = marks;
+    for &(i, a, b) in &short_lines {
+        let joined = |p: Point, not: &[usize]| short_lines.iter().find(|&&(j, c, d)| !not.contains(&j) && (dist(c, p) < 0.05 || dist(d, p) < 0.05)).copied();
+        let Some((j, c, d)) = joined(b, &[i]) else { continue };
+        let third = if dist(c, b) < 0.05 { d } else { c };
+        let Some((k, e, f)) = joined(third, &[i, j]) else { continue };
+        let last = if dist(e, third) < 0.05 { f } else { e };
+        if dist(last, a) < 0.05 && i < j && i < k {
+            let pts = [a, b, third];
+            let lo = [pts.iter().map(|p| p[0]).fold(f64::INFINITY, f64::min), pts.iter().map(|p| p[1]).fold(f64::INFINITY, f64::min)];
+            let hi = [pts.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max), pts.iter().map(|p| p[1]).fold(f64::NEG_INFINITY, f64::max)];
+            marks.push([lo, hi]);
+            for idx in [i, j, k] {
+                entities[idx].layer = DIMENSION_LAYER.to_string();
+            }
+        }
+    }
     // A line ends at a mark when its end is a tick's middle or inside an arrowhead, exactly: an
     // extension line runs a little past its dimension line's tick, and is not one.
     let exact = 0.1;
@@ -789,8 +882,11 @@ fn mark_dimensions(entities: &mut [Entity], arrows: &[[Point; 2]]) {
         }
     };
     let mut dims: Vec<(Point, Point)> = Vec::new();
+    let mut leaders: Vec<(Point, Point)> = Vec::new();
+    let mut extensions: Vec<(Point, Point)> = Vec::new();
     for e in entities.iter_mut() {
-        if e.style != Style::Solid {
+        // Ticks and arrowheads' own sides are marks, not lines ending at them.
+        if e.style != Style::Solid || e.layer == DIMENSION_LAYER {
             continue;
         }
         if let Some((a, b)) = ends(&e.shape) {
@@ -800,6 +896,8 @@ fn mark_dimensions(entities: &mut [Entity], arrows: &[[Point; 2]]) {
                 // A dimension line has marks at both ends; a leader at one.
                 if at_a && at_b && matches!(e.shape, Shape::Line { .. }) {
                     dims.push((a, b));
+                } else if matches!(e.shape, Shape::Line { .. }) {
+                    leaders.push(if at_a { (a, b) } else { (b, a) });
                 }
             }
         }
@@ -830,8 +928,144 @@ fn mark_dimensions(entities: &mut [Entity], arrows: &[[Point; 2]]) {
         });
         if crosses {
             e.layer = DIMENSION_LAYER.to_string();
+            extensions.push((a, b));
         }
     }
+    Marked { dims, leaders, extensions }
+}
+
+/// The drawing's dimensions, rebuilt from their pieces: a dimension line with the number nearest
+/// it (within 12 mm on the paper) measures between its extension lines' feet, each followed in
+/// to the part's edge; a line or leader ending on a circle, with a number by it, is that circle's
+/// diameter, or its radius when the number starts with R. Page coordinates; values as written.
+fn dimensions(entities: &[Entity], marked: &Marked) -> Vec<Entity> {
+    let texts: Vec<(Point, Point, String)> = entities
+        .iter()
+        .filter_map(|e| match &e.shape {
+            // A text's span along its baseline, guessed from its length (a 3.5 mm font).
+            Shape::Text { at, text } if text.chars().any(|c| c.is_ascii_digit()) => {
+                let w = text.chars().count() as f64 * 0.6 * 10.0;
+                Some((*at, [at[0] + w, at[1]], text.clone()))
+            }
+            _ => None,
+        })
+        .collect();
+    let near = |p: Point, t: &(Point, Point, String)| crate::geom::distance([p, p], [t.0, t.1]);
+    let reach = 12.0 / MM_PER_PT;
+    let geometry: Vec<[Point; 2]> = entities.iter().filter(|e| e.layer != DIMENSION_LAYER).flat_map(|e| crate::geom::segments(&e.shape)).collect();
+    let circles: Vec<(Point, f64)> = entities.iter().filter(|e| e.layer != DIMENSION_LAYER).filter_map(|e| match e.shape {
+        Shape::Circle { centre, radius } | Shape::Arc { centre, radius, .. } => Some((centre, radius)),
+        _ => None,
+    }).collect();
+
+    // The foot of the extension line through `end`, followed in to the first edge within 3 mm.
+    let foot = |end: Point| -> Point {
+        let Some(&(p, q)) = marked.extensions.iter().find(|(p, q)| crate::geom::distance([*p, *q], [end, end]) < 0.5) else { return end };
+        let (near_end, far) = if dist(p, end) < dist(q, end) { (p, q) } else { (q, p) };
+        let len = dist(near_end, far).max(1e-9);
+        let dir = [(far[0] - near_end[0]) / len, (far[1] - near_end[1]) / len];
+        let gap = 3.0 / MM_PER_PT;
+        let mut best: Option<f64> = None;
+        for s in &geometry {
+            let w = [s[1][0] - s[0][0], s[1][1] - s[0][1]];
+            let den = dir[0] * w[1] - dir[1] * w[0];
+            if den.abs() < 1e-9 {
+                // In line with the extension: an edge it points at, end on.
+                for c in [s[0], s[1]] {
+                    let t = (c[0] - far[0]) * dir[0] + (c[1] - far[1]) * dir[1];
+                    let off = ((c[0] - far[0]) * dir[1] - (c[1] - far[1]) * dir[0]).abs();
+                    if off < 0.5 && (-0.5..=gap).contains(&t) && best.is_none_or(|b| t < b) {
+                        best = Some(t);
+                    }
+                }
+                continue;
+            }
+            let t = ((s[0][0] - far[0]) * w[1] - (s[0][1] - far[1]) * w[0]) / den;
+            let u = ((s[0][0] - far[0]) * dir[1] - (s[0][1] - far[1]) * dir[0]) / den;
+            if (-1e-9..=1.0 + 1e-9).contains(&u) && (-0.5..=gap).contains(&t) && best.is_none_or(|b| t < b) {
+                best = Some(t);
+            }
+        }
+        let t = best.unwrap_or(0.0);
+        [far[0] + dir[0] * t, far[1] + dir[1] * t]
+    };
+
+    // Pair each dimension line or leader with its nearest number, nearest pairs first.
+    enum Piece {
+        Dim(Point, Point),
+        Leader(Point, Point),
+    }
+    let pieces: Vec<Piece> = marked.dims.iter().map(|&(a, b)| Piece::Dim(a, b)).chain(marked.leaders.iter().map(|&(t, o)| Piece::Leader(t, o))).collect();
+    let mut pairs: Vec<(f64, usize, usize)> = Vec::new();
+    for (k, piece) in pieces.iter().enumerate() {
+        let anchor = match *piece {
+            Piece::Dim(a, b) => [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0],
+            Piece::Leader(_, tail) => tail,
+        };
+        for (t, text) in texts.iter().enumerate() {
+            let d = near(anchor, text);
+            if d < reach {
+                pairs.push((d, k, t));
+            }
+        }
+    }
+    pairs.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let (mut piece_used, mut text_used) = (vec![false; pieces.len()], vec![false; texts.len()]);
+    let mut out = Vec::new();
+    for (_, k, t) in pairs {
+        if piece_used[k] || text_used[t] {
+            continue;
+        }
+        let text = texts[t].2.clone();
+        // A line or leader on a circle: it runs through (towards) the centre, and its end is on
+        // the circle, give or take an arrowhead's length (3 mm on the paper).
+        let arrow_len = 3.0 / MM_PER_PT;
+        let radial_on = |p: Point, other: Point| {
+            circles.iter().copied().filter(|&(c, r)| {
+                let len = dist(p, other).max(1e-9);
+                let off = ((c[0] - p[0]) * (other[1] - p[1]) - (c[1] - p[1]) * (other[0] - p[0])).abs() / len;
+                off < 0.5 && (dist(c, p) - r).abs() < arrow_len
+            }).min_by(|x, y| (dist(x.0, p) - x.1).abs().total_cmp(&(dist(y.0, p) - y.1).abs()))
+        };
+        let radial = |end: Point, circle: (Point, f64)| {
+            let (c, r) = circle;
+            // The point on the circle where the line meets it.
+            let d = dist(c, end).max(1e-9);
+            let tip = [c[0] + (end[0] - c[0]) / d * r, c[1] + (end[1] - c[1]) / d * r];
+            let opposite = [2.0 * c[0] - tip[0], 2.0 * c[1] - tip[1]];
+            let radius = text.trim_start().to_ascii_uppercase().starts_with('R');
+            if radius {
+                Shape::Dimension { kind: crate::dxf::DimensionKind::Radius, value: None, text: Some(text.clone()), at: Some(tip), from: Some(c), to: Some(tip), angle: 0.0, lines: None }
+            } else {
+                Shape::Dimension { kind: crate::dxf::DimensionKind::Diameter, value: None, text: Some(text.clone()), at: Some(tip), from: Some(tip), to: Some(opposite), angle: 0.0, lines: None }
+            }
+        };
+        let shape = match pieces[k] {
+            Piece::Dim(a, b) => match (radial_on(a, b), radial_on(b, a)) {
+                // Across a circle, through its centre: its diameter (or radius, by its text).
+                (Some(ca), Some(cb)) if dist(ca.0, cb.0) < 0.5 => radial(a, ca),
+                (Some(c), None) => radial(a, c),
+                (None, Some(c)) => radial(b, c),
+                _ => {
+                    let (fa, fb) = (foot(a), foot(b));
+                    let d = [b[0] - a[0], b[1] - a[1]];
+                    let angle = d[1].atan2(d[0]).to_degrees().rem_euclid(180.0);
+                    let level = angle < 0.5 || angle > 179.5;
+                    let upright = (angle - 90.0).abs() < 0.5;
+                    let kind = if level || upright { crate::dxf::DimensionKind::Linear } else { crate::dxf::DimensionKind::Aligned };
+                    Shape::Dimension { kind, value: None, text: Some(text.clone()), at: Some([(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0]), from: Some(fa), to: Some(fb), angle: if upright { 90.0 } else { 0.0 }, lines: None }
+                }
+            },
+            Piece::Leader(tip, tail) => match radial_on(tip, tail) {
+                Some(circle) => radial(tip, circle),
+                None => continue,
+            },
+        };
+        piece_used[k] = true;
+        text_used[t] = true;
+        out.push(Entity { shape, layer: DIMENSION_LAYER.to_string(), style: Style::Solid });
+    }
+    out
 }
 
 /// Joins dashed lines a PDF drew as separate short strokes (as AutoCAD exports linetypes) into
@@ -1101,6 +1335,33 @@ mod tests {
         assert_eq!(scale_note(&t("THIRD ANGLE PROJECTION")), None);
     }
 
+    fn linear(text: &str, paper_mm: f64) -> Entity {
+        let len = paper_mm / MM_PER_PT;
+        Entity {
+            shape: Shape::Dimension { kind: crate::dxf::DimensionKind::Linear, value: None, text: Some(text.into()), at: None, from: Some([0.0, 0.0]), to: Some([len, 0.0]), angle: 0.0, lines: None },
+            layer: DIMENSION_LAYER.into(),
+            style: Style::Solid,
+        }
+    }
+
+    #[test]
+    fn the_scale_from_the_dimensions() {
+        // 100 drawn 50 long and 30 drawn 15 long: 1:2.
+        assert_eq!(scale_from(&[linear("100", 50.0), linear("30", 15.0)]), Some(2.0));
+        // Close to a usual scale is that scale.
+        assert_eq!(scale_from(&[linear("100", 50.2), linear("30", 15.05)]), Some(2.0));
+        // Dimensions that disagree, or only one, give none.
+        assert_eq!(scale_from(&[linear("100", 50.0), linear("30", 30.0)]), None);
+        assert_eq!(scale_from(&[linear("100", 50.0)]), None);
+    }
+
+    #[test]
+    fn sizes_snap_to_the_micrometre() {
+        let k = MM_PER_PT;
+        let Shape::Line { a, b } = scaled(Shape::Line { a: [0.0, 0.0], b: [60.000035 / k, 9.5249996 / k] }, k) else { panic!() };
+        assert_eq!((a, b), ([0.0, 0.0], [60.0, 9.525]));
+    }
+
     #[test]
     fn a_to_unicode_map() {
         let cmap = b"/CIDInit /ProcSet findresource begin 2 beginbfchar <0003> <0020> <0011> <002E> endbfchar \
@@ -1126,7 +1387,7 @@ mod debug {
             let s = match &e.shape {
                 crate::dxf::Shape::Line { a, b } => format!("line ({},{})-({},{})", r(a[0]), r(a[1]), r(b[0]), r(b[1])),
                 crate::dxf::Shape::Circle { centre, radius } => format!("circle ({},{}) r{}", r(centre[0]), r(centre[1]), r(*radius)),
-                other => format!("{other:?}").chars().take(60).collect(),
+                other => format!("{other:?}").chars().take(400).collect(),
             };
             println!("{:>15} {:?} {s}", e.layer, e.style);
         }
