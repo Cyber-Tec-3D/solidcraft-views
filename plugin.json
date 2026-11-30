@@ -1,0 +1,23 @@
+{
+  "id": "my-plugin",
+  "name": "My Plugin",
+  "version": "0.1.0",
+  "description": "Adds a block of the size you enter.",
+  "min_host_version": "0.50.0",
+  "updates": {"github": "your-name/my-plugin"},
+  "capabilities": ["commands@0.2"],
+  "runtime": {
+    "module": "plugin.wasm",
+    "commands": ["solid.box"],
+    "entries": [{
+      "name": "block",
+      "effect": "edit",
+      "input_schema": {"type": "object", "properties": {
+        "length": {"type": "number", "title": "Length", "default": 40, "minimum": 0.1, "unit": "mm"},
+        "width": {"type": "number", "title": "Width", "default": 20, "minimum": 0.1, "unit": "mm"},
+        "height": {"type": "number", "title": "Height", "default": 10, "minimum": 0.1, "unit": "mm"}
+      }}
+    }],
+    "limits": {"fuel": 1000000000, "memory_mib": 32, "deadline_ms": 5000}
+  }
+}

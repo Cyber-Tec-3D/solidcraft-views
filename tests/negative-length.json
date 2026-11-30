@@ -1,0 +1,9 @@
+{
+  "entry": "block",
+  "description": "A length below zero is refused with the field's message, and nothing is added.",
+  "params": {"length": -5, "width": 20, "height": 10},
+  "expect": {
+    "error": "invalid_input",
+    "message": "must be a number above 0"
+  }
+}

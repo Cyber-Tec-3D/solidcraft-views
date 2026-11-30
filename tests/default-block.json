@@ -1,0 +1,9 @@
+{
+  "entry": "block",
+  "description": "The form's defaults make one 40 x 20 x 10 mm block.",
+  "params": {"length": 40, "width": 20, "height": 10},
+  "expect": {
+    "reply": {"result": {"block": [40, 20, 10]}},
+    "model": {"body_count": 1, "total": {"volume_mm3": 8000}}
+  }
+}
