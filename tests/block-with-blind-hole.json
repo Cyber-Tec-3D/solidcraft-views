@@ -5,7 +5,7 @@
   "expect": {
     "reply": {
       "loss_report": {
-        "summary": "Made the part from its front and top views and cut 1 hole and 1 pocket (third-angle, as the drawing says)."
+        "summary": "Made the part from its front and top views, cut 1 hole and 1 pocket and placed 4 dimensions (third-angle, as the drawing says)."
       }
     },
     "model": {

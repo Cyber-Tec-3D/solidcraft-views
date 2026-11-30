@@ -14,10 +14,10 @@ use std::collections::HashMap;
 
 use serde_json::{Value, json};
 
-use crate::dxf::{Drawing, Point, Shape, Style};
-use crate::features::{Cut, Kind};
+use crate::dxf::{DimensionKind, Drawing, Point, Shape, Style};
+use crate::features::{Axis, Cut, Kind, axes};
 use crate::geom::{self, Extent};
-use crate::views::{Layout, Role, View};
+use crate::views::{Layout, Role};
 
 pub const FORMAT: &str = "solidcraft/75";
 
@@ -30,73 +30,77 @@ pub struct Built {
     pub solid: bool,
     /// How many of the cuts were made.
     pub cuts: usize,
+    /// The drawing's dimensions (entity indexes) put on a sketch, and those that found no place.
+    pub placed: Vec<usize>,
+    pub unplaced: Vec<(usize, &'static str)>,
+    /// How many extrudes and other views' dimensions take their size from a dimension.
+    pub linked: usize,
+}
+
+/// One view's sketch to write, and the extrude after it.
+struct Step {
+    role: Role,
+    plane: &'static str,
+    sketch: Sketch,
+    placement: Placement,
+}
+
+struct Extrude {
+    name: String,
+    operation: &'static str,
+    /// The view whose sketch it extrudes, by its place in the steps.
+    step: usize,
+    /// The curves of the one region it takes; empty for all of the sketch.
+    curves: Vec<String>,
+    distance: f64,
+    start: f64,
+    /// The axis it runs along, when it runs through the whole part: its distance can then be the
+    /// dimension that gives the part's size along that axis.
+    through: Option<Axis>,
 }
 
 /// The design for a drawing's views, with `cuts` cut from the solid. `solid` false gives the
 /// sketches only. `scale` turns drawing units into millimetres.
 pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: bool, cuts: &[Cut]) -> Built {
     let [x, y, z] = layout.part_size();
-    let mut features = Vec::new();
-    let mut next_id = 1u32;
+    let mut steps: Vec<Step> = Vec::new();
+    let mut extrudes: Vec<Extrude> = Vec::new();
     let mut sketched = Vec::new();
-    let mut extrudes = 0u32;
 
     // The front first: its extrude makes the body the others are intersected with.
-    let order = [Role::Front, Role::Top, Role::Bottom, Role::Right, Role::Left];
-    for role in order {
+    for role in [Role::Front, Role::Top, Role::Bottom, Role::Right, Role::Left] {
         let Some(view) = layout.view(role) else { continue };
-        let (plane, through) = match role {
-            Role::Front => ("XZ", y),
-            Role::Top | Role::Bottom => ("XY", z),
-            Role::Right | Role::Left => ("YZ", x),
-            Role::Other => continue,
-        };
-        let sketch_id = next_id;
-        next_id += 1;
-        features.push(json!({
-            "id": sketch_id,
-            "name": format!("{} view", capitalised(role.name())),
-            "plane": {"name": plane, "type": "origin"},
-            "sketch": sketch(drawing, &view.entities, view, role, scale, false),
-            "suppressed": false,
-            "type": "sketch",
-        }));
+        let Some((_, along)) = axes(role) else { continue };
+        let through = [x, y, z][along_index(along)];
+        let placement = Placement { extent: view.extent, role, scale };
+        let sketch = sketch(drawing, &view.entities, &placement);
         sketched.push(role);
-
         // Each extrude needs the size it runs through, which another view gives.
-        let Some(through) = through.filter(|t| solid && *t > 0.0) else { continue };
-        extrudes += 1;
-        let first = extrudes == 1;
-        let mut extrude = json!({
-            "extent": {"convention": "total_distance", "direction": "positive", "distance": number(through * scale)},
-            "id": next_id,
-            "name": if first { format!("{} view extrude", capitalised(role.name())) } else { format!("{} view intersect", capitalised(role.name())) },
-            "operation": if first { "new_body" } else { "intersect" },
-            "param_names": [format!("d{extrudes}")],
-            "profiles": {"type": "all"},
-            "sketch": sketch_id,
-            "suppressed": false,
-            "type": "extrude",
-        });
-        if first {
-            extrude["body_names"] = json!([body_name(name)]);
+        if let Some(through) = through.filter(|t| solid && *t > 0.0) {
+            let first = extrudes.is_empty();
+            extrudes.push(Extrude {
+                name: format!("{} view {}", capitalised(role.name()), if first { "extrude" } else { "intersect" }),
+                operation: if first { "new_body" } else { "intersect" },
+                step: steps.len(),
+                curves: Vec::new(),
+                distance: through * scale,
+                start: 0.0,
+                through: Some(along),
+            });
         }
-        next_id += 1;
-        features.push(extrude);
+        steps.push(Step { role, plane: plane(role), sketch, placement });
     }
 
-    let solid = extrudes >= 2;
+    let solid = extrudes.len() >= 2;
     let mut made = 0;
     if solid {
         let mut counts: HashMap<&str, u32> = HashMap::new();
         for cut in cuts {
-            let Some(view) = layout.view(cut.role) else { continue };
-            let plane = match cut.role {
-                Role::Front => "XZ",
-                Role::Top | Role::Bottom => "XY",
-                Role::Right | Role::Left => "YZ",
-                Role::Other => continue,
-            };
+            let Some(k) = steps.iter().position(|s| s.role == cut.role) else { continue };
+            let curves: Vec<String> = cut.entities.iter().flat_map(|e| steps[k].sketch.of_entity.get(e).cloned().unwrap_or_default()).collect();
+            if curves.is_empty() {
+                continue;
+            }
             let what = match cut.kind {
                 Kind::Hole { .. } => "Hole",
                 Kind::Pocket { .. } => "Pocket",
@@ -104,52 +108,216 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
             };
             let n = counts.entry(what).or_insert(0);
             *n += 1;
-            let label = format!("{what} {n}");
-            let sketch_id = next_id;
-            features.push(json!({
-                "id": sketch_id,
-                "name": format!("{label} sketch"),
-                "plane": {"name": plane, "type": "origin"},
-                "sketch": sketch(drawing, &cut.entities, view, cut.role, scale, true),
-                "suppressed": false,
-                "type": "sketch",
-            }));
-            extrudes += 1;
-            let mut extent = json!({"convention": "total_distance", "direction": "positive", "distance": number((cut.depth[1] - cut.depth[0]) * scale)});
-            let mut params = vec![format!("d{extrudes}")];
-            // A cut that starts inside the part starts this far along the plane's normal; the
-            // offset is a parameter of its own.
-            if cut.depth[0] * scale > 1e-6 {
-                extent["start_offset"] = json!(number(cut.depth[0] * scale));
-                extrudes += 1;
-                params.push(format!("d{extrudes}"));
-            }
-            features.push(json!({
-                "extent": extent,
-                "id": sketch_id + 1,
-                "name": label,
-                "operation": "cut",
-                "param_names": params,
-                "profiles": {"type": "all"},
-                "sketch": sketch_id,
-                "suppressed": false,
-                "type": "extrude",
-            }));
-            next_id += 2;
+            extrudes.push(Extrude {
+                name: format!("{what} {n}"),
+                operation: "cut",
+                step: k,
+                curves,
+                distance: (cut.depth[1] - cut.depth[0]) * scale,
+                start: cut.depth[0] * scale,
+                through: if cut.through { axes(cut.role).map(|(_, along)| along) } else { None },
+            });
             made += 1;
         }
     }
+
+    // The drawing's dimensions, each on the sketch of the view it is drawn on. Their parameters
+    // are named first, d1 on, and the extrudes' after them.
+    let mut placed = Vec::new();
+    let mut unplaced = Vec::new();
+    let mut next_param = 0u32;
+    // What each placed across or up dimension sizes: the world axis, its value in mm, its
+    // parameter, the view it is on, and where it runs along that axis (mm from the part's
+    // lowest side).
+    let mut sizes: Vec<(Axis, f64, String, Role, [f64; 2])> = Vec::new();
+    for (i, entity) in drawing.entities.iter().enumerate() {
+        let Shape::Dimension { kind, value, text, from, to, angle, .. } = &entity.shape else { continue };
+        let Some(value) = dimension_value(*value, text.as_deref()) else {
+            unplaced.push((i, "its value could not be read"));
+            continue;
+        };
+        let (Some(from), Some(to)) = (from, to) else {
+            unplaced.push((i, "the file does not say what it measures"));
+            continue;
+        };
+        let value = (value * scale * 1e6).round() / 1e6;
+        let mut why = "it measures to a point no sketch has, such as the middle of an edge";
+        let mut done = false;
+        for step in steps.iter_mut() {
+            // Only on the sketch of the view it is drawn on.
+            if !step.placement.holds(*from) || !step.placement.holds(*to) {
+                continue;
+            }
+            let (a, b) = (step.placement.place(*from), step.placement.place(*to));
+            let param = format!("d{}", next_param + 1);
+            match step.sketch.dimension(*kind, a, b, *angle, value, &param) {
+                Ok(Some((ax, lo, hi))) => {
+                    next_param += 1;
+                    if let Some((shown, _)) = axes(step.role) {
+                        let s = sign(step.role, shown[ax]);
+                        let (a, b) = (s * lo, s * hi);
+                        sizes.push((shown[ax], value, param, step.role, [a.min(b), a.max(b)]));
+                    }
+                    done = true;
+                    break;
+                }
+                Ok(None) => {
+                    next_param += 1;
+                    done = true;
+                    break;
+                }
+                Err(Some(reason)) => why = reason,
+                Err(None) => {}
+            }
+        }
+        if done { placed.push(i) } else { unplaced.push((i, why)) }
+    }
+
+    // A dimension of the part's whole width, depth or height on one view goes on the other views
+    // that show that size too, as the expression naming it, so changing it changes them all.
+    let full = [x, y, z].map(|v| v.map(|v| v * scale));
+    let mut linked_sizes = 0;
+    for (axis, value, param, role, span) in sizes.clone() {
+        let Some(size) = full[along_index(axis)] else { continue };
+        if span[0].abs() > 1e-3 || (span[1] - size).abs() > 1e-3 {
+            continue;
+        }
+        for step in steps.iter_mut().filter(|st| st.role != role) {
+            let Some((shown, _)) = axes(step.role) else { continue };
+            let Some(ax) = shown.iter().position(|&a| a == axis) else { continue };
+            let s = sign(step.role, axis);
+            let (lo, hi) = ((s * span[0]).min(s * span[1]), (s * span[0]).max(s * span[1]));
+            if step.sketch.spanned(ax, lo, hi) {
+                continue;
+            }
+            let name = format!("d{}", next_param + 1);
+            if step.sketch.link(ax, lo, hi, value, &name, &param) {
+                next_param += 1;
+                linked_sizes += 1;
+            }
+        }
+    }
+
+    // Write the features: each view's sketch, then the extrudes that make the solid, then the
+    // cuts, all from the views' sketches.
+    let mut params = Vec::new();
+    let mut features = Vec::new();
+    let mut sketch_ids = Vec::new();
+    let mut next_id = 1u32;
+    let outline: Vec<usize> = (0..extrudes.len()).filter(|&e| extrudes[e].operation != "cut").collect();
+    let cut_list: Vec<usize> = (0..extrudes.len()).filter(|&e| extrudes[e].operation == "cut").collect();
+    let write_extrude = |e: &Extrude, sketch_id: u32, next_id: &mut u32, next_param: &mut u32, features: &mut Vec<Value>, linked: &mut usize| {
+        *next_param += 1;
+        let mut names = vec![format!("d{next_param}")];
+        // Through the whole part: the dimension giving the part's size that way, if one does.
+        let distance = e
+            .through
+            .and_then(|ax| sizes.iter().find(|(a, v, _, _, _)| *a == ax && (v - e.distance).abs() < 1e-6))
+            .map(|(_, _, p, _, _)| {
+                *linked += 1;
+                p.clone()
+            })
+            .unwrap_or_else(|| number(e.distance));
+        let mut extent = json!({"convention": "total_distance", "direction": "positive", "distance": distance});
+        // A cut that starts inside the part starts this far along the plane's normal; the
+        // offset is a parameter of its own.
+        if e.start > 1e-6 {
+            extent["start_offset"] = json!(number(e.start));
+            *next_param += 1;
+            names.push(format!("d{next_param}"));
+        }
+        let profiles = if e.curves.is_empty() { json!({"type": "all"}) } else { json!({"loops": [e.curves], "type": "curves"}) };
+        let mut feature = json!({
+            "extent": extent,
+            "id": *next_id,
+            "name": e.name,
+            "operation": e.operation,
+            "param_names": names,
+            "profiles": profiles,
+            "sketch": sketch_id,
+            "suppressed": false,
+            "type": "extrude",
+        });
+        if e.operation == "new_body" {
+            feature["body_names"] = json!([body_name(name)]);
+        }
+        *next_id += 1;
+        features.push(feature);
+    };
+    let mut linked = 0;
+    for (k, step) in steps.into_iter().enumerate() {
+        let sketch_id = next_id;
+        next_id += 1;
+        features.push(json!({
+            "id": sketch_id,
+            "name": format!("{} view", capitalised(step.role.name())),
+            "plane": {"name": step.plane, "type": "origin"},
+            "sketch": step.sketch.finish(&mut params),
+            "suppressed": false,
+            "type": "sketch",
+        }));
+        sketch_ids.push(sketch_id);
+        for &e in outline.iter().filter(|&&e| extrudes[e].step == k) {
+            write_extrude(&extrudes[e], sketch_id, &mut next_id, &mut next_param, &mut features, &mut linked);
+        }
+    }
+    for &e in &cut_list {
+        let sketch_id = sketch_ids[extrudes[e].step];
+        write_extrude(&extrudes[e], sketch_id, &mut next_id, &mut next_param, &mut features, &mut linked);
+    }
+
     let design = json!({
         "features": features,
         "format": FORMAT,
         "name": name,
         "next_component_color_index": 0,
         "next_id": next_id,
-        "params": [],
-        "reserved_body_names": if extrudes > 0 { json!([body_name(name)]) } else { json!([]) },
+        "params": params,
+        "reserved_body_names": if outline.is_empty() { json!([]) } else { json!([body_name(name)]) },
         "units": "mm",
     });
-    Built { design, sketched, solid, cuts: made }
+    Built { design, sketched, solid, cuts: made, placed, unplaced, linked: linked + linked_sizes }
+}
+
+/// Which way a sketch's axis runs against the world axis it shows: the Front plane's sketch y is
+/// -Z; every other axis runs the same way.
+fn sign(role: Role, axis: Axis) -> f64 {
+    if role == Role::Front && axis == Axis::Z { -1.0 } else { 1.0 }
+}
+
+fn plane(role: Role) -> &'static str {
+    match role {
+        Role::Front => "XZ",
+        Role::Top | Role::Bottom => "XY",
+        _ => "YZ",
+    }
+}
+
+fn along_index(axis: Axis) -> usize {
+    match axis {
+        Axis::X => 0,
+        Axis::Y => 1,
+        Axis::Z => 2,
+    }
+}
+
+/// A dimension's value in drawing units: the number its text gives, when the drafter typed one
+/// over the measurement, else what it measures. "<>" in a text stands for the measurement.
+pub fn dimension_value(measured: Option<f64>, text: Option<&str>) -> Option<f64> {
+    if let Some(t) = text.filter(|t| !t.contains("<>")) {
+        // Formatting codes (\A1; and the like) and symbols around the number go.
+        let plain: String = t.split(';').last().unwrap_or(t).to_string();
+        let number: String = plain
+            .chars()
+            .skip_while(|c| !c.is_ascii_digit() && *c != '.')
+            .take_while(|c| c.is_ascii_digit() || *c == '.' || *c == ',')
+            .map(|c| if c == ',' { '.' } else { c })
+            .collect();
+        if let Ok(v) = number.parse::<f64>() {
+            return (v > 0.0).then_some(v);
+        }
+    }
+    measured.filter(|v| *v > 0.0)
 }
 
 fn body_name(_file: &str) -> String {
@@ -195,24 +363,30 @@ impl Placement {
         }
     }
 
+    /// Whether a point of the drawing is on this view (its box, with a little room).
+    fn holds(&self, p: Point) -> bool {
+        let [lo, hi] = self.extent;
+        let room = (hi[0] - lo[0]).max(hi[1] - lo[1]) * 1e-3 + 1e-6;
+        p[0] >= lo[0] - room && p[0] <= hi[0] + room && p[1] >= lo[1] - room && p[1] <= hi[1] + room
+    }
+
     /// Whether the placement mirrors the drawing, which turns arcs the other way.
     fn mirrors(&self) -> bool {
         matches!(self.role, Role::Front | Role::Bottom | Role::Left)
     }
 }
 
-/// Entities of a view as a sketch: visible edges as curves, hidden and centre lines as
-/// construction geometry, which is shown but takes no part in profiles. `all_curves` makes every
-/// entity a curve, for a cut's loop.
-fn sketch(drawing: &Drawing, entities: &[usize], view: &View, role: Role, scale: f64, all_curves: bool) -> Value {
-    let placement = Placement { extent: view.extent, role, scale };
+/// A view's entities as a sketch: visible edges as curves, hidden and centre lines as
+/// construction geometry, which is shown but takes no part in profiles.
+fn sketch(drawing: &Drawing, entities: &[usize], placement: &Placement) -> Sketch {
     let mut s = Sketch::new();
     for &i in entities {
         let entity = &drawing.entities[i];
-        let construction = !all_curves && entity.style != Style::Solid;
+        let construction = entity.style != Style::Solid;
+        let mut ids = Vec::new();
         match &entity.shape {
-            Shape::Line { a, b } => s.line(placement.place(*a), placement.place(*b), construction),
-            Shape::Circle { centre, radius } => s.circle(placement.place(*centre), radius * scale, construction),
+            Shape::Line { a, b } => ids.extend(s.line(placement.place(*a), placement.place(*b), construction)),
+            Shape::Circle { centre, radius } => ids.extend(s.circle(placement.place(*centre), radius * placement.scale, construction)),
             Shape::Arc { centre, radius, start, end } => {
                 let at = |deg: f64| {
                     let r = deg.to_radians();
@@ -220,7 +394,7 @@ fn sketch(drawing: &Drawing, entities: &[usize], view: &View, role: Role, scale:
                 };
                 let (p0, p1) = (placement.place(at(*start)), placement.place(at(*end)));
                 let c = placement.place(*centre);
-                if placement.mirrors() { s.arc(c, p1, p0, construction) } else { s.arc(c, p0, p1, construction) }
+                ids.extend(if placement.mirrors() { s.arc(c, p1, p0, construction) } else { s.arc(c, p0, p1, construction) });
             }
             Shape::Polyline { vertices, closed } => {
                 let n = vertices.len();
@@ -229,33 +403,60 @@ fn sketch(drawing: &Drawing, entities: &[usize], view: &View, role: Role, scale:
                     let (p0, bulge) = vertices[k];
                     let p1 = vertices[(k + 1) % n].0;
                     if bulge.abs() < 1e-9 {
-                        s.line(placement.place(p0), placement.place(p1), construction);
+                        ids.extend(s.line(placement.place(p0), placement.place(p1), construction));
                     } else if let Some(c) = geom::bulge_centre(p0, p1, bulge) {
                         // A positive bulge turns counter-clockwise from p0 to p1.
                         let (a, b) = if (bulge > 0.0) != placement.mirrors() { (p0, p1) } else { (p1, p0) };
-                        s.arc(placement.place(c), placement.place(a), placement.place(b), construction);
+                        ids.extend(s.arc(placement.place(c), placement.place(a), placement.place(b), construction));
                     }
                 }
             }
             Shape::Dimension { .. } | Shape::Text { .. } | Shape::Other(_) => {}
         }
+        if !ids.is_empty() {
+            s.of_entity.insert(i, ids);
+        }
     }
-    s.finish()
+    s
 }
 
 /// A sketch being written: points shared by the curves that meet at them, so profiles close.
 struct Sketch {
     points: Vec<Value>,
+    pos: Vec<Point>,
     at: HashMap<(i64, i64), usize>,
     curves: Vec<Value>,
+    /// Circles and arcs by their centre point, with their radius and curve index.
+    round: Vec<(usize, f64, usize)>,
     constraints: Vec<Value>,
     counters: HashMap<&'static str, u32>,
+    /// Dimensions: the constraint without its id, its parameter's name, its value, and the
+    /// expression it takes from another dimension, if it does.
+    dimensions: Vec<(Value, String, f64, Option<String>)>,
+    /// The curves each of the drawing's entities became, by entity index.
+    of_entity: HashMap<usize, Vec<String>>,
+}
+
+fn key(p: Point) -> (i64, i64) {
+    ((p[0] * 1000.0).round() as i64, (p[1] * 1000.0).round() as i64)
 }
 
 impl Sketch {
     fn new() -> Sketch {
-        let mut s = Sketch { points: Vec::new(), at: HashMap::new(), curves: Vec::new(), constraints: Vec::new(), counters: HashMap::new() };
+        let mut s = Sketch {
+            points: Vec::new(),
+            pos: Vec::new(),
+            at: HashMap::new(),
+            curves: Vec::new(),
+            round: Vec::new(),
+            constraints: Vec::new(),
+            counters: HashMap::new(),
+            dimensions: Vec::new(),
+            of_entity: HashMap::new(),
+        };
         s.points.push(json!({"fixed": true, "id": "origin", "pos": [0.0, 0.0]}));
+        s.pos.push([0.0, 0.0]);
+        s.at.insert((0, 0), 0);
         s
     }
 
@@ -267,53 +468,197 @@ impl Sketch {
 
     /// The point at `p`, made if there is none there yet. Points within a micrometre are one.
     fn point(&mut self, p: Point, id: String) -> usize {
-        let key = ((p[0] * 1000.0).round() as i64, (p[1] * 1000.0).round() as i64);
-        if let Some(&i) = self.at.get(&key) {
+        let k = key(p);
+        // The origin itself (index 0) is fixed and never a curve's end: a curve that starts on
+        // it gets its own point, held there by a coincident constraint, as SolidCraft does.
+        if let Some(&i) = self.at.get(&k).filter(|&&i| i != 0) {
             return i;
         }
         let i = self.points.len();
         self.points.push(json!({"fixed": false, "id": id, "pos": [p[0], p[1]]}));
-        self.at.insert(key, i);
-        // A point on the origin is held there, as SolidCraft does when you draw one.
-        if key == (0, 0) {
-            let k = self.next("k");
-            self.constraints.push(json!({"id": format!("k{k}"), "p": 0, "q": i, "type": "coincident"}));
+        self.pos.push(p);
+        self.at.insert(k, i);
+        if k == (0, 0) {
+            let n = self.next("k");
+            self.constraints.push(json!({"id": format!("k{n}"), "p": 0, "q": i, "type": "coincident"}));
         }
         i
     }
 
-    fn line(&mut self, a: Point, b: Point, construction: bool) {
+    /// The point already at `p`, if any.
+    fn find(&self, p: Point) -> Option<usize> {
+        self.at.get(&key(p)).copied()
+    }
+
+    /// The nearest point level with `p` along axis `ax` (same x for 0, same y for 1), other than
+    /// `not`.
+    fn level(&self, p: Point, ax: usize, not: Option<usize>) -> Option<usize> {
+        (1..self.pos.len())
+            .filter(|&i| Some(i) != not && (self.pos[i][ax] - p[ax]).abs() < 1e-3)
+            .min_by(|&i, &j| {
+                let d = |k: usize| (self.pos[k][0] - p[0]).powi(2) + (self.pos[k][1] - p[1]).powi(2);
+                d(i).total_cmp(&d(j))
+            })
+    }
+
+    /// Adds a dimension measuring from `a` to `b` (sketch coordinates), with the parameter
+    /// `param`. Gives the sketch axis an across or up dimension sizes (0 for x, 1 for y).
+    /// `Err(None)` when this sketch lacks what it measures, `Err(Some(why))` when no sketch could
+    /// take it.
+    fn dimension(&mut self, kind: DimensionKind, a: Point, b: Point, angle: f64, value: f64, param: &str) -> Result<Option<(usize, f64, f64)>, Option<&'static str>> {
+        let mut sizes = None;
+        let constraint = match kind {
+            DimensionKind::Linear | DimensionKind::Aligned => {
+                let turn = angle.rem_euclid(180.0);
+                let axis = if kind == DimensionKind::Aligned {
+                    None
+                } else if turn < 1e-6 || turn > 180.0 - 1e-6 {
+                    Some(0)
+                } else if (turn - 90.0).abs() < 1e-6 {
+                    Some(1)
+                } else {
+                    return Err(Some("it measures at an angle, which is not placed yet"));
+                };
+                // An across or up dimension only fixes a difference along its axis, so where it
+                // measures from the middle of an edge, any point level with that spot will do.
+                let (p, q) = match axis {
+                    Some(ax) => {
+                        let Some(p) = self.find(a).or_else(|| self.level(a, ax, None)) else { return Err(None) };
+                        let Some(q) = self.find(b).or_else(|| self.level(b, ax, Some(p))) else { return Err(None) };
+                        (p, q)
+                    }
+                    None => match (self.find(a), self.find(b)) {
+                        (Some(p), Some(q)) => (p, q),
+                        _ => return Err(None),
+                    },
+                };
+                if p == q {
+                    return Err(None);
+                }
+                match axis {
+                    Some(ax) => {
+                        // Measured left to right or bottom to top, so the value is positive.
+                        let (p, q) = if self.pos[p][ax] <= self.pos[q][ax] { (p, q) } else { (q, p) };
+                        if (self.pos[q][ax] - self.pos[p][ax]).abs() < 1e-6 {
+                            return Err(None);
+                        }
+                        sizes = Some((ax, self.pos[p][ax], self.pos[q][ax]));
+                        json!({"p": p, "q": q, "type": if ax == 0 { "distance_x" } else { "distance_y" }})
+                    }
+                    None => json!({"p": p, "q": q, "type": "distance"}),
+                }
+            }
+            DimensionKind::Diameter | DimensionKind::Radius => {
+                let (centre, radius) = if kind == DimensionKind::Diameter {
+                    ([(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0], ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2)).sqrt() / 2.0)
+                } else {
+                    (a, ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2)).sqrt())
+                };
+                let Some(c) = self.find(centre) else { return Err(None) };
+                let Some(&(_, _, curve)) = self.round.iter().find(|(pc, r, _)| *pc == c && (r - radius).abs() < 1e-3) else {
+                    return Err(None);
+                };
+                json!({"c": curve, "type": if kind == DimensionKind::Diameter { "diameter" } else { "radius" }})
+            }
+            _ => return Err(Some("angle and ordinate dimensions are not placed yet")),
+        };
+        // The same measurement twice is placed once.
+        if self.dimensions.iter().any(|(c, _, _, _)| *c == constraint) {
+            return Ok(None);
+        }
+        self.dimensions.push((constraint, param.to_string(), value, None));
+        Ok(sizes)
+    }
+
+    /// Whether this sketch already has dimensions along axis `ax` at both of the levels `lo` and
+    /// `hi`, which would make a dimension between them one too many.
+    fn spanned(&self, ax: usize, lo: f64, hi: f64) -> bool {
+        let kind = if ax == 0 { "distance_x" } else { "distance_y" };
+        let touches = |level: f64| {
+            self.dimensions.iter().any(|(c, _, _, _)| {
+                c["type"] == kind
+                    && ["p", "q"].iter().any(|k| c[*k].as_u64().is_some_and(|i| (self.pos[i as usize][ax] - level).abs() < 1e-3))
+            })
+        };
+        touches(lo) && touches(hi)
+    }
+
+    /// Adds a dimension along axis `ax` between the levels `lo` and `hi` whose parameter
+    /// `param` is the expression `expr`: another view's dimension of the same size.
+    fn link(&mut self, ax: usize, lo: f64, hi: f64, value: f64, param: &str, expr: &str) -> bool {
+        let mut at = [0.0, 0.0];
+        at[ax] = lo;
+        let Some(p) = self.level(at, ax, None) else { return false };
+        at[ax] = hi;
+        let Some(q) = self.level(at, ax, Some(p)) else { return false };
+        let (p, q) = if self.pos[p][ax] <= self.pos[q][ax] { (p, q) } else { (q, p) };
+        let constraint = json!({"p": p, "q": q, "type": if ax == 0 { "distance_x" } else { "distance_y" }});
+        self.dimensions.push((constraint, param.to_string(), value, Some(expr.to_string())));
+        true
+    }
+
+    fn line(&mut self, a: Point, b: Point, construction: bool) -> Option<String> {
         if (a[0] - b[0]).abs() < 1e-6 && (a[1] - b[1]).abs() < 1e-6 {
-            return;
+            return None;
         }
         let n = self.next("l");
         let pa = self.point(a, format!("l{n}.start"));
         let pb = self.point(b, format!("l{n}.end"));
+        // A line drawn exactly level or upright is held so, as SolidCraft does when you draw one:
+        // without it a dimension moves one corner instead of an edge.
+        let curve = self.curves.len();
+        let (pa_pos, pb_pos) = (self.pos[pa], self.pos[pb]);
+        let held = if (pa_pos[1] - pb_pos[1]).abs() < 1e-6 {
+            Some("horizontal")
+        } else if (pa_pos[0] - pb_pos[0]).abs() < 1e-6 {
+            Some("vertical")
+        } else {
+            None
+        };
+        if let Some(kind) = held {
+            let k = self.next("k");
+            self.constraints.push(json!({"id": format!("k{k}"), "l": curve, "type": kind}));
+        }
         self.curves.push(json!({"a": pa, "b": pb, "construction": construction, "id": format!("l{n}"), "type": "line"}));
+        Some(format!("l{n}"))
     }
 
-    fn circle(&mut self, c: Point, r: f64, construction: bool) {
+    fn circle(&mut self, c: Point, r: f64, construction: bool) -> Option<String> {
         if r <= 1e-6 {
-            return;
+            return None;
         }
         let n = self.next("c");
         let pc = self.point(c, format!("c{n}.center"));
+        self.round.push((pc, r, self.curves.len()));
         self.curves.push(json!({"c": pc, "construction": construction, "id": format!("c{n}"), "r": r, "type": "circle"}));
+        Some(format!("c{n}"))
     }
 
     /// An arc counter-clockwise from `a` to `b` about `c`.
-    fn arc(&mut self, c: Point, a: Point, b: Point, construction: bool) {
+    fn arc(&mut self, c: Point, a: Point, b: Point, construction: bool) -> Option<String> {
         let n = self.next("a");
         let pc = self.point(c, format!("a{n}.center"));
         let pa = self.point(a, format!("a{n}.start"));
         let pb = self.point(b, format!("a{n}.end"));
         if pa == pb {
-            return;
+            return None;
         }
+        let r = ((a[0] - c[0]).powi(2) + (a[1] - c[1]).powi(2)).sqrt();
+        self.round.push((pc, r, self.curves.len()));
         self.curves.push(json!({"a": pa, "b": pb, "c": pc, "construction": construction, "id": format!("a{n}"), "type": "arc"}));
+        Some(format!("a{n}"))
     }
 
-    fn finish(self) -> Value {
+    /// The sketch as the design file writes it, adding its dimensions' parameters to `params`.
+    fn finish(mut self, params: &mut Vec<Value>) -> Value {
+        for (mut constraint, name, value, expr) in std::mem::take(&mut self.dimensions) {
+            let n = self.next("k");
+            constraint["id"] = json!(format!("k{n}"));
+            constraint["param"] = json!(name);
+            constraint["value"] = json!(value);
+            self.constraints.push(constraint);
+            params.push(json!({"expr": expr.unwrap_or_else(|| number(value)), "model": true, "name": name, "unit": "mm"}));
+        }
         let counters: serde_json::Map<String, Value> =
             self.counters.into_iter().map(|(k, v)| (k.to_string(), json!(v))).collect();
         json!({"constraints": self.constraints, "counters": counters, "curves": self.curves, "points": self.points})
@@ -350,20 +695,101 @@ mod tests {
         let b = built("l-bracket.dxf");
         assert!(b.solid);
         assert_eq!(b.sketched, vec![Role::Front, Role::Top, Role::Left]);
+        // Each runs through the part, so its distance is the dimension giving that size: 30 deep
+        // (d5, on the left view), 50 tall (d2) and 60 wide (d1).
         assert_eq!(
             extrudes(&b),
             vec![
-                ("Front view extrude".into(), "new_body".into(), "30".into()),
-                ("Top view intersect".into(), "intersect".into(), "50".into()),
-                ("Left view intersect".into(), "intersect".into(), "60".into()),
+                ("Front view extrude".into(), "new_body".into(), "d5".into()),
+                ("Top view intersect".into(), "intersect".into(), "d2".into()),
+                ("Left view intersect".into(), "intersect".into(), "d1".into()),
             ]
         );
+        // The three extrudes, and three overall sizes carried to the views that show them too.
+        assert_eq!(b.linked, 6);
         // The front's L lands with its corner on the origin, Z drawn as the plane's -y.
         let front = &b.design["features"][0]["sketch"];
         let pos: Vec<[f64; 2]> = front["points"].as_array().unwrap().iter().map(|p| [p["pos"][0].as_f64().unwrap(), p["pos"][1].as_f64().unwrap()]).collect();
         assert!(pos.contains(&[60.0, 0.0]) && pos.contains(&[0.0, -50.0]) && pos.contains(&[5.0, -5.0]), "{pos:?}");
         assert_eq!(front["curves"].as_array().unwrap().len(), 6);
-        assert_eq!(front["constraints"].as_array().unwrap().len(), 1); // the corner held on the origin
+        let constraints: Vec<(String, f64)> = front["constraints"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| (c["type"].as_str().unwrap().to_string(), c["value"].as_f64().unwrap_or(0.0)))
+            .collect();
+        let kinds = |t: &str| constraints.iter().filter(|c| c.0 == t).count();
+        // The L's six edges are all level or upright, and held so; one corner sits on the origin.
+        assert_eq!((kinds("horizontal"), kinds("vertical"), kinds("coincident")), (3, 3, 1));
+        let dims: Vec<(String, f64)> = constraints.iter().filter(|c| c.0.starts_with("distance")).cloned().collect();
+        let expect = [("distance_x", 60.0), ("distance_y", 50.0), ("distance_y", 5.0), ("distance_x", 5.0)];
+        assert_eq!(dims, expect.map(|(t, v)| (t.to_string(), v)).to_vec());
+        assert_eq!((b.placed.len(), b.unplaced.len()), (5, 0));
+    }
+
+    /// Where each of a drawing's dimensions went: the sketch's name, the constraint and value.
+    fn dimensions(b: &Built) -> Vec<(String, String, f64)> {
+        let mut out = Vec::new();
+        for f in b.design["features"].as_array().unwrap().iter().filter(|f| f["type"] == "sketch") {
+            for c in f["sketch"]["constraints"].as_array().unwrap().iter().filter(|c| c.get("param").is_some()) {
+                out.push((f["name"].as_str().unwrap().into(), c["type"].as_str().unwrap().into(), c["value"].as_f64().unwrap()));
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn every_dimension_of_the_plate_lands_and_drives_the_holes() {
+        let b = built("plate-with-holes.dxf");
+        assert!(b.unplaced.is_empty(), "{:?}", b.unplaced);
+        let d = dimensions(&b);
+        assert!(d.contains(&("Front view".into(), "distance_x".into(), 100.0)));
+        assert!(d.contains(&("Front view".into(), "distance_y".into(), 6.0)));
+        assert!(d.contains(&("Top view".into(), "distance_y".into(), 60.0)));
+        // From the plate's corner to a hole's centre: both are in the top view's sketch.
+        assert!(d.contains(&("Top view".into(), "distance_x".into(), 10.0)), "{d:?}");
+        assert!(d.contains(&("Top view".into(), "diameter".into(), 8.0)), "{d:?}");
+        // The holes are cut from their circles in the top view's sketch, through the plate's
+        // thickness: the front view's 6 mm dimension, d2.
+        let holes: Vec<_> = extrudes(&b).into_iter().filter(|e| e.1 == "cut").collect();
+        assert_eq!(holes.len(), 4);
+        assert!(holes.iter().all(|h| h.2 == "d2"), "{holes:?}");
+        // Parameters are numbered across the design, extrudes included, each once.
+        let mut names: Vec<String> = b.design["params"].as_array().unwrap().iter().map(|p| p["name"].as_str().unwrap().into()).collect();
+        let count = names.len();
+        names.sort();
+        names.dedup();
+        assert_eq!((count, names.len()), (6, 6));
+        // The width, dimensioned on the front view only, is carried to the top view as "d1".
+        let width = b.design["params"].as_array().unwrap().iter().find(|p| p["expr"] == "d1").unwrap();
+        let name = width["name"].as_str().unwrap();
+        let top = b.design["features"].as_array().unwrap().iter().find(|f| f["name"] == "Top view").unwrap();
+        let c = top["sketch"]["constraints"].as_array().unwrap().iter().find(|c| c["param"] == name).unwrap();
+        assert_eq!((c["type"].as_str(), c["value"].as_f64()), (Some("distance_x"), Some(100.0)));
+    }
+
+    #[test]
+    fn the_pocket_is_cut_from_the_top_views_sketch_with_its_dimensions() {
+        let b = built("block-with-pocket.dxf");
+        assert!(b.unplaced.is_empty(), "{:?}", b.unplaced);
+        let d = dimensions(&b);
+        assert!(d.contains(&("Top view".into(), "distance_x".into(), 40.0)));
+        assert!(d.contains(&("Top view".into(), "distance_y".into(), 20.0)));
+        // The pocket is cut from its rectangle in the top view's sketch, 10 deep from 20 up.
+        let pocket = b.design["features"].as_array().unwrap().iter().find(|f| f["name"] == "Pocket 1").unwrap();
+        assert_eq!(pocket["profiles"]["loops"][0].as_array().unwrap().len(), 4);
+        assert_eq!((pocket["extent"]["distance"].as_str(), pocket["extent"]["start_offset"].as_str()), (Some("10"), Some("20")));
+        assert!(d.contains(&("Right view".into(), "distance_x".into(), 50.0)));
+    }
+
+    #[test]
+    fn a_typed_value_wins_over_the_measured_one() {
+        assert_eq!(dimension_value(Some(9.8), Some("10")), Some(10.0));
+        assert_eq!(dimension_value(Some(9.8), Some("%%c8")), Some(8.0));
+        assert_eq!(dimension_value(Some(9.8), Some("\\A1;12,5")), Some(12.5));
+        assert_eq!(dimension_value(Some(9.8), Some("<> TYP")), Some(9.8));
+        assert_eq!(dimension_value(Some(9.8), Some("REF")), Some(9.8));
+        assert_eq!(dimension_value(None, None), None);
     }
 
     #[test]

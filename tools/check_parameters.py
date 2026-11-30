@@ -1,0 +1,54 @@
+"""Checks that the drawing's dimensions drive the imported part.
+
+Opens each test drawing through the plugin (solidcraft-cli plugin test --out keeps the designs),
+changes one of its dimensions, and checks the part's volume and size follow. Run from the
+repository root after building:  python tools/check_parameters.py [path/to/solidcraft-cli]
+"""
+
+import json
+import math
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+CLI = sys.argv[1] if len(sys.argv) > 1 else "solidcraft-cli"
+
+# (drawing, parameter, new value, volume in mm3, the part's largest corner)
+CHANGES = [
+    # The plate: 100 wide (d1, front view, carried to the top view), 6 thick (d2), 60 deep (d3),
+    # a hole 10 from its edge (d4) and 8 across (d5).
+    ("plate-with-holes", "d1", "120", 120 * 60 * 6 - 4 * math.pi * 16 * 6, [120, 60, 6]),
+    ("plate-with-holes", "d2", "10", 100 * 60 * 10 - 4 * math.pi * 16 * 10, [100, 60, 10]),
+    ("plate-with-holes", "d3", "80", 100 * 80 * 6 - 4 * math.pi * 16 * 6, [100, 80, 6]),
+    ("plate-with-holes", "d5", "12", 36000 - 3 * math.pi * 16 * 6 - math.pi * 36 * 6, [100, 60, 6]),
+    # The L bracket: 60 wide (d1), 50 tall (d2), 30 deep (d5, on the left view).
+    ("l-bracket", "d1", "80", (80 * 5 + 5 * 45) * 30, [80, 30, 50]),
+    ("l-bracket", "d2", "70", (60 * 5 + 5 * 65) * 30, [60, 30, 70]),
+    ("l-bracket", "d5", "40", 525 * 40, [60, 40, 50]),
+]
+
+
+def main():
+    with tempfile.TemporaryDirectory() as out:
+        subprocess.run([CLI, "plugin", "test", "dist/solidcraft-views", "--out", out], check=True, capture_output=True)
+        failed = 0
+        for drawing, param, value, volume, corner in CHANGES:
+            script = Path(out) / "change.json"
+            script.write_text(json.dumps({"commands": [
+                {"command": "parameters.change", "params": {"name": param, "expression": value}}]}))
+            run = subprocess.run([CLI, "eval", str(script), "--in", str(Path(out) / f"{drawing}.sc")],
+                                 capture_output=True, text=True)
+            got = json.loads(run.stdout) if run.returncode == 0 else {}
+            got_volume = got.get("total", {}).get("volume_mm3")
+            got_corner = got.get("bodies", [{}])[0].get("bbox", {}).get("max")
+            ok = (got_volume is not None and abs(got_volume - volume) < 1e-6 * volume
+                  and got_corner is not None and all(abs(a - b) < 1e-6 for a, b in zip(got_corner, corner)))
+            print(f"{'pass' if ok else 'FAIL'}  {drawing}: {param} = {value}: volume {got_volume}, expected "
+                  f"{round(volume, 3)}; corner {got_corner}, expected {corner}")
+            failed += not ok
+        sys.exit(1 if failed else 0)
+
+
+if __name__ == "__main__":
+    main()

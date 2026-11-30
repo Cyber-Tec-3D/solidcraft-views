@@ -14,7 +14,7 @@
     },
     "reply": {
       "loss_report": {
-        "summary": "Made the part from its front and top views and cut 4 holes (first-angle, as chosen)."
+        "summary": "Made the part from its front and top views, cut 4 holes and placed 5 dimensions (first-angle, as chosen)."
       }
     },
     "tolerance": 1e-06

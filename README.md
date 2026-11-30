@@ -19,7 +19,7 @@ for the whole idea.
 
 ## What it does now
 
-Version 0.4.0 opens a DXF drawing as a part. Open it with **File › Open** or drag it onto
+Version 0.5.0 opens a DXF drawing as a part, driven by the drawing's dimensions. Open it with **File › Open** or drag it onto
 SolidCraft (or use **Plugins › Model from Views › Drawing views** if SolidCraft's own DXF reader
 takes File › Open), choose the projection if the drawing doesn't make it clear, and it opens as a
 new design with:
@@ -29,8 +29,14 @@ new design with:
   construction lines, shown but not part of profiles;
 - the front extruded through the part's depth, and the top and side views each extruded through
   the part and intersected with it. What is left is the solid all the views agree on;
-- its holes and pockets cut, each with a sketch of its own and a cut named "Hole 1",
-  "Pocket 1" and so on.
+- its holes and pockets cut from their outlines in the view's sketch, named "Hole 1", "Pocket 1"
+  and so on;
+- the drawing's dimensions on the sketches, as parameters (d1, d2 and on). Lines drawn level or
+  upright are held so. A dimension of the part's whole width, depth or height also goes on the
+  other views that show that size, as the expression naming it, and the extrudes that run
+  through the part take their distance from it. So changing a dimension in **Parameters**
+  changes the part everywhere it shows: make the plate 120 wide, 10 thick, or its holes 12
+  across, and the solid follows.
 
 The part's lowest corner sits on the origin. The import report says what it did: the views it
 found and their sizes, the projection and where it came from, the part's size, and what it has not
@@ -44,8 +50,11 @@ nothing else accounts for is a hole straight through. Visible lines at its sides
 standing up, such as a boss, and nothing is cut. Counterbores, countersinks, slots open to an
 edge and holes at an angle are not recognised yet; the report counts hidden lines it did not use.
 
-Sizes come from how the drawing is drawn; its dimensions are listed in the report but not put on
-the sketches yet.
+How it places dimensions: each goes on the sketch of the view it is drawn on, between the points
+it measures. An across or up dimension measured from the middle of an edge takes any point level
+with that spot. Where the drafter typed a value over the measurement, the typed value wins.
+Dimensions at an angle, angular and ordinate dimensions are not placed yet; the report lists any
+dimension it could not place, and why.
 
 How it finds the views: entities that touch are one group, so a view's outline, hidden lines and
 centre lines hang together. The group around everything else is the border when it is on a
@@ -72,8 +81,8 @@ ellipses are not read yet. Sections, details and pictorial views are not used.
    0.3.0.**
 4. Holes and pockets: a loop in one view, with hidden lines in another showing its depth,
    becomes a hole or pocket cut to that depth. **Done in 0.4.0.**
-5. Dimensions: put the drawing's dimensions on the sketches with `sketch.dimension`, so the part
-   is driven by them.
+5. Dimensions: put the drawing's dimensions on the sketches, so the part is driven by them.
+   **Done in 0.5.0.**
 
 Then PDF drawings, scans of CAD drawings, photos and field sketches, and photos of the object.
 
@@ -106,9 +115,10 @@ solidcraft-cli plugin check dist/solidcraft-views
 solidcraft-cli plugin test dist/solidcraft-views --require-cases
 ```
 
-`cargo test` runs the reader, the view finder and the design writer on the drawings in
-`tests/drawings/`. `plugin test` opens each drawing in a real SolidCraft session and checks the
-report and the solid's volume. The workflow runs all three on every push.
+`cargo test` runs the reader, the view finder, the feature finder and the design writer on the
+drawings in `tests/drawings/`. `plugin test` opens each drawing in a real SolidCraft session and
+checks the report and the solid's volume. `python tools/check_parameters.py` then changes the
+imported parts' dimensions and checks the parts follow. The workflow runs them all on every push.
 
 The test drawings are made by `tools/make_test_drawings.py` (needs `pip install ezdxf`), which
 says what each one shows:

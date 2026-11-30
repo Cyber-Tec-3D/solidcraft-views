@@ -11,7 +11,7 @@
     },
     "reply": {
       "loss_report": {
-        "summary": "Made the part from its front and top views and cut 4 holes (third-angle, as the drawing says)."
+        "summary": "Made the part from its front and top views, cut 4 holes and placed 5 dimensions (third-angle, as the drawing says)."
       }
     },
     "tolerance": 1e-06

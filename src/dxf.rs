@@ -158,6 +158,13 @@ pub enum Shape {
         text: Option<String>,
         /// A point on the dimension line (code 10), which sits beside the part, not on it.
         at: Option<Point>,
+        /// What it measures between: for a linear or aligned dimension, the two points on the
+        /// part (codes 13 and 14); for a diameter, the two ends of the diameter (codes 15 and 10);
+        /// for a radius, the centre and a point on the curve (codes 10 and 15).
+        from: Option<Point>,
+        to: Option<Point>,
+        /// A linear dimension's direction in degrees: 0 measures across, 90 up (code 50).
+        angle: f64,
     },
     Text { at: Point, text: String },
     /// Any entity the plugin does not read yet, by its DXF name.
@@ -458,7 +465,12 @@ fn dimension(record: &Record) -> Shape {
     };
     let value = record.number(42).filter(|v| *v >= 0.0).or_else(|| measure(kind, record));
     let text = record.text(1).filter(|t| !t.is_empty()).map(str::to_string);
-    Shape::Dimension { kind, value, text, at: record.point(10) }
+    let (from, to) = match kind {
+        DimensionKind::Diameter => (record.point(15), record.point(10)),
+        DimensionKind::Radius => (record.point(10), record.point(15)),
+        _ => (record.point(13), record.point(14)),
+    };
+    Shape::Dimension { kind, value, text, at: record.point(10), from, to, angle: record.number(50).unwrap_or(0.0) }
 }
 
 /// Works out a dimension's value from its definition points, for files that leave code 42 out.

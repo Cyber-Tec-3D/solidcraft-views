@@ -77,30 +77,9 @@ pub fn report(drawing: &Drawing) -> Report {
 }
 
 impl Report {
+    #[cfg(test)]
     pub fn hidden(&self) -> usize {
         self.styles.get(Style::Hidden.name()).copied().unwrap_or(0)
-    }
-
-    /// A few lines for the user: what is in the drawing, and what was left out.
-    pub fn summary(&self, file: &str) -> Vec<String> {
-        let count = |k: &str| self.counts.get(k).copied().unwrap_or(0);
-        let n = |k: &str, word: &str| plural(count(k), word);
-        let mut lines = vec![format!(
-            "{file}: {}, {}, {}, {}, {}, {}.",
-            n("line", "line"), n("circle", "circle"), n("arc", "arc"), n("polyline", "polyline"),
-            n("dimension", "dimension"), n("text", "text")
-        )];
-        lines.push(format!(
-            "Units: {}. Hidden (dashed) lines: {}. Centre lines: {}.",
-            self.units,
-            self.hidden(),
-            self.styles.get(Style::Centre.name()).copied().unwrap_or(0)
-        ));
-        if !self.skipped.is_empty() {
-            let names: Vec<String> = self.skipped.iter().map(|(n, c)| format!("{c} {n}")).collect();
-            lines.push(format!("Not read yet: {}.", names.join(", ")));
-        }
-        lines
     }
 
     /// Sizes in millimetres when the drawing's units are known, else in drawing units.
@@ -140,9 +119,20 @@ impl Report {
         if pockets > 0 {
             cut.push(plural(pockets, "pocket"));
         }
-        let cut_text = if built.cuts > 0 { format!(" and cut {}", cut.join(" and ")) } else { String::new() };
+        let mut done = Vec::new();
+        if built.cuts > 0 {
+            done.push(format!("cut {}", cut.join(" and ")));
+        }
+        if !built.placed.is_empty() {
+            done.push(format!("placed {}", plural(built.placed.len(), "dimension")));
+        }
+        let done_text = match done.len() {
+            0 => String::new(),
+            1 => format!(" and {}", done[0]),
+            _ => format!(", {}", list(&done.iter().map(String::as_str).collect::<Vec<_>>())),
+        };
         let summary = if built.solid {
-            format!("Made the part from its {} views{cut_text} ({}, {how}).", list(&names), layout.projection.name())
+            format!("Made the part from its {} views{done_text} ({}, {how}).", list(&names), layout.projection.name())
         } else if problem.is_some() {
             "Could not make a solid from the views, so they are in the design as sketches.".to_string()
         } else if !names.is_empty() {
@@ -191,6 +181,9 @@ impl Report {
         if layout.views.len() > 1 {
             item("info", "Projection", file.into(), projection, "projection");
         }
+        if layout.loose > 0 {
+            item("info", "Centre lines set aside", file.into(), format!("{} of centre lines belong to no view.", plural(layout.loose, "group")), "loose-centre-lines");
+        }
         if !layout.border.is_empty() {
             item("info", "Border set aside", file.into(), "The border and title block are not part of the part.".into(), "border");
         }
@@ -214,8 +207,23 @@ impl Report {
         if built.solid && found.unused_hidden > 0 {
             item("info", "Hidden lines not used", file.into(), format!("{} show edges behind the part, or features not recognised yet. They are in the sketches as construction lines.", plural(found.unused_hidden, "hidden line")), "hidden-not-used");
         }
-        if !self.dimensions.is_empty() {
-            item("info", "Dimensions not applied yet", file.into(), format!("Sizes come from how the drawing is drawn. Its {} are listed under Details.", plural(self.dimensions.len(), "dimension")), "dimensions-not-applied");
+        if !built.placed.is_empty() {
+            let linked = if built.linked > 0 {
+                format!(" {} more take their size from them, so changing one changes the part everywhere it shows.", plural(built.linked, "extrude or view"))
+            } else {
+                String::new()
+            };
+            item("info", "Dimensions placed", file.into(), format!("{} of the drawing's {} are on the sketches as parameters.{linked}", built.placed.len(), plural(self.dimensions.len(), "dimension")), "dimensions-placed");
+        }
+        for (i, why) in &built.unplaced {
+            let what = match &drawing.entities[*i].shape {
+                Shape::Dimension { kind, value, text, .. } => {
+                    let v = crate::design::dimension_value(*value, text.as_deref());
+                    format!("{} {}", kind.name(), v.map(|v| self.size(&[v])).unwrap_or_default())
+                }
+                _ => "dimension".into(),
+            };
+            item("degraded", "Dimensions not placed", what.trim().to_string(), format!("Not placed because {why}."), "dimension-not-placed");
         }
 
         json!({"summary": short(&summary), "items": items, "details": self.details(file, layout)})
@@ -324,9 +332,8 @@ mod tests {
     }
 
     #[test]
-    fn the_summary_names_what_was_left_out() {
+    fn entities_not_read_are_counted_by_kind() {
         let d = dxf::read(b"0\nSECTION\n2\nENTITIES\n0\nSPLINE\n8\n0\n0\nSPLINE\n8\n0\n0\nENDSEC\n0\nEOF\n").unwrap();
-        let s = report(&d).summary("x.dxf").join("\n");
-        assert!(s.contains("Not read yet: 2 SPLINE."), "{s}");
+        assert_eq!(report(&d).skipped.get("SPLINE"), Some(&2));
     }
 }
