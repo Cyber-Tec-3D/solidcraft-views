@@ -182,6 +182,16 @@ pub fn find(drawing: &Drawing, setting: Option<Projection>) -> Layout {
         }
         closed
     });
+    // A group far smaller than the largest view is annotation too: a letter or digit drawn as
+    // lines (as CAD programs export text), a projection symbol, an arrowhead.
+    let biggest = views.iter().map(|v| geom::width(v.extent).max(geom::height(v.extent))).fold(0.0, f64::max);
+    views.retain(|v| {
+        let small = geom::width(v.extent).max(geom::height(v.extent)) < biggest * 0.04;
+        if small {
+            annotation += v.entities.len();
+        }
+        !small
+    });
 
     // 4 and 5.
     let (projection, source) = match setting {

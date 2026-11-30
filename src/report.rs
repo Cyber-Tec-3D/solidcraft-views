@@ -183,7 +183,7 @@ impl Report {
             matches!(
                 name,
                 "SOLID" | "HATCH" | "LEADER" | "MULTILEADER" | "MLEADER" | "TOLERANCE" | "ATTDEF" | "ATTRIB" | "POINT"
-                    | "VIEWPORT" | "WIPEOUT" | "IMAGE" | "ARC_DIMENSION" | "ACAD_TABLE" | "TABLE" | "XLINE" | "RAY" | "OLE2FRAME"
+                    | "VIEWPORT" | "WIPEOUT" | "IMAGE" | "ARC_DIMENSION" | "ACAD_TABLE" | "TABLE" | "XLINE" | "RAY" | "OLE2FRAME" | "FILL"
             )
         };
         let aside: Vec<String> = self.skipped.iter().filter(|(n, _)| quiet(n)).map(|(n, c)| format!("{c} {n}")).collect();
@@ -296,6 +296,26 @@ impl Report {
             })),
         })
     }
+}
+
+/// What a PDF drawing adds to the import report: the scale it was read at and where that came
+/// from, the pages not read, and that its dimensions are not read yet.
+pub fn pdf_items(reply: &mut Value, file: &str, info: &crate::pdf::Read) {
+    let mut add = |severity: &str, title: &str, message: String, code: &str| {
+        if let Some(items) = reply["items"].as_array_mut() {
+            items.push(json!({"severity": severity, "title": title, "subject": file, "message": short(&message), "code": code}));
+        }
+    };
+    let ratio = if info.scale >= 1.0 { format!("1:{}", round(info.scale)) } else { format!("{}:1", round(1.0 / info.scale)) };
+    if info.scale_noted {
+        add("info", "Scale", format!("Read at {ratio}, as the drawing says."), "pdf-scale");
+    } else {
+        add("degraded", "Scale assumed", "Nothing on the drawing gives its scale, so it was read as drawn full size (1:1). If it is not, the part is the wrong size.".into(), "pdf-scale-assumed");
+    }
+    if info.pages > 1 {
+        add("dropped", "Pages not read", format!("Only the first of its {} pages was read.", info.pages), "pdf-pages");
+    }
+    add("info", "Dimensions not read from PDF yet", "Sizes come from how the drawing is drawn and its scale; the numbers on it are not read as dimensions yet.".into(), "pdf-dimensions");
 }
 
 /// At most 240 characters, which the import report allows per line.

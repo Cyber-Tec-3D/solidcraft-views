@@ -1,0 +1,188 @@
+"""Prints test drawings to vector PDF, as a CAD program's PDF output would, in tests/drawings/pdf/.
+
+Each PDF is one of the DXF test drawings, so the part it shows, and its volume, are known. The
+DXF's entities are drawn with reportlab: lines and polylines as paths, circles and arcs as Bézier
+curves, hidden and centre lines with dash patterns, dimensions and inserted blocks broken into
+the lines, filled arrowheads and text they are drawn with, and text as text. Variants:
+
+  plate-with-holes.pdf      1:1, "SCALE 1:1" in the title block
+  block-with-pocket.pdf     drawn half size, "SCALE 1:2"
+  l-bracket.pdf             no scale note (read as 1:1)
+  countersunk-block.pdf     on a page turned 90 degrees (/Rotate 90)
+  mounting-bracket.pdf      hidden and centre lines drawn as separate dash strokes, as AutoCAD
+                            prints linetypes; its title block, an inserted block, says
+                            "SCALE 1:1"
+  cover-plate.pdf           saved with compressed object streams (PDF 1.5)
+
+Run from the repository root:  python tools/make_test_pdfs.py   (needs: pip install ezdxf reportlab pikepdf)
+"""
+
+import math
+from pathlib import Path
+
+import ezdxf
+import pikepdf
+from ezdxf import bbox
+from reportlab.lib.pagesizes import A3, landscape
+from reportlab.pdfgen import canvas
+
+ROOT = Path(__file__).resolve().parent.parent
+OUT = ROOT / "tests" / "drawings" / "pdf"
+PT = 72 / 25.4  # points per millimetre
+
+DASHES = {"HIDDEN": [3, 1.5], "CENTER": [12, 2, 2, 2]}
+
+
+def xy(v):
+    return (v[0], v[1])
+
+
+def linetype(doc, e):
+    lt = e.dxf.get("linetype", "BYLAYER")
+    if lt.upper() in ("BYLAYER", "BYBLOCK"):
+        layer = doc.layers.get(e.dxf.layer) if doc.layers.has_entry(e.dxf.layer) else None
+        lt = layer.dxf.linetype if layer else "CONTINUOUS"
+    lt = lt.upper()
+    if any(k in lt for k in ("CENTER", "CENTRE", "DASHDOT")):
+        return "CENTER"
+    if any(k in lt for k in ("HIDDEN", "DASH", "ISO02")):
+        return "HIDDEN"
+    return "CONTINUOUS"
+
+
+class Printer:
+    def __init__(self, c, scale, origin, broken_dashes=False):
+        self.c, self.k, self.origin, self.broken = c, PT / scale, origin, broken_dashes
+
+    def p(self, x, y):
+        return (x - self.origin[0]) * self.k + 20 * PT, (y - self.origin[1]) * self.k + 20 * PT
+
+    def style(self, kind):
+        self.c.setLineWidth(0.5 if kind != "CONTINUOUS" else 0.7)
+        self.c.setDash(DASHES[kind] if kind in DASHES and not self.broken else [])
+
+    def line(self, a, b, kind):
+        if self.broken and kind in DASHES:
+            # AutoCAD-style: each dash its own stroke. Hidden: 3 mm on, 1.5 off; centre: 12 on,
+            # 2 off, 2 on, 2 off (on the paper).
+            (x0, y0), (x1, y1) = self.p(*a), self.p(*b)
+            length = math.hypot(x1 - x0, y1 - y0)
+            pattern = [3, 1.5] if kind == "HIDDEN" else [12, 2, 2, 2]
+            t, k = 0.0, 0
+            self.style("CONTINUOUS")
+            while t < length:
+                step = pattern[k % len(pattern)] * PT
+                if k % 2 == 0:
+                    s, e = t / length, min(t + step, length) / length
+                    self.c.line(x0 + (x1 - x0) * s, y0 + (y1 - y0) * s, x0 + (x1 - x0) * e, y0 + (y1 - y0) * e)
+                t += step
+                k += 1
+            return
+        self.style(kind)
+        self.c.line(*self.p(*a), *self.p(*b))
+
+    def arc(self, centre, r, start, end, kind):
+        self.style(kind)
+        x, y = self.p(*centre)
+        rr = r * self.k
+        sweep = (end - start) % 360 or 360
+        path = self.c.beginPath()
+        path.arc(x - rr, y - rr, x + rr, y + rr, startAng=start, extent=sweep)
+        self.c.drawPath(path, stroke=1, fill=0)
+
+    def circle(self, centre, r, kind):
+        self.style(kind)
+        x, y = self.p(*centre)
+        self.c.circle(x, y, r * self.k, stroke=1, fill=0)
+
+    def fill(self, points):
+        self.c.setDash([])
+        path = self.c.beginPath()
+        path.moveTo(*self.p(*points[0]))
+        for q in points[1:]:
+            path.lineTo(*self.p(*q))
+        path.close()
+        self.c.drawPath(path, stroke=0, fill=1)
+
+    def text(self, at, s, height):
+        self.c.setFont("Helvetica", max(height * self.k, 4))
+        self.c.drawString(*self.p(*at), s.replace("%%c", "Ø").replace("%%d", "°").replace("\\P", " "))
+
+    def entity(self, doc, e, kind=None):
+        t = e.dxftype()
+        kind = kind or linetype(doc, e)
+        if t == "LINE":
+            self.line(xy(e.dxf.start), xy(e.dxf.end), kind)
+        elif t == "CIRCLE":
+            self.circle(xy(e.dxf.center), e.dxf.radius, kind)
+        elif t == "ARC":
+            self.arc(xy(e.dxf.center), e.dxf.radius, e.dxf.start_angle, e.dxf.end_angle, kind)
+        elif t in ("LWPOLYLINE", "POLYLINE"):
+            for v in e.virtual_entities():
+                self.entity(doc, v, kind)
+        elif t in ("SOLID", "TRACE"):
+            pts = [xy(v) for v in e.vertices()]
+            self.fill(pts[:3] if len(pts) < 4 or pts[2] == pts[3] else [pts[0], pts[1], pts[3], pts[2]])
+        elif t in ("TEXT", "MTEXT"):
+            text = e.plain_text() if t == "MTEXT" else e.dxf.text
+            at = xy(e.dxf.insert)
+            self.text(at, text, e.dxf.get("char_height" if t == "MTEXT" else "height", 3))
+        elif t in ("DIMENSION", "INSERT"):
+            for v in e.virtual_entities():
+                self.entity(doc, v, None if t == "INSERT" else "CONTINUOUS")
+
+
+def print_pdf(dxf, pdf, scale=1.0, notes=(), broken_dashes=False, rotate=False):
+    doc = ezdxf.readfile(dxf)
+    msp = doc.modelspace()
+    # The drawing's lower-left corner on the paper's.
+    box = bbox.extents(msp)
+    origin = (box.extmin.x, box.extmin.y)
+    c = canvas.Canvas(str(pdf), pagesize=landscape(A3))
+    printer = Printer(c, scale, origin, broken_dashes)
+    for e in msp:
+        printer.entity(doc, e)
+    for i, note in enumerate(notes):
+        printer.text((origin[0] + 5 * scale, origin[1] - 10 * scale - i * 6 * scale), note, 3.5 * scale)
+    c.showPage()
+    c.save()
+    if rotate:
+        turn(pdf)
+
+
+def turn(pdf):
+    """Turns the page 90 degrees with /Rotate, drawing its content turned the other way, so it
+    still looks the same: a PDF the reader has to turn upright."""
+    with pikepdf.open(pdf, allow_overwriting_input=True) as p:
+        page = p.pages[0]
+        w, h = float(page.MediaBox[2]), float(page.MediaBox[3])
+        page.MediaBox = [0, 0, h, w]
+        page.Rotate = 90
+        # Content drawn on the landscape page goes onto the portrait one turned 90 degrees
+        # anticlockwise; the viewer turns it 90 degrees clockwise back.
+        page.contents_add(pikepdf.Stream(p, f"q 0 1 -1 0 {h} 0 cm".encode()), prepend=True)
+        page.contents_add(pikepdf.Stream(p, b"Q"))
+        p.save(pdf)
+
+
+def compress(pdf):
+    with pikepdf.open(pdf, allow_overwriting_input=True) as p:
+        p.save(pdf, object_stream_mode=pikepdf.ObjectStreamMode.generate, compress_streams=True)
+
+
+def main():
+    OUT.mkdir(parents=True, exist_ok=True)
+    d = ROOT / "tests" / "drawings"
+    print_pdf(d / "plate-with-holes.dxf", OUT / "plate-with-holes.pdf", notes=["SCALE 1:1"])
+    print_pdf(d / "block-with-pocket.dxf", OUT / "block-with-pocket.pdf", scale=2.0, notes=["SCALE 1:2"])
+    print_pdf(d / "l-bracket.dxf", OUT / "l-bracket.pdf")
+    print_pdf(d / "real" / "mounting-bracket.dxf", OUT / "mounting-bracket.pdf", broken_dashes=True)
+    print_pdf(d / "real" / "countersunk-block.dxf", OUT / "countersunk-block.pdf", notes=["SCALE 1:1"], rotate=True)
+    print_pdf(d / "real" / "cover-plate.dxf", OUT / "cover-plate.pdf", notes=["SCALE 1:1"])
+    compress(OUT / "cover-plate.pdf")
+    for f in sorted(OUT.glob("*.pdf")):
+        print(f"wrote tests/drawings/pdf/{f.name}")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,7 +1,8 @@
 //! Model from Views: builds a part from the views on a drawing.
 //!
 //! An importer: SolidCraft hands it the drawing the user opened (File › Open, drag and drop, or
-//! the Plugins menu), and it writes back a new design. This version reads DXF drawings, finds the
+//! the Plugins menu), and it writes back a new design. This version reads DXF and vector PDF
+//! drawings, finds the
 //! front, top and side views, sketches each on its plane, builds the part by extruding the front
 //! and intersecting the others with it, and cuts the holes and pockets the views show. The
 //! drawing's dimensions come next; see README.md.
@@ -12,6 +13,7 @@ mod design;
 mod dxf;
 mod features;
 mod geom;
+mod pdf;
 mod report;
 mod views;
 
@@ -48,10 +50,16 @@ impl Guest for Importer {
             )));
         }
         let bytes = read_all(file.size)?;
-        let drawing = dxf::read(&bytes).map_err(|e| match e {
-            dxf::ReadError::Binary => PluginError::Unsupported(e.to_string()),
-            _ => invalid("file", e),
-        })?;
+        let (drawing, from_pdf) = if pdf::is_pdf(&bytes) {
+            let (d, info) = pdf::read(&bytes).map_err(|e| invalid("file", e))?;
+            (d, Some(info))
+        } else {
+            let d = dxf::read(&bytes).map_err(|e| match e {
+                dxf::ReadError::Binary => PluginError::Unsupported(e.to_string()),
+                _ => invalid("file", e),
+            })?;
+            (d, None)
+        };
         let layout = views::find(&drawing, setting);
         let scale = drawing.units.to_mm().unwrap_or(1.0);
         let stem = file.name.rsplit_once('.').map_or(file.name.as_str(), |(s, _)| s);
@@ -87,7 +95,11 @@ impl Guest for Importer {
             host_design::write(chunk)?;
         }
         let report = report::report(&drawing);
-        Ok(report.loss_report(&file.name, &drawing, &layout, &built, &found, problem.as_deref(), cut_problem.as_deref()).to_string())
+        let mut reply = report.loss_report(&file.name, &drawing, &layout, &built, &found, problem.as_deref(), cut_problem.as_deref());
+        if let Some(info) = from_pdf {
+            report::pdf_items(&mut reply, &file.name, &info);
+        }
+        Ok(reply.to_string())
     }
 }
 
@@ -143,22 +155,32 @@ mod print_reports {
         let root = env!("CARGO_MANIFEST_DIR");
         let out = format!("{root}/target/designs");
         std::fs::create_dir_all(&out).unwrap();
-        for dir in ["tests/drawings", "tests/drawings/real"] {
+        for dir in ["tests/drawings", "tests/drawings/real", "tests/drawings/pdf"] {
             let mut names: Vec<String> = std::fs::read_dir(format!("{root}/{dir}"))
                 .unwrap()
                 .filter_map(|e| e.ok()?.file_name().into_string().ok())
-                .filter(|n| n.ends_with(".dxf"))
+                .filter(|n| n.ends_with(".dxf") || n.ends_with(".pdf"))
                 .collect();
             names.sort();
             for name in names {
-                let drawing = dxf::read(&std::fs::read(format!("{root}/{dir}/{name}")).unwrap()).unwrap();
+                let bytes = std::fs::read(format!("{root}/{dir}/{name}")).unwrap();
+                let (drawing, from_pdf) = if pdf::is_pdf(&bytes) {
+                    let (d, info) = pdf::read(&bytes).unwrap();
+                    (d, Some(info))
+                } else {
+                    (dxf::read(&bytes).unwrap(), None)
+                };
                 let layout = views::find(&drawing, None);
                 let found = features::find(&drawing, &layout);
                 let scale = drawing.units.to_mm().unwrap_or(1.0);
-                let stem = name.trim_end_matches(".dxf");
+                let stem = name.trim_end_matches(".dxf").trim_end_matches(".pdf");
+                let stem = &if dir.ends_with("pdf") { format!("pdf-{stem}") } else { stem.to_string() };
                 let built = design::build(stem, &drawing, &layout, scale, true, &found.cuts);
                 std::fs::write(format!("{out}/{stem}.json"), built.design.to_string()).unwrap();
-                let r = report::report(&drawing).loss_report(&name, &drawing, &layout, &built, &found, None, None);
+                let mut r = report::report(&drawing).loss_report(&name, &drawing, &layout, &built, &found, None, None);
+                if let Some(info) = from_pdf {
+                    report::pdf_items(&mut r, &name, &info);
+                }
                 println!("=== {dir}/{name}\n{}", r["summary"].as_str().unwrap());
                 for item in r["items"].as_array().unwrap() {
                     let s = |k: &str| item[k].as_str().unwrap_or("").to_string();

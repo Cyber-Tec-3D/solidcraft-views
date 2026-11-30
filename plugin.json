@@ -2,7 +2,7 @@
   "id": "solidcraft-views",
   "name": "Model from Views",
   "version": "0.7.0",
-  "description": "Opens a DXF drawing as a part driven by its dimensions: finds the views, builds the solid they show and cuts its holes and pockets.",
+  "description": "Opens a DXF or vector PDF drawing as a part driven by its dimensions: finds the views, builds the solid they show and cuts its holes and pockets.",
   "min_host_version": "0.52.0",
   "updates": {
     "github": "Cyber-Tec-3D/solidcraft-views"
@@ -19,7 +19,8 @@
         "name": "drawing",
         "kind": "importer",
         "extensions": [
-          "dxf"
+          "dxf",
+          "pdf"
         ],
         "label": "Drawing views",
         "file_first": true,

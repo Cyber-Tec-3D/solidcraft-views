@@ -1,0 +1,14 @@
+{
+  "entry": "drawing",
+  "description": "The plate printed to PDF at 1:1 with a scale note: circles drawn as B\u00e9zier curves, hidden and centre lines as dash patterns, dimensions as lines, ticks and text.",
+  "file": "drawings/pdf/plate-with-holes.pdf",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 34793.628
+      }
+    },
+    "tolerance": 1e-05
+  }
+}

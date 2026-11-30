@@ -1,0 +1,14 @@
+{
+  "entry": "drawing",
+  "description": "The block printed half size with \"SCALE 1:2\": read back at full size.",
+  "file": "drawings/pdf/block-with-pocket.pdf",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 112000
+      }
+    },
+    "tolerance": 1e-05
+  }
+}

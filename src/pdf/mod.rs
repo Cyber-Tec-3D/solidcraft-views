@@ -1,0 +1,1134 @@
+//! Reads a vector PDF drawing into the same `Drawing` a DXF gives, so the views, holes, pockets
+//! and design are found the same way.
+//!
+//! The first page's content is run: each stroked path becomes lines, arcs and circles (PDF draws
+//! circles and arcs as Bézier curves; those that follow a circle become arcs and circles again),
+//! its dash pattern says hidden or centre line, and the optional-content layer it is in (as CAD
+//! programs export layers) becomes its layer. Text comes out as text, decoded through each font's
+//! ToUnicode map. Filled shapes (arrowheads, hatching) are counted, not drawn.
+//!
+//! Sizes: PDF measures in points (1/72 inch). A "SCALE 1:2" note on the drawing gives the scale;
+//! without one it is read as drawn full size, and the report says so.
+
+mod objects;
+
+use std::collections::HashMap;
+
+use crate::dxf::{Drawing, Entity, Layer, Point, ReadError, Shape, Style, Units};
+use objects::{Dict, File, Lexer, Obj};
+
+/// Millimetres in a point.
+const MM_PER_PT: f64 = 25.4 / 72.0;
+
+/// What the reader says about the drawing, for the report.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Read {
+    /// The scale the drawing is drawn at (2 for 1:2), and whether a note on it said so.
+    pub scale: f64,
+    pub scale_noted: bool,
+    pub pages: usize,
+}
+
+pub fn is_pdf(bytes: &[u8]) -> bool {
+    bytes.len() > 5 && bytes[..bytes.len().min(1024)].windows(5).any(|w| w == b"%PDF-")
+}
+
+pub fn read(bytes: &[u8]) -> Result<(Drawing, Read), ReadError> {
+    let file = File::read(bytes);
+    let pages = file.pages();
+    let Some(page) = pages.first() else {
+        return Err(ReadError::Malformed("it has no pages".into()));
+    };
+    if file.objects.values().any(|o| o.dict().and_then(|d| d.get("Filter")).is_some_and(|f| f.name() == Some("Standard"))) {
+        return Err(ReadError::Malformed("it is encrypted; save it without a password and try again".into()));
+    }
+    let media = file
+        .key(page, "CropBox")
+        .or_else(|| file.key(page, "MediaBox"))
+        .and_then(Obj::array)
+        .map(|a| a.iter().map(|v| file.get(v).num().unwrap_or(0.0)).collect::<Vec<_>>())
+        .filter(|a| a.len() == 4)
+        .unwrap_or(vec![0.0, 0.0, 612.0, 792.0]);
+    let (w, h) = (media[2] - media[0], media[3] - media[1]);
+    // Turn the page upright as a viewer shows it.
+    let rotate = (file.key(page, "Rotate").and_then(Obj::num).unwrap_or(0.0) as i64).rem_euclid(360);
+    let base = match rotate {
+        90 => [0.0, -1.0, 1.0, 0.0, -media[1], w + media[0]],
+        180 => [-1.0, 0.0, 0.0, -1.0, w + media[0], h + media[1]],
+        270 => [0.0, 1.0, -1.0, 0.0, h + media[1], -media[0]],
+        _ => [1.0, 0.0, 0.0, 1.0, -media[0], -media[1]],
+    };
+    let resources = file.key(page, "Resources").and_then(Obj::dict).cloned().unwrap_or_default();
+    let content = contents(&file, page);
+
+    let mut run = Run { file: &file, out: Vec::new(), fills: 0, arrows: Vec::new(), fonts: HashMap::new() };
+    let state = Gfx { ctm: base, dash: Vec::new(), width: 1.0 };
+    run.content(&content, &resources, state, 0);
+    mark_dimensions(&mut run.out, &run.arrows);
+
+    // The scale note, then everything into millimetres at full size.
+    let (scale, noted) = scale_note(&run.out).map_or((1.0, false), |s| (s, true));
+    let k = MM_PER_PT * scale;
+    let mut entities: Vec<Entity> = run.out.into_iter().map(|e| Entity { shape: scaled(e.shape, k), layer: e.layer, style: e.style }).collect();
+    for _ in 0..run.fills {
+        entities.push(Entity { shape: Shape::Other("FILL".into()), layer: "0".into(), style: Style::Solid });
+    }
+    let (mut entities, joined) = join_dashes(entities);
+    // A dashed line's last dash rarely ends where the line does: reach to the edge it meets, up
+    // to a dash and gap (5 mm on the paper) further.
+    reach_edges(&mut entities, joined, 5.0 * scale);
+    mark_centre_lines(&mut entities);
+    let mut layers: HashMap<String, Layer> = HashMap::new();
+    for e in &entities {
+        layers.entry(e.layer.clone()).or_insert(Layer { linetype: "CONTINUOUS".into(), shown: true });
+    }
+    Ok((Drawing { units: Units::Millimetres, layers, entities }, Read { scale, scale_noted: noted, pages: pages.len() }))
+}
+
+/// A page's content streams, decoded and joined.
+fn contents(file: &File, page: &Dict) -> Vec<u8> {
+    let parts: Vec<&Obj> = match page.get("Contents").map(|c| file.get(c)) {
+        Some(Obj::Array(a)) => a.iter().map(|o| file.get(o)).collect(),
+        Some(o) => vec![o],
+        None => Vec::new(),
+    };
+    let mut out = Vec::new();
+    for part in parts {
+        if let Obj::Stream(d, raw) = part {
+            if let Some(data) = objects::decode(d, raw, file) {
+                out.extend_from_slice(&data);
+                out.push(b'\n');
+            }
+        }
+    }
+    out
+}
+
+/// "SCALE 1:2", "Scale: 1/2", "SCALE 2:1" in the drawing's text: how many times larger the part is
+/// than drawn.
+fn scale_note(entities: &[Entity]) -> Option<f64> {
+    entities.iter().find_map(|e| {
+        let Shape::Text { text, .. } = &e.shape else { return None };
+        let t = text.to_ascii_uppercase();
+        let at = t.find("SCALE")?;
+        let rest = &t[at + 5..];
+        let digits: String = rest.chars().skip_while(|c| !c.is_ascii_digit()).take_while(|c| c.is_ascii_digit() || matches!(c, '.' | ':' | '/' | ' ')).collect();
+        let mut parts = digits.split([':', '/']).map(|p| p.trim().parse::<f64>().ok());
+        match (parts.next().flatten(), parts.next().flatten()) {
+            (Some(a), Some(b)) if a > 0.0 && b > 0.0 => Some(b / a),
+            _ => None,
+        }
+    })
+}
+
+fn scaled(shape: Shape, k: f64) -> Shape {
+    let p = |q: Point| [q[0] * k, q[1] * k];
+    match shape {
+        Shape::Line { a, b } => Shape::Line { a: p(a), b: p(b) },
+        Shape::Circle { centre, radius } => Shape::Circle { centre: p(centre), radius: radius * k },
+        Shape::Arc { centre, radius, start, end } => Shape::Arc { centre: p(centre), radius: radius * k, start, end },
+        Shape::Polyline { vertices, closed } => Shape::Polyline { vertices: vertices.into_iter().map(|(q, b)| (p(q), b)).collect(), closed },
+        Shape::Text { at, text } => Shape::Text { at: p(at), text },
+        other => other,
+    }
+}
+
+/// The graphics state that matters here.
+#[derive(Clone)]
+struct Gfx {
+    /// The current transformation matrix [a b c d e f].
+    ctm: [f64; 6],
+    /// The dash array, in user space units.
+    dash: Vec<f64>,
+    width: f64,
+}
+
+fn mul(m: [f64; 6], n: [f64; 6]) -> [f64; 6] {
+    // m then n: the point is transformed by m first.
+    [
+        m[0] * n[0] + m[1] * n[2],
+        m[0] * n[1] + m[1] * n[3],
+        m[2] * n[0] + m[3] * n[2],
+        m[2] * n[1] + m[3] * n[3],
+        m[4] * n[0] + m[5] * n[2] + n[4],
+        m[4] * n[1] + m[5] * n[3] + n[5],
+    ]
+}
+
+fn apply(m: [f64; 6], p: Point) -> Point {
+    [m[0] * p[0] + m[2] * p[1] + m[4], m[1] * p[0] + m[3] * p[1] + m[5]]
+}
+
+
+/// A path segment, in page coordinates.
+#[derive(Clone, Copy)]
+enum Seg {
+    Line(Point, Point),
+    Curve(Point, Point, Point, Point),
+}
+
+/// A font's decoding: bytes per code, codes to text, and widths (in thousandths of the size).
+#[derive(Default, Clone)]
+struct Font {
+    two_byte: bool,
+    unicode: HashMap<u32, String>,
+    widths: HashMap<u32, f64>,
+    default_width: f64,
+}
+
+struct Run<'a> {
+    file: &'a File,
+    out: Vec<Entity>,
+    fills: usize,
+    /// Small filled shapes' boxes: arrowheads, which mark dimension lines.
+    arrows: Vec<[Point; 2]>,
+    fonts: HashMap<String, Font>,
+}
+
+impl Run<'_> {
+    fn content(&mut self, data: &[u8], resources: &Dict, mut gs: Gfx, depth: usize) {
+        if depth > 8 {
+            return;
+        }
+        let mut stack: Vec<Gfx> = Vec::new();
+        let mut operands: Vec<Obj> = Vec::new();
+        let mut path: Vec<Vec<Seg>> = Vec::new();
+        let mut current: Point = [0.0, 0.0];
+        let mut start: Point = [0.0, 0.0];
+        // Text state: matrix, line matrix, font, size, spacing, scaling, leading, rise.
+        let mut tm = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+        let mut tlm = tm;
+        let mut font = String::new();
+        let mut size = 12.0;
+        let (mut tc, mut tw, mut tz, mut tl, mut rise) = (0.0, 0.0, 1.0, 0.0, 0.0);
+        // Marked content: the optional-content layer each level is in.
+        let mut layers: Vec<Option<String>> = Vec::new();
+        let layer_now = |layers: &Vec<Option<String>>| layers.iter().rev().flatten().next().cloned().unwrap_or_else(|| "0".to_string());
+
+        let mut lx = Lexer::new(data);
+        loop {
+            lx.skip_white();
+            if lx.pos >= data.len() {
+                break;
+            }
+            if let Some(obj) = lx.object() {
+                operands.push(obj);
+                continue;
+            }
+            let op = lx.word();
+            if op.is_empty() {
+                lx.pos += 1;
+                operands.clear();
+                continue;
+            }
+            let n = |k: usize| operands.get(k).and_then(Obj::num).unwrap_or(0.0);
+            let ctm = gs.ctm;
+            match op {
+                b"q" => stack.push(gs.clone()),
+                b"Q" => {
+                    if let Some(g) = stack.pop() {
+                        gs = g;
+                    }
+                }
+                b"cm" => gs.ctm = mul([n(0), n(1), n(2), n(3), n(4), n(5)], gs.ctm),
+                b"w" => gs.width = n(0),
+                b"d" => gs.dash = operands.first().and_then(Obj::array).map(|a| a.iter().filter_map(Obj::num).collect()).unwrap_or_default(),
+                b"m" => {
+                    current = apply(ctm, [n(0), n(1)]);
+                    start = current;
+                    path.push(Vec::new());
+                }
+                b"l" => {
+                    let p = apply(ctm, [n(0), n(1)]);
+                    if path.is_empty() {
+                        path.push(Vec::new());
+                    }
+                    path.last_mut().unwrap().push(Seg::Line(current, p));
+                    current = p;
+                }
+                b"c" | b"v" | b"y" => {
+                    let (c1, c2, p) = match op {
+                        b"c" => (apply(ctm, [n(0), n(1)]), apply(ctm, [n(2), n(3)]), apply(ctm, [n(4), n(5)])),
+                        b"v" => (current, apply(ctm, [n(0), n(1)]), apply(ctm, [n(2), n(3)])),
+                        _ => {
+                            let p = apply(ctm, [n(2), n(3)]);
+                            (apply(ctm, [n(0), n(1)]), p, p)
+                        }
+                    };
+                    if path.is_empty() {
+                        path.push(Vec::new());
+                    }
+                    path.last_mut().unwrap().push(Seg::Curve(current, c1, c2, p));
+                    current = p;
+                }
+                b"h" => {
+                    if current != start {
+                        if let Some(sub) = path.last_mut() {
+                            sub.push(Seg::Line(current, start));
+                        }
+                    }
+                    current = start;
+                }
+                b"re" => {
+                    let (x, y, w, h) = (n(0), n(1), n(2), n(3));
+                    let c = [[x, y], [x + w, y], [x + w, y + h], [x, y + h]].map(|p| apply(ctm, p));
+                    path.push((0..4).map(|i| Seg::Line(c[i], c[(i + 1) % 4])).collect());
+                    current = c[0];
+                    start = c[0];
+                }
+                b"S" | b"s" | b"B" | b"B*" | b"b" | b"b*" => {
+                    if matches!(op, b"s" | b"b" | b"b*") && current != start {
+                        if let Some(sub) = path.last_mut() {
+                            sub.push(Seg::Line(current, start));
+                        }
+                    }
+                    let style = dash_style(&gs.dash);
+                    let layer = layer_now(&layers);
+                    for sub in path.drain(..) {
+                        self.stroke(&sub, style.clone(), &layer);
+                    }
+                }
+                b"f" | b"F" | b"f*" => {
+                    if !path.is_empty() {
+                        self.fills += 1;
+                        let pts: Vec<Point> = path.iter().flatten().flat_map(|s| match *s {
+                            Seg::Line(a, b) => vec![a, b],
+                            Seg::Curve(a, _, _, d) => vec![a, d],
+                        }).collect();
+                        if let Some(first) = pts.first() {
+                            let b = pts.iter().fold([*first, *first], |b, p| [[b[0][0].min(p[0]), b[0][1].min(p[1])], [b[1][0].max(p[0]), b[1][1].max(p[1])]]);
+                            // An arrowhead is small: under 6 mm across on the paper.
+                            if (b[1][0] - b[0][0]).max(b[1][1] - b[0][1]) < 6.0 / MM_PER_PT {
+                                self.arrows.push(b);
+                            }
+                        }
+                    }
+                    path.clear();
+                }
+                b"n" => path.clear(),
+                b"BT" => {
+                    tm = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+                    tlm = tm;
+                }
+                b"Tf" => {
+                    font = operands.first().and_then(Obj::name).unwrap_or("").to_string();
+                    size = n(1);
+                }
+                b"Tc" => tc = n(0),
+                b"Tw" => tw = n(0),
+                b"Tz" => tz = n(0) / 100.0,
+                b"TL" => tl = n(0),
+                b"Ts" => rise = n(0),
+                b"Td" | b"TD" => {
+                    if op == b"TD" {
+                        tl = -n(1);
+                    }
+                    tlm = mul([1.0, 0.0, 0.0, 1.0, n(0), n(1)], tlm);
+                    tm = tlm;
+                }
+                b"Tm" => {
+                    tlm = [n(0), n(1), n(2), n(3), n(4), n(5)];
+                    tm = tlm;
+                }
+                b"T*" => {
+                    tlm = mul([1.0, 0.0, 0.0, 1.0, 0.0, -tl], tlm);
+                    tm = tlm;
+                }
+                b"Tj" | b"'" | b"\"" | b"TJ" => {
+                    if op == b"'" || op == b"\"" {
+                        if op == b"\"" {
+                            tw = n(0);
+                            tc = n(1);
+                        }
+                        tlm = mul([1.0, 0.0, 0.0, 1.0, 0.0, -tl], tlm);
+                        tm = tlm;
+                    }
+                    let f = self.font(resources, &font);
+                    let at = apply(mul(mul([1.0, 0.0, 0.0, 1.0, 0.0, rise], tm), ctm), [0.0, 0.0]);
+                    let mut text = String::new();
+                    let mut advance = 0.0;
+                    let pieces: Vec<Obj> = match op {
+                        b"TJ" => operands.first().and_then(Obj::array).map(|a| a.to_vec()).unwrap_or_default(),
+                        _ => operands.last().cloned().into_iter().collect(),
+                    };
+                    for piece in pieces {
+                        match piece {
+                            Obj::Str(bytes) => {
+                                for code in codes(&bytes, f.two_byte) {
+                                    match f.unicode.get(&code) {
+                                        Some(s) => text.push_str(s),
+                                        None => text.push(latin(code)),
+                                    }
+                                    let w = f.widths.get(&code).copied().unwrap_or(f.default_width) / 1000.0;
+                                    advance += (w * size + tc + if code == 32 && !f.two_byte { tw } else { 0.0 }) * tz;
+                                }
+                            }
+                            Obj::Num(k) => {
+                                // A big gap between pieces is a space.
+                                if k < -200.0 && !text.ends_with(' ') {
+                                    text.push(' ');
+                                }
+                                advance -= k / 1000.0 * size * tz;
+                            }
+                            _ => {}
+                        }
+                    }
+                    tm = mul([1.0, 0.0, 0.0, 1.0, advance, 0.0], tm);
+                    let text = text.trim().to_string();
+                    if !text.is_empty() {
+                        self.out.push(Entity { shape: Shape::Text { at, text }, layer: layer_now(&layers), style: Style::Solid });
+                    }
+                }
+                b"Do" => {
+                    let name = operands.first().and_then(Obj::name).unwrap_or("");
+                    let form = self
+                        .file
+                        .key(resources, "XObject")
+                        .and_then(Obj::dict)
+                        .and_then(|x| x.get(name))
+                        .map(|o| self.file.get(o).clone());
+                    if let Some(Obj::Stream(d, raw)) = form {
+                        if d.get("Subtype").and_then(Obj::name) == Some("Form") {
+                            let m = d.get("Matrix").and_then(Obj::array).map(|a| a.iter().map(|v| self.file.get(v).num().unwrap_or(0.0)).collect::<Vec<_>>());
+                            let m = m.filter(|m| m.len() == 6).map(|m| [m[0], m[1], m[2], m[3], m[4], m[5]]).unwrap_or([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
+                            let inner = self.file.key(&d, "Resources").and_then(Obj::dict).cloned().unwrap_or_else(|| resources.clone());
+                            if let Some(data) = objects::decode(&d, &raw, self.file) {
+                                let mut g = gs.clone();
+                                g.ctm = mul(m, gs.ctm);
+                                self.content(&data, &inner, g, depth + 1);
+                            }
+                        }
+                    }
+                }
+                b"BDC" | b"BMC" => {
+                    // /OC /name BDC: content in an optional-content group, a CAD layer.
+                    let layer = if op == b"BDC" && operands.first().and_then(Obj::name) == Some("OC") {
+                        operands.get(1).and_then(|p| match p {
+                            Obj::Name(n) => self
+                                .file
+                                .key(resources, "Properties")
+                                .and_then(Obj::dict)
+                                .and_then(|props| props.get(n.as_str()))
+                                .and_then(|o| self.file.get(o).dict())
+                                .and_then(|g| self.file.key(g, "Name"))
+                                .and_then(|n| match n {
+                                    Obj::Str(s) => Some(text_string(s)),
+                                    _ => None,
+                                }),
+                            Obj::Dict(g) => self.file.key(g, "Name").and_then(|n| match n {
+                                Obj::Str(s) => Some(text_string(s)),
+                                _ => None,
+                            }),
+                            _ => None,
+                        })
+                    } else {
+                        None
+                    };
+                    layers.push(layer);
+                }
+                b"EMC" => {
+                    layers.pop();
+                }
+                b"BI" => {
+                    // An inline image: skip to "EI".
+                    if let Some(at) = objects::find(data, b"EI", lx.pos) {
+                        lx.pos = at + 2;
+                    }
+                }
+                _ => {}
+            }
+            operands.clear();
+        }
+    }
+
+    /// One stroked subpath: its straight segments as lines, and its curves as arcs and circles
+    /// where they follow a circle (else as polylines along them).
+    fn stroke(&mut self, segs: &[Seg], style: Style, layer: &str) {
+        let mut push = |shape: Shape| self.out.push(Entity { shape, layer: layer.to_string(), style: style.clone() });
+        let mut k = 0;
+        while k < segs.len() {
+            match segs[k] {
+                Seg::Line(a, b) => {
+                    if a != b {
+                        push(Shape::Line { a, b });
+                    }
+                    k += 1;
+                }
+                Seg::Curve(..) => {
+                    // A run of curves on one circle becomes one arc, or a circle all the way round.
+                    let Some(first) = circular(segs[k]) else {
+                        let Seg::Curve(p0, c1, c2, p3) = segs[k] else { unreachable!() };
+                        let pts: Vec<(Point, f64)> = (0..=16).map(|i| (bezier(p0, c1, c2, p3, i as f64 / 16.0), 0.0)).collect();
+                        push(Shape::Polyline { vertices: pts, closed: false });
+                        k += 1;
+                        continue;
+                    };
+                    let (centre, radius, mut sweep) = (first.0, first.1, first.2);
+                    let Seg::Curve(start_pt, ..) = segs[k] else { unreachable!() };
+                    let mut j = k + 1;
+                    while j < segs.len() {
+                        match circular(segs[j]) {
+                            Some((c, r, s)) if dist(c, centre) < 1e-3 * radius.max(1.0) && (r - radius).abs() < 1e-3 * radius.max(1.0) && s.signum() == sweep.signum() => {
+                                sweep += s;
+                                j += 1;
+                            }
+                            _ => break,
+                        }
+                    }
+                    if sweep.abs() >= 360.0 - 1e-3 {
+                        push(Shape::Circle { centre, radius });
+                    } else {
+                        let a0 = (start_pt[1] - centre[1]).atan2(start_pt[0] - centre[0]).to_degrees();
+                        let (start, end) = if sweep > 0.0 { (a0, a0 + sweep) } else { (a0 + sweep, a0) };
+                        push(Shape::Arc { centre, radius, start: start.rem_euclid(360.0), end: end.rem_euclid(360.0) });
+                    }
+                    k = j;
+                }
+            }
+        }
+    }
+
+    /// A font resource's decoding, read once.
+    fn font(&mut self, resources: &Dict, name: &str) -> Font {
+        let key = format!("{:p}/{name}", resources as *const Dict);
+        if let Some(f) = self.fonts.get(&key) {
+            return f.clone();
+        }
+        let file = self.file;
+        let mut font = Font { default_width: 500.0, ..Default::default() };
+        if let Some(d) = file.key(resources, "Font").and_then(Obj::dict).and_then(|fs| fs.get(name)).and_then(|o| file.get(o).dict()) {
+            font.two_byte = file.key(d, "Subtype").and_then(Obj::name) == Some("Type0");
+            if let Some(Obj::Stream(sd, raw)) = file.key(d, "ToUnicode") {
+                if let Some(cmap) = objects::decode(sd, raw, file) {
+                    font.unicode = to_unicode(&cmap);
+                }
+            }
+            if let (Some(first), Some(widths)) = (file.key(d, "FirstChar").and_then(Obj::num), file.key(d, "Widths").and_then(Obj::array)) {
+                for (i, w) in widths.iter().enumerate() {
+                    if let Some(w) = file.get(w).num() {
+                        font.widths.insert(first as u32 + i as u32, w);
+                    }
+                }
+            }
+            if font.two_byte {
+                if let Some(desc) = file.key(d, "DescendantFonts").and_then(Obj::array).and_then(|a| a.first()).and_then(|o| file.get(o).dict()) {
+                    font.default_width = file.key(desc, "DW").and_then(Obj::num).unwrap_or(1000.0);
+                    if let Some(w) = file.key(desc, "W").and_then(Obj::array) {
+                        let mut i = 0;
+                        while i + 1 < w.len() {
+                            let c = file.get(&w[i]).num().unwrap_or(0.0) as u32;
+                            match file.get(&w[i + 1]) {
+                                Obj::Array(ws) => {
+                                    for (k, v) in ws.iter().enumerate() {
+                                        font.widths.insert(c + k as u32, file.get(v).num().unwrap_or(font.default_width));
+                                    }
+                                    i += 2;
+                                }
+                                Obj::Num(last) if i + 2 < w.len() => {
+                                    let v = file.get(&w[i + 2]).num().unwrap_or(font.default_width);
+                                    for code in c..=(*last as u32).min(c + 65535) {
+                                        font.widths.insert(code, v);
+                                    }
+                                    i += 3;
+                                }
+                                _ => break,
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        self.fonts.insert(key, font.clone());
+        font
+    }
+}
+
+/// A dash array's meaning on a drawing: none is a visible edge; even dashes hidden; long and
+/// short alternating a centre line; long and two shorts a phantom line.
+fn dash_style(dash: &[f64]) -> Style {
+    let on: Vec<f64> = dash.iter().copied().step_by(2).filter(|v| *v > 0.0).collect();
+    if dash.iter().all(|v| *v <= 0.0) || on.is_empty() {
+        return Style::Solid;
+    }
+    let (lo, hi) = on.iter().fold((f64::INFINITY, 0.0f64), |(a, b), v| (a.min(*v), b.max(*v)));
+    if hi <= lo * 1.5 {
+        Style::Hidden
+    } else if on.len() >= 3 {
+        Style::Phantom
+    } else {
+        Style::Centre
+    }
+}
+
+/// A Bézier that follows a circle: its centre, radius and the angle it turns through
+/// (counter-clockwise positive). Checked at its quarter, middle and three-quarter points.
+fn circular(seg: Seg) -> Option<(Point, f64, f64)> {
+    let Seg::Curve(p0, c1, c2, p3) = seg else { return None };
+    let mid = bezier(p0, c1, c2, p3, 0.5);
+    let centre = circumcentre(p0, mid, p3)?;
+    let r = dist(centre, p0);
+    if r < 1e-9 {
+        return None;
+    }
+    let tol = r * 2e-3 + 1e-4;
+    for t in [0.25, 0.75] {
+        if (dist(centre, bezier(p0, c1, c2, p3, t)) - r).abs() > tol {
+            return None;
+        }
+    }
+    let ang = |p: Point| (p[1] - centre[1]).atan2(p[0] - centre[0]);
+    let mut sweep = (ang(p3) - ang(p0)).to_degrees();
+    // The way it turns: a counter-clockwise arc bulges to the right of its chord.
+    let cross = (mid[0] - p0[0]) * (p3[1] - p0[1]) - (mid[1] - p0[1]) * (p3[0] - p0[0]);
+    let ccw = cross > 0.0;
+    if ccw && sweep <= 0.0 {
+        sweep += 360.0;
+    }
+    if !ccw && sweep >= 0.0 {
+        sweep -= 360.0;
+    }
+    // One Bézier never turns more than about 180 degrees on a drawing.
+    if sweep.abs() > 200.0 {
+        return None;
+    }
+    Some((centre, r, sweep))
+}
+
+fn bezier(p0: Point, c1: Point, c2: Point, p3: Point, t: f64) -> Point {
+    let u = 1.0 - t;
+    let (a, b, c, d) = (u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t);
+    [a * p0[0] + b * c1[0] + c * c2[0] + d * p3[0], a * p0[1] + b * c1[1] + c * c2[1] + d * p3[1]]
+}
+
+fn circumcentre(a: Point, b: Point, c: Point) -> Option<Point> {
+    let d = 2.0 * (a[0] * (b[1] - c[1]) + b[0] * (c[1] - a[1]) + c[0] * (a[1] - b[1]));
+    if d.abs() < 1e-12 {
+        return None;
+    }
+    let (a2, b2, c2) = (a[0] * a[0] + a[1] * a[1], b[0] * b[0] + b[1] * b[1], c[0] * c[0] + c[1] * c[1]);
+    Some([(a2 * (b[1] - c[1]) + b2 * (c[1] - a[1]) + c2 * (a[1] - b[1])) / d, (a2 * (c[0] - b[0]) + b2 * (a[0] - c[0]) + c2 * (b[0] - a[0])) / d])
+}
+
+fn dist(a: Point, b: Point) -> f64 {
+    ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2)).sqrt()
+}
+
+/// A string's character codes: one byte each, or two for a composite font.
+fn codes(bytes: &[u8], two: bool) -> Vec<u32> {
+    if two {
+        bytes.chunks(2).map(|c| if c.len() == 2 { (c[0] as u32) << 8 | c[1] as u32 } else { c[0] as u32 }).collect()
+    } else {
+        bytes.iter().map(|&b| b as u32).collect()
+    }
+}
+
+/// A code with no ToUnicode entry: Latin-1, with the WinAnsi symbols drawings use.
+fn latin(code: u32) -> char {
+    match code {
+        0x80 => '€',
+        0x96 => '–',
+        0xB0 => '°',
+        0xB1 => '±',
+        0xD8 => 'Ø',
+        0xF8 => 'ø',
+        c => char::from_u32(c).filter(|c| !c.is_control()).unwrap_or(' '),
+    }
+}
+
+/// A PDF text string: UTF-16 with a byte order mark, else PDFDocEncoding (Latin-1 near enough).
+fn text_string(s: &[u8]) -> String {
+    if s.starts_with(&[0xFE, 0xFF]) {
+        let units: Vec<u16> = s[2..].chunks(2).filter(|c| c.len() == 2).map(|c| u16::from_be_bytes([c[0], c[1]])).collect();
+        String::from_utf16_lossy(&units)
+    } else {
+        s.iter().map(|&b| b as char).collect()
+    }
+}
+
+/// A ToUnicode CMap's bfchar and bfrange entries.
+fn to_unicode(cmap: &[u8]) -> HashMap<u32, String> {
+    let mut out = HashMap::new();
+    let mut lx = Lexer::new(cmap);
+    let hex_num = |s: &[u8]| s.iter().fold(0u32, |a, &b| a << 8 | b as u32);
+    let utf16 = |s: &[u8]| {
+        let units: Vec<u16> = s.chunks(2).map(|c| if c.len() == 2 { u16::from_be_bytes([c[0], c[1]]) } else { c[0] as u16 }).collect();
+        String::from_utf16_lossy(&units)
+    };
+    let mut mode = "";
+    loop {
+        lx.skip_white();
+        if lx.pos >= cmap.len() {
+            break;
+        }
+        if mode.is_empty() {
+            match lx.object() {
+                Some(_) => continue,
+                None => {
+                    let w = lx.word();
+                    if w.is_empty() {
+                        lx.pos += 1;
+                    }
+                    mode = match w {
+                        b"beginbfchar" => "char",
+                        b"beginbfrange" => "range",
+                        _ => "",
+                    };
+                }
+            }
+            continue;
+        }
+        match mode {
+            "char" => match (lx.object(), lx.object()) {
+                (Some(Obj::Str(src)), Some(Obj::Str(dst))) => {
+                    out.insert(hex_num(&src), utf16(&dst));
+                }
+                _ => {
+                    lx.word();
+                    mode = "";
+                }
+            },
+            _ => match (lx.object(), lx.object(), lx.object()) {
+                (Some(Obj::Str(lo)), Some(Obj::Str(hi)), Some(dst)) => {
+                    let (lo, hi) = (hex_num(&lo), hex_num(&hi));
+                    match dst {
+                        Obj::Str(d) => {
+                            let base = utf16(&d);
+                            let first = base.chars().last().map(|c| c as u32).unwrap_or(0);
+                            let prefix: String = base.chars().take(base.chars().count().saturating_sub(1)).collect();
+                            for (i, code) in (lo..=hi.min(lo + 65535)).enumerate() {
+                                if let Some(c) = char::from_u32(first + i as u32) {
+                                    out.insert(code, format!("{prefix}{c}"));
+                                }
+                            }
+                        }
+                        Obj::Array(items) => {
+                            for (i, item) in items.iter().enumerate() {
+                                if let Obj::Str(d) = item {
+                                    out.insert(lo + i as u32, utf16(d));
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                _ => {
+                    lx.word();
+                    mode = "";
+                }
+            },
+        }
+    }
+    out
+}
+
+/// The layer dimension graphics are put on: its name marks it as annotation, so the views leave
+/// it out.
+pub const DIMENSION_LAYER: &str = "PDF DIMENSIONS";
+
+/// A PDF has no dimension entities: a dimension is lines, arrowheads and text. A line or arc
+/// with an arrowhead at an end is a dimension or leader line; a line crossing square at a
+/// dimension line's end is its extension line. Both go on the dimension layer.
+fn mark_dimensions(entities: &mut [Entity], arrows: &[[Point; 2]]) {
+    let tol = 0.5; // points
+    // Tick marks (as architectural dimensions use): a short line crossing the end of another
+    // line at an angle, its middle on that end. A short chamfer edge meets lines at its ends,
+    // not its middle, so it is not one.
+    let marks: Vec<[Point; 2]> = arrows.to_vec();
+    let lines: Vec<(usize, Point, Point)> = entities
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| e.style == Style::Solid)
+        .filter_map(|(i, e)| match e.shape {
+            Shape::Line { a, b } => Some((i, a, b)),
+            _ => None,
+        })
+        .collect();
+    let mut ticks = Vec::new();
+    let mut tick_mids: Vec<Point> = Vec::new();
+    for &(i, a, b) in &lines {
+        let len = dist(a, b);
+        if len > 3.0 / MM_PER_PT || len < 1e-6 {
+            continue;
+        }
+        let mid = [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0];
+        let d = [(b[0] - a[0]) / len, (b[1] - a[1]) / len];
+        let crossed = lines.iter().any(|&(j, p, q)| {
+            if j == i {
+                return false;
+            }
+            let ql = dist(p, q);
+            if ql < len {
+                return false;
+            }
+            let u = [(q[0] - p[0]) / ql, (q[1] - p[1]) / ql];
+            (d[0] * u[1] - d[1] * u[0]).abs() > 0.3 && (dist(p, mid) < tol || dist(q, mid) < tol)
+        });
+        if crossed {
+            ticks.push(i);
+            tick_mids.push(mid);
+        }
+    }
+    for &i in &ticks {
+        entities[i].layer = DIMENSION_LAYER.to_string();
+    }
+    // A line ends at a mark when its end is a tick's middle or inside an arrowhead, exactly: an
+    // extension line runs a little past its dimension line's tick, and is not one.
+    let exact = 0.1;
+    let at_arrow = |p: Point| {
+        tick_mids.iter().any(|m| dist(*m, p) < exact)
+            || marks.iter().any(|b| p[0] >= b[0][0] - exact && p[0] <= b[1][0] + exact && p[1] >= b[0][1] - exact && p[1] <= b[1][1] + exact)
+    };
+    let ends = |shape: &Shape| -> Option<(Point, Point)> {
+        match *shape {
+            Shape::Line { a, b } => Some((a, b)),
+            Shape::Arc { centre, radius, start, end } => {
+                let at = |d: f64| [centre[0] + radius * d.to_radians().cos(), centre[1] + radius * d.to_radians().sin()];
+                Some((at(start), at(end)))
+            }
+            _ => None,
+        }
+    };
+    let mut dims: Vec<(Point, Point)> = Vec::new();
+    for e in entities.iter_mut() {
+        if e.style != Style::Solid {
+            continue;
+        }
+        if let Some((a, b)) = ends(&e.shape) {
+            let (at_a, at_b) = (at_arrow(a), at_arrow(b));
+            if at_a || at_b {
+                e.layer = DIMENSION_LAYER.to_string();
+                // A dimension line has marks at both ends; a leader at one.
+                if at_a && at_b && matches!(e.shape, Shape::Line { .. }) {
+                    dims.push((a, b));
+                }
+            }
+        }
+    }
+    // Extension lines: square to a dimension line, through (or just past) one of its ends.
+    for e in entities.iter_mut() {
+        let Shape::Line { a, b } = e.shape else { continue };
+        if e.style != Style::Solid || e.layer == DIMENSION_LAYER {
+            continue;
+        }
+        let d = [b[0] - a[0], b[1] - a[1]];
+        let len = (d[0] * d[0] + d[1] * d[1]).sqrt();
+        if len < 1e-9 {
+            continue;
+        }
+        let crosses = dims.iter().any(|&(p, q)| {
+            let u = [q[0] - p[0], q[1] - p[1]];
+            let ul = (u[0] * u[0] + u[1] * u[1]).sqrt();
+            if ul < 1e-9 || (d[0] * u[0] + d[1] * u[1]).abs() > 0.02 * len * ul {
+                return false;
+            }
+            // The dimension line's end lies on this line, between its ends (give or take).
+            [p, q].iter().any(|&end| {
+                let off = ((end[0] - a[0]) * d[1] - (end[1] - a[1]) * d[0]).abs() / len;
+                let t = ((end[0] - a[0]) * d[0] + (end[1] - a[1]) * d[1]) / (len * len);
+                off < tol && t > -0.05 && t < 1.05
+            })
+        });
+        if crosses {
+            e.layer = DIMENSION_LAYER.to_string();
+        }
+    }
+}
+
+/// Joins dashed lines a PDF drew as separate short strokes (as AutoCAD exports linetypes) into
+/// one line each, styled by the pattern: even dashes hidden, long and short a centre line.
+fn join_dashes(entities: Vec<Entity>) -> (Vec<Entity>, usize) {
+    // Short solid lines, grouped by the infinite line they lie on.
+    let lengths: Vec<f64> = entities.iter().filter_map(|e| match e.shape {
+        Shape::Line { a, b } => Some(dist(a, b)),
+        _ => None,
+    }).collect();
+    if lengths.is_empty() {
+        return (entities, 0);
+    }
+    let longest = lengths.iter().cloned().fold(0.0, f64::max);
+    let short = longest * 0.05;
+    // A dash is touched at one end at most (a hidden line's first dash starts on the edge it
+    // comes from): an outline edge meets other edges at both its corners, and an extension line
+    // is crossed in its middle by its dimension line. Those are not dashes.
+    // Short pieces (other dashes) may cross a dash; only longer lines count as touching it.
+    let segs: Vec<(usize, [Point; 2])> = entities
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| !matches!(e.shape, Shape::Line { a, b } if dist(a, b) <= short))
+        .flat_map(|(i, e)| crate::geom::segments(&e.shape).into_iter().map(move |s| (i, s)))
+        .collect();
+    let touched = |i: usize, a: Point, b: Point| {
+        let tol = 0.01;
+        let lo = [a[0].min(b[0]) - tol, a[1].min(b[1]) - tol];
+        let hi = [a[0].max(b[0]) + tol, a[1].max(b[1]) + tol];
+        let (mut at_a, mut at_b, mut middle) = (false, false, false);
+        for &(j, s) in &segs {
+            if j == i || s[0][0].max(s[1][0]) < lo[0] || s[0][0].min(s[1][0]) > hi[0] || s[0][1].max(s[1][1]) < lo[1] || s[0][1].min(s[1][1]) > hi[1] {
+                continue;
+            }
+            if crate::geom::distance(s, [a, b]) >= tol {
+                continue;
+            }
+            let near_a = crate::geom::distance(s, [a, a]) < tol;
+            let near_b = crate::geom::distance(s, [b, b]) < tol;
+            at_a |= near_a;
+            at_b |= near_b;
+            middle |= !near_a && !near_b;
+        }
+        middle || (at_a && at_b)
+    };
+    let mut groups: HashMap<(i64, i64), Vec<usize>> = HashMap::new();
+    for (i, e) in entities.iter().enumerate() {
+        let Shape::Line { a, b } = e.shape else { continue };
+        let len = dist(a, b);
+        if e.style != Style::Solid || e.layer == DIMENSION_LAYER || len > short || len < 1e-9 || touched(i, a, b) {
+            continue;
+        }
+        let mut angle = (b[1] - a[1]).atan2(b[0] - a[0]);
+        if angle < 0.0 {
+            angle += std::f64::consts::PI;
+        }
+        if angle >= std::f64::consts::PI - 1e-9 {
+            angle -= std::f64::consts::PI;
+        }
+        let offset = a[0] * -angle.sin() + a[1] * angle.cos();
+        groups.entry(((angle * 1e4).round() as i64, (offset * 1e2).round() as i64)).or_default().push(i);
+    }
+    let mut drop = vec![false; entities.len()];
+    let mut joined = Vec::new();
+    for members in groups.values() {
+        if members.len() < 2 {
+            continue;
+        }
+        // Along the line: each dash's span.
+        let Shape::Line { a, b } = entities[members[0]].shape else { continue };
+        let len = dist(a, b).max(1e-12);
+        let dir = [(b[0] - a[0]) / len, (b[1] - a[1]) / len];
+        let along = |p: Point| p[0] * dir[0] + p[1] * dir[1];
+        let mut spans: Vec<(f64, f64, usize)> = members
+            .iter()
+            .map(|&i| {
+                let Shape::Line { a, b } = entities[i].shape else { unreachable!() };
+                let (s, t) = (along(a), along(b));
+                (s.min(t), s.max(t), i)
+            })
+            .collect();
+        spans.sort_by(|x, y| x.0.total_cmp(&y.0));
+        // Runs of dashes with gaps no longer than the longest dash.
+        let mut run: Vec<(f64, f64, usize)> = vec![spans[0]];
+        let flush = |run: &mut Vec<(f64, f64, usize)>, joined: &mut Vec<Entity>, drop: &mut Vec<bool>| {
+            if run.len() >= 2 {
+                let dashes: Vec<f64> = run.iter().map(|s| s.1 - s.0).collect();
+                let gaps: Vec<f64> = run.windows(2).map(|w| w[1].0 - w[0].1).collect();
+                if gaps.iter().all(|g| *g > 0.0) {
+                    // The pattern shows in the dashes between the ends; the first and last are
+                    // often cut short. Two dashes alone are a short hidden line.
+                    let inner: &[f64] = if dashes.len() > 3 { &dashes[1..dashes.len() - 1] } else { &dashes };
+                    let (lo, hi) = inner.iter().fold((f64::INFINITY, 0.0f64), |(l, h), d| (l.min(*d), h.max(*d)));
+                    let style = if dashes.len() == 2 || hi <= lo * 1.5 { Style::Hidden } else { Style::Centre };
+                    let first = &entities[run[0].2];
+                    let Shape::Line { a: p, .. } = first.shape else { unreachable!() };
+                    let base = along(p);
+                    let at = |s: f64| [p[0] + dir[0] * (s - base), p[1] + dir[1] * (s - base)];
+                    joined.push(Entity { shape: Shape::Line { a: at(run[0].0), b: at(run.last().unwrap().1) }, layer: first.layer.clone(), style });
+                    for s in run.iter() {
+                        drop[s.2] = true;
+                    }
+                }
+            }
+            run.clear();
+        };
+        for &s in &spans[1..] {
+            let last = *run.last().unwrap();
+            let longest_dash = run.iter().map(|r| r.1 - r.0).fold(0.0, f64::max).max(s.1 - s.0);
+            if s.0 - last.1 <= longest_dash * 1.5 && s.0 > last.1 {
+                run.push(s);
+            } else {
+                flush(&mut run, &mut joined, &mut drop);
+                run.push(s);
+            }
+        }
+        flush(&mut run, &mut joined, &mut drop);
+    }
+    let count = joined.len();
+    (entities.into_iter().enumerate().filter(|(i, _)| !drop[*i]).map(|(_, e)| e).chain(joined).collect(), count)
+}
+
+/// Short centre lines often print as a single solid dash. A solid line is a centre line when it
+/// runs through a circle's centre and past the circle on both sides, or lies midway between two
+/// parallel hidden lines (a hole's sides seen side on) and runs past both their ends.
+fn mark_centre_lines(entities: &mut [Entity]) {
+    let circles: Vec<(Point, f64)> = entities.iter().filter_map(|e| match e.shape {
+        Shape::Circle { centre, radius } => Some((centre, radius)),
+        _ => None,
+    }).collect();
+    let hidden: Vec<(Point, Point)> = entities.iter().filter(|e| e.style == Style::Hidden).filter_map(|e| match e.shape {
+        Shape::Line { a, b } => Some((a, b)),
+        _ => None,
+    }).collect();
+    for e in entities.iter_mut() {
+        let Shape::Line { a, b } = e.shape else { continue };
+        if e.style != Style::Solid || e.layer == DIMENSION_LAYER {
+            continue;
+        }
+        let len = dist(a, b);
+        if len < 1e-9 {
+            continue;
+        }
+        let mid = [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0];
+        let dir = [(b[0] - a[0]) / len, (b[1] - a[1]) / len];
+        let through_circle = circles.iter().any(|&(c, r)| dist(c, mid) < 1e-3 * r.max(1.0) + 1e-3 && len > 2.0 * r);
+        let between_hidden = hidden.iter().enumerate().any(|(i, &(p1, q1))| {
+            hidden.iter().skip(i + 1).any(|&(p2, q2)| {
+                // Both parallel to this line, on opposite sides at the same distance, and this line
+                // running past both ends of both.
+                let side = |p: Point| (p[0] - a[0]) * dir[1] - (p[1] - a[1]) * dir[0];
+                let along = |p: Point| (p[0] - a[0]) * dir[0] + (p[1] - a[1]) * dir[1];
+                let par = |p: Point, q: Point| (side(p) - side(q)).abs() < 1e-3;
+                let (s1, s2) = (side(p1), side(p2));
+                par(p1, q1) && par(p2, q2) && s1.abs() > 1e-3 && (s1 + s2).abs() < 1e-3 * s1.abs().max(1.0)
+                    && [p1, q1, p2, q2].iter().all(|&p| along(p) > 0.0 && along(p) < len)
+            })
+        });
+        if through_circle || between_hidden {
+            e.style = Style::Centre;
+        }
+    }
+}
+
+/// Extends each of the last `count` entities (lines joined from dashes) at either end to the
+/// nearest edge its line meets within `reach`, when that end does not already touch one.
+fn reach_edges(entities: &mut [Entity], count: usize, reach: f64) {
+    let first = entities.len() - count;
+    for k in first..entities.len() {
+        let Shape::Line { a, b } = entities[k].shape else { continue };
+        let len = dist(a, b);
+        if len < 1e-9 {
+            continue;
+        }
+        let dir = [(b[0] - a[0]) / len, (b[1] - a[1]) / len];
+        // Where the line through a and b crosses each other line: its distance along from a.
+        let mut hits: Vec<f64> = Vec::new();
+        for (j, e) in entities.iter().enumerate() {
+            if j == k || e.layer == DIMENSION_LAYER {
+                continue;
+            }
+            for seg in crate::geom::segments(&e.shape) {
+                let (p, q) = (seg[0], seg[1]);
+                let w = [q[0] - p[0], q[1] - p[1]];
+                let den = dir[0] * w[1] - dir[1] * w[0];
+                if den.abs() < 1e-9 {
+                    continue;
+                }
+                let t = ((p[0] - a[0]) * w[1] - (p[1] - a[1]) * w[0]) / den;
+                let u = ((p[0] - a[0]) * dir[1] - (p[1] - a[1]) * dir[0]) / den;
+                if (-1e-9..=1.0 + 1e-9).contains(&u) {
+                    hits.push(t);
+                }
+            }
+        }
+        let touches = |t: f64| hits.iter().any(|h| (h - t).abs() < 1e-6);
+        let mut start = 0.0;
+        let mut end = len;
+        if !touches(0.0) {
+            if let Some(t) = hits.iter().copied().filter(|t| *t < 0.0 && *t >= -reach).fold(None, |m: Option<f64>, t| Some(m.map_or(t, |m| m.max(t)))) {
+                start = t;
+            }
+        }
+        if !touches(len) {
+            if let Some(t) = hits.iter().copied().filter(|t| *t > len && *t <= len + reach).fold(None, |m: Option<f64>, t| Some(m.map_or(t, |m| m.min(t)))) {
+                end = t;
+            }
+        }
+        entities[k].shape = Shape::Line { a: [a[0] + dir[0] * start, a[1] + dir[1] * start], b: [a[0] + dir[0] * end, a[1] + dir[1] * end] };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_circle_drawn_as_four_beziers_is_a_circle_again() {
+        // The usual four-curve circle of radius 10 about (50, 50), as PDF writers draw it.
+        let k = 10.0 * 0.5522847498;
+        let c = [50.0, 50.0];
+        let segs = vec![
+            Seg::Curve([60.0, 50.0], [60.0, 50.0 + k], [50.0 + k, 60.0], [50.0, 60.0]),
+            Seg::Curve([50.0, 60.0], [50.0 - k, 60.0], [40.0, 50.0 + k], [40.0, 50.0]),
+            Seg::Curve([40.0, 50.0], [40.0, 50.0 - k], [50.0 - k, 40.0], [50.0, 40.0]),
+            Seg::Curve([50.0, 40.0], [50.0 + k, 40.0], [60.0, 50.0 - k], [60.0, 50.0]),
+        ];
+        let file = File { objects: HashMap::new(), root: None };
+        let mut run = Run { file: &file, out: Vec::new(), fills: 0, arrows: Vec::new(), fonts: HashMap::new() };
+        run.stroke(&segs, Style::Solid, "0");
+        assert_eq!(run.out.len(), 1);
+        let Shape::Circle { centre, radius } = run.out[0].shape else { panic!("{:?}", run.out[0].shape) };
+        assert!(dist(centre, c) < 1e-3 && (radius - 10.0).abs() < 1e-3);
+        // Two of the curves alone are a half circle, from 0 to 180 degrees.
+        run.out.clear();
+        run.stroke(&segs[..2], Style::Solid, "0");
+        let Shape::Arc { start, end, .. } = run.out[0].shape else { panic!() };
+        assert!(start.abs() < 1e-3 && (end - 180.0).abs() < 1e-3, "{start} {end}");
+    }
+
+    #[test]
+    fn dash_patterns() {
+        assert_eq!(dash_style(&[]), Style::Solid);
+        assert_eq!(dash_style(&[3.0, 2.0]), Style::Hidden);
+        assert_eq!(dash_style(&[12.0, 3.0, 2.0, 3.0]), Style::Centre);
+        assert_eq!(dash_style(&[12.0, 2.0, 2.0, 2.0, 2.0, 2.0]), Style::Phantom);
+    }
+
+    #[test]
+    fn dashes_drawn_as_separate_strokes_join_into_a_hidden_line() {
+        let mut entities = vec![Entity { shape: Shape::Line { a: [0.0, 0.0], b: [100.0, 0.0] }, layer: "0".into(), style: Style::Solid }];
+        for k in 0..5 {
+            let x = k as f64 * 5.0;
+            entities.push(Entity { shape: Shape::Line { a: [x, 20.0], b: [x + 3.0, 20.0] }, layer: "0".into(), style: Style::Solid });
+        }
+        let (out, joined) = join_dashes(entities);
+        assert_eq!((out.len(), joined), (2, 1));
+        assert!(out.iter().any(|e| e.style == Style::Hidden && e.shape == Shape::Line { a: [0.0, 20.0], b: [23.0, 20.0] }), "{out:?}");
+    }
+
+    #[test]
+    fn the_scale_note() {
+        let t = |s: &str| vec![Entity { shape: Shape::Text { at: [0.0, 0.0], text: s.into() }, layer: "0".into(), style: Style::Solid }];
+        assert_eq!(scale_note(&t("SCALE 1:2")), Some(2.0));
+        assert_eq!(scale_note(&t("Scale: 2 : 1")), Some(0.5));
+        assert_eq!(scale_note(&t("SCALE 1/5  SHEET 1 OF 1")), Some(5.0));
+        assert_eq!(scale_note(&t("THIRD ANGLE PROJECTION")), None);
+    }
+
+    #[test]
+    fn a_to_unicode_map() {
+        let cmap = b"/CIDInit /ProcSet findresource begin 2 beginbfchar <0003> <0020> <0011> <002E> endbfchar \
+                     1 beginbfrange <0013> <001C> <0030> endbfrange endcmap";
+        let m = to_unicode(cmap);
+        assert_eq!(m[&3], " ");
+        assert_eq!(m[&0x11], ".");
+        assert_eq!(m[&0x13], "0");
+        assert_eq!(m[&0x1C], "9");
+    }
+}
+#[cfg(test)]
+mod debug {
+    #[test]
+    #[ignore]
+    fn dump() {
+        let name = std::env::var("PDF").unwrap();
+        let bytes = std::fs::read(format!("{}/tests/drawings/pdf/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap();
+        let (d, _) = super::read(&bytes).unwrap();
+        for e in &d.entities {
+            if let crate::dxf::Shape::Text { .. } = e.shape { continue }
+            let r = |v: f64| (v * 100.0).round() / 100.0;
+            let s = match &e.shape {
+                crate::dxf::Shape::Line { a, b } => format!("line ({},{})-({},{})", r(a[0]), r(a[1]), r(b[0]), r(b[1])),
+                crate::dxf::Shape::Circle { centre, radius } => format!("circle ({},{}) r{}", r(centre[0]), r(centre[1]), r(*radius)),
+                other => format!("{other:?}").chars().take(60).collect(),
+            };
+            println!("{:>15} {:?} {s}", e.layer, e.style);
+        }
+    }
+}

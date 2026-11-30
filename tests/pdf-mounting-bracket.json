@@ -1,0 +1,14 @@
+{
+  "entry": "drawing",
+  "description": "The bracket with hidden and centre lines printed as separate dash strokes, as AutoCAD prints linetypes, its title block's \"SCALE 1:1\" read.",
+  "file": "drawings/pdf/mounting-bracket.pdf",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 28762.832
+      }
+    },
+    "tolerance": 1e-05
+  }
+}

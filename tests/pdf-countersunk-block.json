@@ -1,0 +1,14 @@
+{
+  "entry": "drawing",
+  "description": "The countersunk block on a page turned 90 degrees: read upright, its countersink and counterbore cut.",
+  "file": "drawings/pdf/countersunk-block.pdf",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 46218.894
+      }
+    },
+    "tolerance": 1e-05
+  }
+}

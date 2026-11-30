@@ -1,0 +1,14 @@
+{
+  "entry": "drawing",
+  "description": "The L bracket printed with no scale note: read as drawn full size, which it is.",
+  "file": "drawings/pdf/l-bracket.pdf",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 15750
+      }
+    },
+    "tolerance": 1e-05
+  }
+}
