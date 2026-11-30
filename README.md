@@ -19,7 +19,7 @@ for the whole idea.
 
 ## What it does now
 
-Version 0.6.0 opens a DXF drawing as a part, driven by the drawing's dimensions. Open it with **File › Open** or drag it onto
+Version 0.7.0 opens a DXF drawing as a part, driven by the drawing's dimensions. Open it with **File › Open** or drag it onto
 SolidCraft (or use **Plugins › Model from Views › Drawing views** if SolidCraft's own DXF reader
 takes File › Open), choose the projection if the drawing doesn't make it clear, and it opens as a
 new design with:
@@ -31,12 +31,18 @@ new design with:
   the part and intersected with it. What is left is the solid all the views agree on;
 - its holes and pockets cut from their outlines in the view's sketch, named "Hole 1", "Pocket 1"
   and so on;
-- the drawing's dimensions on the sketches, as parameters (d1, d2 and on). Lines drawn level or
-  upright are held so. A dimension of the part's whole width, depth or height also goes on the
+- the drawing's dimensions on the sketches, as parameters (d1, d2 and on), angles included.
+  The sketches are held the way a CAD user would draw them: lines drawn level or upright are
+  held so, lines and arcs that meet smoothly are held tangent, arcs and circles drawn the same
+  size are held equal (one "R10" or "Ø8" of several drives them all), a line ending along an
+  edge stays on it, and each sketch is held to the origin by its edges. A dimension of the part's whole width, depth or height also goes on the
   other views that show that size, as the expression naming it, and the extrudes that run
-  through the part take their distance from it. So changing a dimension in **Parameters**
-  changes the part everywhere it shows: make the plate 120 wide, 10 thick, or its holes 12
-  across, and the solid follows.
+  through the part take their distance from it. A blind hole or pocket takes its depth from the
+  dimension of that size, and one cut from a face starts at the part's size less that depth. A
+  countersink's draft is half its angle dimension. So changing a dimension in **Parameters**
+  changes the part everywhere it shows: make the plate 120 wide or 10 thick, the cover plate's
+  corners R15, the block taller with its pocket staying at the top, or the countersink 120°,
+  and the solid follows.
 
 The part's lowest corner sits on the origin. The import report says what it did: the views it
 found and their sizes, the projection and where it came from, the part's size, and what it has not
@@ -62,8 +68,9 @@ dimension exploded into plain lines. Typed dimension texts are read as drafters 
 How it places dimensions: each goes on the sketch of the view it is drawn on, between the points
 it measures. An across or up dimension measured from the middle of an edge takes any point level
 with that spot. Where the drafter typed a value over the measurement, the typed value wins.
-Dimensions at an angle, angular and ordinate dimensions are not placed yet; the report lists any
-dimension it could not place, and why.
+Angular dimensions go between the two lines they measure. Linear dimensions at an angle,
+ordinate dimensions, and dimensions to a point no sketch has (such as a slot's round end) are not
+placed; the report lists any dimension it could not place, and why.
 
 How it finds the views: entities that touch are one group, so a view's outline, hidden lines and
 centre lines hang together. The group around everything else is the border when it is on a
@@ -77,8 +84,11 @@ drawing ("THIRD ANGLE PROJECTION"), or else where the top view sits: above the f
 third-angle, below it first-angle. With only two views and no note it assumes first-angle and
 says so.
 
-It reads ASCII DXF files up to 32 MB. Binary DXF, blocks (inserted symbols), splines and
-ellipses are not read yet. Sections, details and pictorial views are not used.
+It reads ASCII DXF files up to 32 MB, AutoCAD R12 to current. Blocks are read where they are
+inserted (scaled, turned, mirrored, in arrays, nested), so a view or title block drawn as a block
+counts. Entities AutoCAD saves facing down after a mirror are read the right way round. Splines
+and ellipses are read as polylines through points along them. Binary DXF is not read yet.
+Sections, details and pictorial views are not used.
 
 ## Roadmap
 
@@ -92,8 +102,23 @@ ellipses are not read yet. Sections, details and pictorial views are not used.
    becomes a hole or pocket cut to that depth. **Done in 0.4.0.**
 5. Dimensions: put the drawing's dimensions on the sketches, so the part is driven by them.
    **Done in 0.5.0.**
+6. Real-world DXF: realistic test drawings, and what they showed: typed dimension texts,
+   annotation, counterbores and countersinks (0.6.0); blocks, splines, ellipses, mirrored
+   entities, sketches held as a CAD user draws them, linked cut depths and angular dimensions
+   (0.7.0). **Done.**
 
-Then PDF drawings, scans of CAD drawings, photos and field sketches, and photos of the object.
+Next, still for DXF: dimensions to a slot's round end, linear dimensions at an angle, binary DXF,
+section views, and slots and steps open to an edge seen only as hidden lines. Then the other
+inputs, each feeding the same views, features and dimensions as DXF does:
+
+- **Vector PDF** from CAD programs: read the page's paths (lines, arcs as Bézier curves, dash
+  patterns for hidden lines) and its text. A PDF has no dimension entities, so dimensions are
+  found from their pieces: a number near a line with arrows at its ends. The drawing's scale
+  comes from comparing those numbers with the lengths they sit by.
+- **Scans of CAD drawings**: flatten the page, threshold it, thin the lines and fit lines and
+  arcs, then as for PDF. Reading printed numbers without AI means recognising a few known fonts.
+- **Photos and field sketches**: forgiving snapping, and the user types each dimension's value.
+- **Photos of the object**, with a printed marker for scale.
 
 ## Build
 

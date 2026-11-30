@@ -1,7 +1,7 @@
 {
   "id": "solidcraft-views",
   "name": "Model from Views",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "Opens a DXF drawing as a part driven by its dimensions: finds the views, builds the solid they show and cuts its holes and pockets.",
   "min_host_version": "0.52.0",
   "updates": {
