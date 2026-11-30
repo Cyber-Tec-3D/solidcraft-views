@@ -1,0 +1,18 @@
+{
+  "entry": "drawing",
+  "description": "The L bracket's three views make one solid: an L 60 wide and 50 tall, 30 deep, legs 5 thick.",
+  "file": "drawings/l-bracket.dxf",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 15750
+      }
+    },
+    "reply": {
+      "loss_report": {
+        "summary": "Made the part from its front, top and left views (first-angle, from the layout)."
+      }
+    }
+  }
+}

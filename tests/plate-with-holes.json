@@ -1,0 +1,18 @@
+{
+  "entry": "drawing",
+  "description": "The plate's front and top views make a 100 x 60 x 6 plate; its holes are not cut yet.",
+  "file": "drawings/plate-with-holes.dxf",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 36000
+      }
+    },
+    "reply": {
+      "loss_report": {
+        "summary": "Made the part from its front and top views (third-angle, as the drawing says)."
+      }
+    }
+  }
+}

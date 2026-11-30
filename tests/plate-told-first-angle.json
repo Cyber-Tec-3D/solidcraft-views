@@ -1,0 +1,21 @@
+{
+  "entry": "drawing",
+  "description": "Told first-angle, the plate's upper view is taken as the front and the lower one as the top: a 100 x 6 x 60 slab, as the views then say.",
+  "file": "drawings/plate-with-holes.dxf",
+  "params": {
+    "projection": "first-angle"
+  },
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 36000
+      }
+    },
+    "reply": {
+      "loss_report": {
+        "summary": "Made the part from its front and top views (first-angle, as chosen)."
+      }
+    }
+  }
+}

@@ -1,40 +1,31 @@
 {
   "id": "solidcraft-views",
   "name": "Model from Views",
-  "version": "0.2.0",
-  "description": "Builds a part from the views on a drawing. This version reads a DXF drawing, finds its views and reports what it found.",
-  "min_host_version": "0.51.0",
+  "version": "0.3.0",
+  "description": "Opens a DXF drawing as a part: finds its front, top and side views and builds the solid they show.",
+  "min_host_version": "0.52.0",
   "updates": {
     "github": "Cyber-Tec-3D/solidcraft-views"
   },
   "capabilities": [
-    "commands@0.2",
-    "folders@0.1"
+    "formats@0.2",
+    "evaluate@0.2"
   ],
   "runtime": {
     "module": "plugin.wasm",
     "commands": [],
     "entries": [
       {
-        "name": "read-drawing",
-        "effect": "read",
+        "name": "drawing",
+        "kind": "importer",
+        "extensions": [
+          "dxf"
+        ],
+        "label": "Drawing views",
+        "file_first": true,
         "input_schema": {
           "type": "object",
-          "x-solidcraft-field-order": "declared",
           "properties": {
-            "folder": {
-              "type": "string",
-              "title": "Folder",
-              "format": "directory",
-              "x-solidcraft-grant": "read",
-              "description": "The folder the drawing is in. The plugin reads only the file named below."
-            },
-            "file": {
-              "type": "string",
-              "title": "Drawing file",
-              "default": "",
-              "description": "The drawing's file name in that folder, such as bracket.dxf."
-            },
             "projection": {
               "type": "string",
               "title": "Projection",
@@ -51,9 +42,9 @@
       }
     ],
     "limits": {
-      "fuel": 2000000000,
-      "memory_mib": 64,
-      "deadline_ms": 10000
+      "fuel": 20000000000,
+      "memory_mib": 128,
+      "deadline_ms": 30000
     }
   }
 }

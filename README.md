@@ -19,19 +19,24 @@ for the whole idea.
 
 ## What it does now
 
-Version 0.2.0 adds **Read drawing** to the Plugins menu. Choose the folder a DXF drawing is in
-and type its file name. The plugin reads the drawing, finds its views and reports, for example:
+Version 0.3.0 opens a DXF drawing as a part. Open it with **File › Open** or drag it onto
+SolidCraft (or use **Plugins › Model from Views › Drawing views** if SolidCraft's own DXF reader
+takes File › Open), choose the projection if the drawing doesn't make it clear, and it opens as a
+new design with:
 
-```text
-3 views, third-angle (from where the top view sits).
-Views: front 80 x 30 mm, 3 hidden; top 80 x 50 mm; right 50 x 30 mm, 3 hidden.
-The part is about 80 x 50 x 30 mm (width x depth x height), as drawn.
-The border and title block were set aside.
-```
+- a sketch for each view on the plane it shows: the front on the Front plane (XZ), the top on Top
+  (XY), the side on Right (YZ). Visible edges are sketch curves; hidden and centre lines are
+  construction lines, shown but not part of profiles;
+- the front extruded through the part's depth, and the top and side views each extruded through
+  the part and intersected with it. What is left is the solid all the views agree on.
 
-then what the drawing holds: lines, circles, arcs and polylines, hidden and centre lines, the
-dimensions and their values, the units, and anything it does not read yet. It changes nothing in
-your design.
+The part's lowest corner sits on the origin. The import report says what it did: the views it
+found and their sizes, the projection and where it came from, the part's size, and what it has not
+carried over yet. If the views can't make a solid, the design still opens, with the sketches.
+
+Holes and pockets are not cut yet: the solid follows each view's outline, and hidden lines are in
+the sketches for reference. Sizes come from how the drawing is drawn; its dimensions are listed in
+the report but not put on the sketches yet.
 
 How it finds the views: entities that touch are one group, so a view's outline, hidden lines and
 centre lines hang together. The group around everything else is the border when it is on a
@@ -43,19 +48,19 @@ the sheet are projections of each other, and the one lined up both ways is the f
 **Projection** says how the views are laid out. On **auto** the plugin reads a note on the
 drawing ("THIRD ANGLE PROJECTION"), or else where the top view sits: above the front is
 third-angle, below it first-angle. With only two views and no note it assumes first-angle and
-says so; choose the projection in the form if that is wrong.
+says so.
 
-It reads ASCII DXF files up to 16 MB. Binary DXF, blocks (inserted symbols), splines and
-ellipses are not read yet. Sections, details and isometric views are listed as "other" and not
-used.
+It reads ASCII DXF files up to 32 MB. Binary DXF, blocks (inserted symbols), splines and
+ellipses are not read yet. Sections, details and pictorial views are not used.
 
 ## Roadmap
 
 1. Read DXF drawings and report what is in them. **Done in 0.1.0.**
 2. Find the views: group the entities into views, set aside the border and title block, and work
    out which view is front, top and side, in first- or third-angle. **Done in 0.2.0.**
-3. First solid: sketch each view's outline on its plane, extrude it through the part and
-   intersect the extrusions.
+3. First solid: sketch each view on its plane, extrude it through the part and intersect the
+   extrusions. The plugin became an importer, so the drawing opens like any file. **Done in
+   0.3.0.**
 4. Holes and pockets: a circle in one view that lines up with hidden lines in another becomes a
    hole; a hidden rectangle becomes a pocket.
 5. Dimensions: put the drawing's dimensions on the sketches with `sketch.dimension`, so the part
@@ -67,7 +72,7 @@ Then PDF drawings, scans of CAD drawings, photos and field sketches, and photos 
 
 You need Rust through [rustup](https://rustup.rs) (`rust-toolchain.toml` installs the stable
 toolchain and the WebAssembly target), `wasm-tools` (`cargo install wasm-tools`), and SolidCraft
-0.51.0 or later, which comes with `solidcraft-cli`.
+0.52.0 or later, which comes with `solidcraft-cli`.
 
 Windows:
 
@@ -92,8 +97,9 @@ solidcraft-cli plugin check dist/solidcraft-views
 solidcraft-cli plugin test dist/solidcraft-views --require-cases
 ```
 
-`cargo test` runs the DXF reader on the drawings in `tests/drawings/`. `plugin test` runs the
-cases in `tests/*.json` in a real SolidCraft session. The workflow runs all three on every push.
+`cargo test` runs the reader, the view finder and the design writer on the drawings in
+`tests/drawings/`. `plugin test` opens each drawing in a real SolidCraft session and checks the
+report and the solid's volume. The workflow runs all three on every push.
 
 The test drawings are made by `tools/make_test_drawings.py` (needs `pip install ezdxf`), which
 says what each one shows:
@@ -102,12 +108,13 @@ says what each one shows:
 |---|---|
 | `plate-with-holes.dxf` | 100 x 60 x 6 plate, four 8 mm through holes. Third-angle, said in its title block. Stores its dimension values, as AutoCAD does. |
 | `l-bracket.dxf` | L bracket, 60 x 50 x 30, legs 5 thick. First-angle, with a left view. |
+| `open-top-view.dxf` | 50 x 20 x 30 block whose top view is missing an edge: no solid, so the import gives the sketches. |
 | `block-with-pocket.dxf` | 80 x 50 x 30 block with a 40 x 20 x 10 pocket. Third-angle, with a right view. Some hidden lines have their linetype set on the line, not the layer. |
 
 ## Install
 
 In SolidCraft, open **Preferences › Plugins**, choose **Install plugin…** and pick
-`dist/solidcraft-views.zip`. **Read drawing** appears in the Plugins menu.
+`dist/solidcraft-views.zip`. DXF drawings then open with it.
 
 ## Licence
 

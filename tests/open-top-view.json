@@ -1,0 +1,9 @@
+{
+  "entry": "drawing",
+  "description": "A top view missing an edge makes no solid: the import still opens, with both views as sketches and no body.",
+  "file": "drawings/open-top-view.dxf",
+  "expect": {
+    "reply": {"loss_report": {"summary": "Could not make a solid from the views, so they are in the design as sketches."}},
+    "model": {"body_count": 0}
+  }
+}

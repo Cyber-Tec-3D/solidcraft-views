@@ -142,10 +142,20 @@ def block_with_pocket():
     return doc
 
 
+def open_top_view():
+    """A 50 x 20 x 30 block whose top view is missing an edge, so no solid can be made from it.
+    The plugin should fall back to the sketches alone. Third-angle, no border."""
+    doc, msp = new_drawing()
+    rect(msp, 0, 0, 50, 20)
+    msp.add_lwpolyline([(0, 30), (0, 60), (50, 60), (50, 30)], dxfattribs={"layer": "OUTLINE"})
+    return doc
+
+
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
     for name, make in [("plate-with-holes", plate_with_holes), ("l-bracket", l_bracket),
-                       ("block-with-pocket", block_with_pocket)]:
+                       ("block-with-pocket", block_with_pocket),
+                       ("open-top-view", open_top_view)]:
         make().saveas(OUT / f"{name}.dxf")
         print(f"wrote tests/drawings/{name}.dxf")
 

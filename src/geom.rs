@@ -51,18 +51,24 @@ fn arc(centre: Point, radius: f64, start: f64, sweep: f64) -> Vec<Segment> {
     (0..steps).map(|i| [at(i), at(i + 1)]).collect()
 }
 
-/// The arc a polyline segment with a bulge draws from `p0` to `p1`. The bulge is the tangent of a
-/// quarter of the arc's angle; positive arcs turn counter-clockwise.
-fn bulge_arc(p0: Point, p1: Point, bulge: f64) -> Vec<Segment> {
+/// The centre of the arc a polyline segment with a bulge draws from `p0` to `p1`, or none when
+/// the two points are one.
+pub fn bulge_centre(p0: Point, p1: Point, bulge: f64) -> Option<Point> {
     let v = [p1[0] - p0[0], p1[1] - p0[1]];
     let chord = (v[0] * v[0] + v[1] * v[1]).sqrt();
     if chord < 1e-12 {
-        return Vec::new();
+        return None;
     }
     let left = [-v[1] / chord, v[0] / chord];
     let offset = chord * (1.0 - bulge * bulge) / (4.0 * bulge);
     let mid = [(p0[0] + p1[0]) / 2.0, (p0[1] + p1[1]) / 2.0];
-    let centre = [mid[0] + left[0] * offset, mid[1] + left[1] * offset];
+    Some([mid[0] + left[0] * offset, mid[1] + left[1] * offset])
+}
+
+/// The arc a polyline segment with a bulge draws from `p0` to `p1`. The bulge is the tangent of a
+/// quarter of the arc's angle; positive arcs turn counter-clockwise.
+fn bulge_arc(p0: Point, p1: Point, bulge: f64) -> Vec<Segment> {
+    let Some(centre) = bulge_centre(p0, p1, bulge) else { return Vec::new() };
     let radius = ((p0[0] - centre[0]).powi(2) + (p0[1] - centre[1]).powi(2)).sqrt();
     let start = (p0[1] - centre[1]).atan2(p0[0] - centre[0]).to_degrees();
     let sweep = (4.0 * bulge.atan()).to_degrees();

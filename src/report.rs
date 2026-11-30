@@ -4,7 +4,8 @@ use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
 
-use crate::dxf::{Drawing, Point, Shape, Style};
+use crate::design::Built;
+use crate::dxf::{Drawing, Point, Shape, Style, Units};
 use crate::geom;
 use crate::views::{Layout, Role, Source};
 
@@ -109,66 +110,84 @@ impl Report {
         joined.join(" x ") + unit
     }
 
-    /// What the plugin made of the views.
-    pub fn views(&self, layout: &Layout, drawing: &Drawing) -> Vec<String> {
-        let mut lines = Vec::new();
-        if layout.views.is_empty() {
-            lines.push("No views found: the drawing has no lines, circles, arcs or polylines.".into());
-            return lines;
-        }
+    /// The import report SolidCraft shows: a one-line summary, one item per finding (the window
+    /// groups them by title, worst first), and what the plugin read, under Details.
+    pub fn loss_report(&self, file: &str, drawing: &Drawing, layout: &Layout, built: &Built, problem: Option<&str>) -> Value {
+        let names: Vec<&str> = built.sketched.iter().map(|r| r.name()).collect();
         let how = match layout.source {
-            Source::Setting => "as set in the form",
-            Source::Note => "from the note on the drawing",
-            Source::Layout => "from where the top view sits",
-            Source::Assumed => "assumed: set Projection if this is wrong",
+            Source::Setting => "as chosen",
+            Source::Note => "as the drawing says",
+            Source::Layout => "from the layout",
+            Source::Assumed => "assumed",
         };
-        let n = layout.views.len();
-        lines.push(format!("{n} view{}, {} ({how}).", if n == 1 { "" } else { "s" }, layout.projection.name()));
-        let listed: Vec<String> = layout
-            .views
-            .iter()
-            .map(|v| {
-                let hidden = v.entities.iter().filter(|&&i| drawing.entities[i].style == Style::Hidden).count();
-                let extra = if hidden > 0 { format!(", {hidden} hidden") } else { String::new() };
-                format!("{} {}{extra}", v.role.name(), self.size(&[geom::width(v.extent), geom::height(v.extent)]))
-            })
-            .collect();
-        lines.push(format!("Views: {}.", listed.join("; ")));
-        let [x, y, z] = layout.part_size();
-        if let (Some(x), Some(y), Some(z)) = (x, y, z) {
-            lines.push(format!("The part is about {} (width x depth x height), as drawn.", self.size(&[x, y, z])));
-        } else if layout.views.len() == 1 {
-            lines.push("One view only: the part's third size has to be given.".into());
+        let summary = if built.solid {
+            format!("Made the part from its {} views ({}, {how}).", list(&names), layout.projection.name())
+        } else if problem.is_some() {
+            "Could not make a solid from the views, so they are in the design as sketches.".to_string()
+        } else if !names.is_empty() {
+            format!("Only the {} view could be used, so it is in the design as a sketch.", list(&names))
+        } else {
+            "No views found: the drawing has no lines, circles, arcs or polylines.".to_string()
+        };
+
+        let mut items = Vec::new();
+        let mut item = |severity: &str, title: &str, subject: String, message: String, code: &str| {
+            items.push(json!({"severity": severity, "title": title, "subject": subject, "message": short(&message), "code": code}));
+        };
+        if let Some(why) = problem {
+            item("degraded", "No solid made", file.into(), format!("Extruding and intersecting the views failed: {why}"), "no-solid");
         }
         if let Some((plan, side)) = layout.mismatch() {
-            lines.push(format!(
-                "The plan view and the side view show different depths: {} and {}.",
-                self.size(&[plan]),
-                self.size(&[side])
-            ));
+            item("degraded", "Views disagree", file.into(), format!("The plan and side views show different depths: {} and {}.", self.size(&[plan]), self.size(&[side])), "depth-mismatch");
         }
-        let others = layout.views.iter().filter(|v| v.role == Role::Other).count();
-        if others > 0 {
-            lines.push(format!("{others} view{} not lined up with the front, so not used.", if others == 1 { " is" } else { "s are" }));
+        if drawing.units == Units::Unknown {
+            item("degraded", "Units assumed", file.into(), "The drawing does not say its units, so they were read as millimetres.".into(), "units-assumed");
+        }
+        for (k, v) in layout.views.iter().enumerate().filter(|(_, v)| v.role == Role::Other) {
+            let size = self.size(&[geom::width(v.extent), geom::height(v.extent)]);
+            item("dropped", "Views not used", format!("view {} ({size})", k + 1), "It does not line up with the front view. Sections, details and pictorial views are not used yet.".into(), "view-not-used");
+        }
+        for (name, count) in &self.skipped {
+            let things = if *count == 1 { "1 entity".to_string() } else { format!("{count} entities") };
+            item("dropped", "Drawing entities not read", name.clone(), format!("{things} of this kind not read."), "entity-not-read");
+        }
+        for v in layout.views.iter().filter(|v| v.role != Role::Other) {
+            let hidden = v.entities.iter().filter(|&&i| drawing.entities[i].style == Style::Hidden).count();
+            let extra = if hidden > 0 { format!(", {}", plural(hidden, "hidden line")) } else { String::new() };
+            item("info", "Views found", format!("{} view", v.role.name()), format!("{}{extra}", self.size(&[geom::width(v.extent), geom::height(v.extent)])), "view");
+        }
+        let [x, y, z] = layout.part_size();
+        if let (Some(x), Some(y), Some(z)) = (x, y, z) {
+            item("info", "Part size", file.into(), format!("About {} (width x depth x height), as drawn.", self.size(&[x, y, z])), "part-size");
+        }
+        let projection = match layout.source {
+            Source::Assumed if layout.views.len() > 1 => "Nothing on the drawing says, so first-angle was assumed. Choose the projection when you open it if that is wrong.".to_string(),
+            _ => format!("{} ({how}).", capital(layout.projection.name())),
+        };
+        if layout.views.len() > 1 {
+            item("info", "Projection", file.into(), projection, "projection");
         }
         if !layout.border.is_empty() {
-            lines.push("The border and title block were set aside.".into());
+            item("info", "Border set aside", file.into(), "The border and title block are not part of the part.".into(), "border");
         }
-        if layout.loose > 0 {
-            lines.push(format!("{} group{} of centre lines belong to no view.", layout.loose, if layout.loose == 1 { "" } else { "s" }));
+        let hidden = layout.views.iter().any(|v| v.role != Role::Other && v.entities.iter().any(|&i| drawing.entities[i].style == Style::Hidden));
+        if built.solid && hidden {
+            item("info", "Holes and pockets not cut yet", file.into(), "The solid follows each view's outline. Hidden lines are in the sketches as construction lines; cutting from them comes later.".into(), "features-not-cut");
         }
-        lines
+        if !self.dimensions.is_empty() {
+            item("info", "Dimensions not applied yet", file.into(), format!("Sizes come from how the drawing is drawn. Its {} are listed under Details.", plural(self.dimensions.len(), "dimension")), "dimensions-not-applied");
+        }
+
+        json!({"summary": short(&summary), "items": items, "details": self.details(file, layout)})
     }
 
-    pub fn to_json(&self, file: &str, layout: &Layout, drawing: &Drawing) -> Value {
-        let mut summary = self.views(layout, drawing);
-        summary.extend(self.summary(file));
+    /// What the plugin read, for the report's Details.
+    fn details(&self, file: &str, layout: &Layout) -> Value {
         let [x, y, z] = layout.part_size();
         json!({
-            "summary": summary,
             "projection": layout.projection.name(),
             "views": layout.views.iter().map(|v| json!({
-                "role": v.role.name(),
+                "name": v.role.name(),
                 "size": [round(geom::width(v.extent)), round(geom::height(v.extent))],
                 "min": [round(v.extent[0][0]), round(v.extent[0][1])],
                 "entities": v.entities.len(),
@@ -189,6 +208,25 @@ impl Report {
                 "max": [round(max[0]), round(max[1])],
             })),
         })
+    }
+}
+
+/// At most 240 characters, which the import report allows per line.
+fn short(text: &str) -> String {
+    if text.chars().count() <= 240 { text.to_string() } else { text.chars().take(239).collect::<String>() + "…" }
+}
+
+fn capital(word: &str) -> String {
+    let mut c = word.chars();
+    c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
+}
+
+/// "front", "front and top", "front, top and left".
+fn list(names: &[&str]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => (*one).to_string(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
     }
 }
 
