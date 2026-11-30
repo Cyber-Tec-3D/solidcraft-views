@@ -8,6 +8,9 @@ publish = false
 [dependencies]
 # Decompresses PDF streams; pure Rust, so it builds for the plugin.
 miniz_oxide = "0.8.9"
+# Decode scanned drawings; pure Rust.
+png = "=0.17.16"
+jpeg-decoder = { version = "=0.3.1", default-features = false }
 # preserve_order keeps the reply's fields in the order written, so the summary comes first.
 serde_json = { version = "1", features = ["preserve_order"] }
 wit-bindgen = "0.63"

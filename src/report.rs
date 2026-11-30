@@ -308,6 +308,7 @@ pub fn pdf_items(reply: &mut Value, file: &str, info: &crate::pdf::Read) {
     };
     let ratio = |s: f64| if s >= 1.0 { format!("1:{}", round(s)) } else { format!("{}:1", round(1.0 / s)) };
     match info.source {
+        crate::pdf::ScaleSource::Given => add("info", "Scale", format!("Read at {}, as chosen when it was opened.", ratio(info.scale)), "pdf-scale"),
         crate::pdf::ScaleSource::Dimensions => add("info", "Scale", format!("Read at {}, worked out from its dimensions.", ratio(info.scale)), "pdf-scale"),
         crate::pdf::ScaleSource::Note => add("info", "Scale", format!("Read at {}, as the drawing says.", ratio(info.scale)), "pdf-scale"),
         crate::pdf::ScaleSource::Assumed => add("degraded", "Scale assumed", "Nothing on the drawing gives its scale, so it was read as drawn full size (1:1). If it is not, the part is the wrong size.".into(), "pdf-scale-assumed"),
@@ -318,6 +319,28 @@ pub fn pdf_items(reply: &mut Value, file: &str, info: &crate::pdf::Read) {
     if info.pages > 1 {
         add("dropped", "Pages not read", format!("Only the first of its {} pages was read.", info.pages), "pdf-pages");
     }
+}
+
+/// What a scan adds to the import report: its resolution and where that came from, how far it was
+/// straightened, the scale it was read at, and that its numbers are not read yet.
+pub fn scan_items(reply: &mut Value, file: &str, info: &crate::scan::Read) {
+    let mut add = |severity: &str, title: &str, message: String, code: &str| {
+        if let Some(items) = reply["items"].as_array_mut() {
+            items.push(json!({"severity": severity, "title": title, "subject": file, "message": short(&message), "code": code}));
+        }
+    };
+    let halved = if info.halved { ", halved to read it" } else { "" };
+    if info.dpi_from_file {
+        add("info", "Resolution", format!("{} x {} pixels at {} dpi, as the file says{halved}.", info.width, info.height, round(info.dpi)), "scan-dpi");
+    } else {
+        add("degraded", "Resolution assumed", format!("The file does not say its resolution, so {} dpi was used{halved}. If that is wrong, the part is the wrong size: give the scan's resolution when you open it.", round(info.dpi)), "scan-dpi-assumed");
+    }
+    if info.tilt.abs() > 0.0 {
+        add("info", "Straightened", format!("The scan was turned {}°; it was turned back.", round(info.tilt)), "scan-tilt");
+    }
+    let ratio = if info.scale >= 1.0 { format!("1:{}", round(info.scale)) } else { format!("{}:1", round(1.0 / info.scale)) };
+    add("info", "Scale", format!("Read at {ratio}, as chosen when it was opened."), "scan-scale");
+    add("info", "Sizes as drawn", "A scan's numbers are not read yet: sizes come from how it is drawn, to about a pixel. Check them against the drawing, and type the right values into Parameters.".into(), "scan-sizes");
 }
 
 /// At most 240 characters, which the import report allows per line.

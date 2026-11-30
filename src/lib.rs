@@ -1,8 +1,8 @@
 //! Model from Views: builds a part from the views on a drawing.
 //!
 //! An importer: SolidCraft hands it the drawing the user opened (File › Open, drag and drop, or
-//! the Plugins menu), and it writes back a new design. This version reads DXF and vector PDF
-//! drawings, finds the
+//! the Plugins menu), and it writes back a new design. This version reads DXF, vector PDF and
+//! scanned (PNG, JPEG) drawings, finds the
 //! front, top and side views, sketches each on its plane, builds the part by extruding the front
 //! and intersecting the others with it, and cuts the holes and pockets the views show. The
 //! drawing's dimensions come next; see README.md.
@@ -15,6 +15,7 @@ mod features;
 mod geom;
 mod pdf;
 mod report;
+mod scan;
 mod views;
 
 use craft::plugin::types::{FieldFailure, PluginError};
@@ -50,7 +51,15 @@ impl Guest for Importer {
             )));
         }
         let bytes = read_all(file.size)?;
-        let (drawing, from_pdf) = if pdf::is_pdf(&bytes) {
+        let mut from_scan = None;
+        let (drawing, from_pdf) = if scan::is_image(&bytes) {
+            let scale = parse_scale(options.get("scale").and_then(Value::as_str).unwrap_or("1:1"))
+                .ok_or_else(|| invalid("scale", "write the drawing's scale as 1:1, 1:2, 2:1 and so on"))?;
+            let dpi = options.get("dpi").and_then(Value::as_f64).filter(|d| *d > 0.0);
+            let (d, info) = scan::read(&bytes, scale, dpi).map_err(|e| invalid("file", e))?;
+            from_scan = Some(info);
+            (d, None)
+        } else if pdf::is_pdf(&bytes) {
             let (d, info) = pdf::read(&bytes).map_err(|e| invalid("file", e))?;
             (d, Some(info))
         } else {
@@ -99,7 +108,20 @@ impl Guest for Importer {
         if let Some(info) = from_pdf {
             report::pdf_items(&mut reply, &file.name, &info);
         }
+        if let Some(info) = from_scan {
+            report::scan_items(&mut reply, &file.name, &info);
+        }
         Ok(reply.to_string())
+    }
+}
+
+/// "1:2" is 2 (the part twice the size drawn), "2:1" is 0.5, "1" is 1.
+fn parse_scale(text: &str) -> Option<f64> {
+    let mut parts = text.split([':', '/']).map(|p| p.trim().parse::<f64>().ok());
+    match (parts.next().flatten(), parts.next().flatten()) {
+        (Some(a), Some(b)) if a > 0.0 && b > 0.0 => Some(b / a),
+        (Some(a), None) if a > 0.0 => Some(a),
+        _ => None,
     }
 }
 
@@ -155,16 +177,22 @@ mod print_reports {
         let root = env!("CARGO_MANIFEST_DIR");
         let out = format!("{root}/target/designs");
         std::fs::create_dir_all(&out).unwrap();
-        for dir in ["tests/drawings", "tests/drawings/real", "tests/drawings/pdf"] {
+        for dir in ["tests/drawings", "tests/drawings/real", "tests/drawings/pdf", "tests/drawings/scan"] {
             let mut names: Vec<String> = std::fs::read_dir(format!("{root}/{dir}"))
                 .unwrap()
                 .filter_map(|e| e.ok()?.file_name().into_string().ok())
-                .filter(|n| n.ends_with(".dxf") || n.ends_with(".pdf"))
+                .filter(|n| [".dxf", ".pdf", ".png", ".jpg"].iter().any(|x| n.ends_with(x)))
                 .collect();
             names.sort();
             for name in names {
                 let bytes = std::fs::read(format!("{root}/{dir}/{name}")).unwrap();
-                let (drawing, from_pdf) = if pdf::is_pdf(&bytes) {
+                let mut from_scan = None;
+                let (drawing, from_pdf) = if scan::is_image(&bytes) {
+                    let scale = if name.contains("block-with-pocket") { 2.0 } else { 1.0 };
+                    let (d, info) = scan::read(&bytes, scale, None).unwrap();
+                    from_scan = Some(info);
+                    (d, None)
+                } else if pdf::is_pdf(&bytes) {
                     let (d, info) = pdf::read(&bytes).unwrap();
                     (d, Some(info))
                 } else {
@@ -173,13 +201,16 @@ mod print_reports {
                 let layout = views::find(&drawing, None);
                 let found = features::find(&drawing, &layout);
                 let scale = drawing.units.to_mm().unwrap_or(1.0);
-                let stem = name.trim_end_matches(".dxf").trim_end_matches(".pdf");
-                let stem = &if dir.ends_with("pdf") { format!("pdf-{stem}") } else { stem.to_string() };
+                let stem = name.split('.').next().unwrap();
+                let stem = &if dir.ends_with("pdf") { format!("pdf-{stem}") } else if dir.ends_with("scan") { format!("scan-{stem}") } else { stem.to_string() };
                 let built = design::build(stem, &drawing, &layout, scale, true, &found.cuts);
                 std::fs::write(format!("{out}/{stem}.json"), built.design.to_string()).unwrap();
                 let mut r = report::report(&drawing).loss_report(&name, &drawing, &layout, &built, &found, None, None);
                 if let Some(info) = from_pdf {
                     report::pdf_items(&mut r, &name, &info);
+                }
+                if let Some(info) = from_scan {
+                    report::scan_items(&mut r, &name, &info);
                 }
                 println!("=== {dir}/{name}\n{}", r["summary"].as_str().unwrap());
                 for item in r["items"].as_array().unwrap() {

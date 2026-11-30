@@ -2,7 +2,7 @@
   "id": "solidcraft-views",
   "name": "Model from Views",
   "version": "0.8.0",
-  "description": "Opens a DXF or vector PDF drawing as a part driven by its dimensions: finds the views, builds the solid they show and cuts its holes and pockets.",
+  "description": "Opens a DXF, vector PDF or scanned drawing as a part driven by its dimensions: finds the views, builds the solid they show and cuts its holes and pockets.",
   "min_host_version": "0.52.0",
   "updates": {
     "github": "Cyber-Tec-3D/solidcraft-views"
@@ -20,7 +20,10 @@
         "kind": "importer",
         "extensions": [
           "dxf",
-          "pdf"
+          "pdf",
+          "png",
+          "jpg",
+          "jpeg"
         ],
         "label": "Drawing views",
         "file_first": true,
@@ -37,6 +40,19 @@
               ],
               "default": "auto",
               "description": "How the views are laid out. Auto reads a projection note on the drawing, or where the top view sits."
+            },
+            "scale": {
+              "type": "string",
+              "title": "Drawing scale",
+              "default": "1:1",
+              "description": "For a scan: the scale the drawing is drawn at, such as 1:2. DXF and PDF drawings work theirs out."
+            },
+            "dpi": {
+              "type": "number",
+              "title": "Scan resolution (dpi)",
+              "default": 0,
+              "minimum": 0,
+              "description": "For a scan whose file does not say its resolution. 0 reads it from the file (300 if it does not say)."
             }
           }
         }

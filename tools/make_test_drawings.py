@@ -15,11 +15,18 @@ import ezdxf
 
 
 def true_values(doc):
-    """ezdxf's default dimension style shows measurements times 100 (drawn in metres, read in
-    centimetres); a drawing in millimetres shows them as they are, without trailing zeros."""
+    """Dimension styles as a millimetre drawing has them. ezdxf's defaults are for drawings in
+    metres read in centimetres: values shown times 100 and marks a fraction of a millimetre.
+    Here: values as they are, without trailing zeros; tick marks and arrowheads 2.5 mm, text
+    3 mm, extension lines starting 1 mm from the part and running 2 mm past the dimension line."""
     for style in doc.dimstyles:
         style.dxf.dimlfac = 1
         style.dxf.dimzin = 8
+        style.dxf.dimasz = 2.5
+        style.dxf.dimtxt = 3.0
+        style.dxf.dimexo = 1.0
+        style.dxf.dimexe = 2.0
+
 
 OUT = Path(__file__).resolve().parent.parent / "tests" / "drawings"
 

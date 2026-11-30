@@ -130,7 +130,14 @@ pub fn find(drawing: &Drawing, setting: Option<Projection>) -> Layout {
     let mut border = Vec::new();
     if groups.len() > 1 {
         if let Some(b) = groups.iter().position(|g| {
-            g.outline.is_some_and(|o| groups.iter().all(|h| std::ptr::eq(g, h) || geom::contains(o, h.all, tol)))
+            // It holds every group that matters: a note or a stray mark outside it (a scale note
+            // under the frame, a speck on a scan) does not stop a border being one.
+            g.outline.is_some_and(|o| {
+                let big = geom::width(o).max(geom::height(o));
+                groups.iter().all(|h| {
+                    std::ptr::eq(g, h) || geom::contains(o, h.all, tol) || geom::width(h.all).max(geom::height(h.all)) < big * 0.03
+                })
+            })
         }) {
             if is_border(drawing, &groups[b]) {
                 border = groups.remove(b).entities;

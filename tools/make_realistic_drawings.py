@@ -15,19 +15,24 @@ from pathlib import Path
 import ezdxf
 
 
-def true_values(doc):
-    """ezdxf's default dimension style shows measurements times 100 (drawn in metres, read in
-    centimetres); a drawing in millimetres shows them as they are, without trailing zeros."""
+def true_values(doc, mm=1.0):
+    """Dimension styles as a CAD program's drawing has them (see make_test_drawings.true_values),
+    with filled arrowheads as most CAD output uses. `mm` is millimetres per drawing unit, so an
+    inch drawing gets the same sizes in inches."""
     for style in doc.dimstyles:
         style.dxf.dimlfac = 1
         style.dxf.dimzin = 8
+        style.dxf.dimasz = 2.5 / mm
+        style.dxf.dimtxt = 3.0 / mm
+        style.dxf.dimexo = 1.0 / mm
+        style.dxf.dimexe = 2.0 / mm
+        style.dxf.dimblk = ""  # closed filled arrowheads
 
-OUT = Path(__file__).resolve().parent.parent / "tests" / "drawings" / "real"
 
 
 def setup(version="R2018", units=4, metric=1, layers=None):
     doc = ezdxf.new(version, setup=True)
-    true_values(doc)
+    true_values(doc, 25.4 if units == 1 else 1.0)
     if version != "R12":
         doc.header["$INSUNITS"] = units
     doc.header["$MEASUREMENT"] = metric
