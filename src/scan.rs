@@ -102,7 +102,7 @@ pub fn read(bytes: &[u8], scale: f64, dpi: Option<f64>) -> Result<(Drawing, Read
         }
     }
     if weights.is_some() {
-        arrowheads_with_leaders(&mut out, 3.0 / pdf::MM_PER_PT, 2.0 * pt_per_px);
+        arrowheads_with_leaders(&mut out, 3.0 / pdf::MM_PER_PT, 6.0 * pt_per_px);
     }
     let tilt = straighten(&mut out);
     square_corners(&mut out, 4.0 * pt_per_px, false);
@@ -817,7 +817,8 @@ fn drop_scraps_on_circles(entities: &mut Vec<Entity>, tol: f64) {
 
 /// A filled arrowhead is thick, so thinning leaves it as short thick stubs carrying on from its
 /// thin leader or dimension line. A thick line shorter than `short` meeting a thin line end to end
-/// (within `tol`) and in line with it (within 15 degrees) goes with the thin line.
+/// (within `tol`: thinning leaves a few pixels between them) and in line with it (within 25
+/// degrees: an arrowhead's skeleton bends a little) goes with the thin line.
 fn arrowheads_with_leaders(entities: &mut [Entity], short: f64, tol: f64) {
     for _ in 0..3 {
         let thin: Vec<(Point, Point)> = entities.iter().filter(|e| e.layer == THIN).filter_map(|e| match e.shape {
@@ -834,10 +835,13 @@ fn arrowheads_with_leaders(entities: &mut [Entity], short: f64, tol: f64) {
                 [p, q].iter().any(|t| dist(*t, a) < tol || dist(*t, b) < tol) && {
                     let (u, v) = ([b[0] - a[0], b[1] - a[1]], [q[0] - p[0], q[1] - p[1]]);
                     let (lu, lv) = (u[0].hypot(u[1]), v[0].hypot(v[1]));
-                    lu > 0.0 && lv > 0.0 && ((u[0] * v[1] - u[1] * v[0]) / (lu * lv)).abs() < 15f64.to_radians().sin()
+                    lu > 0.0 && lv > 0.0 && ((u[0] * v[1] - u[1] * v[0]) / (lu * lv)).abs() < 25f64.to_radians().sin()
                 }
             });
-            if carries_on {
+            // Or a scrap with thin lines at both its ends and nothing else: a joint inside a
+            // leader's arrowhead.
+            let touches = |p: Point| thin.iter().any(|&(c, d)| dist(c, p) < tol || dist(d, p) < tol);
+            if carries_on || (touches(a) && touches(b)) {
                 e.layer = THIN.into();
                 changed = true;
             }
