@@ -825,6 +825,10 @@ fn arrowheads_with_leaders(entities: &mut [Entity], short: f64, tol: f64) {
             Shape::Line { a, b } => Some((a, b)),
             _ => None,
         }).collect();
+        let thick: Vec<(Point, Point)> = entities.iter().filter(|e| e.layer == "0").filter_map(|e| match e.shape {
+            Shape::Line { a, b } => Some((a, b)),
+            _ => None,
+        }).collect();
         let mut changed = false;
         for e in entities.iter_mut().filter(|e| e.layer == "0") {
             let Shape::Line { a, b } = e.shape else { continue };
@@ -838,10 +842,12 @@ fn arrowheads_with_leaders(entities: &mut [Entity], short: f64, tol: f64) {
                     lu > 0.0 && lv > 0.0 && ((u[0] * v[1] - u[1] * v[0]) / (lu * lv)).abs() < 25f64.to_radians().sin()
                 }
             });
-            // Or a scrap with thin lines at both its ends and nothing else: a joint inside a
-            // leader's arrowhead.
+            // Or a scrap with thin lines at both its ends and nothing thick: a joint inside a
+            // leader's arrowhead (a piece of an outline edge between two thin lines meeting it
+            // carries on into more thick edge, and stays).
             let touches = |p: Point| thin.iter().any(|&(c, d)| dist(c, p) < tol || dist(d, p) < tol);
-            if carries_on || (touches(a) && touches(b)) {
+            let thick_at = |p: Point| thick.iter().any(|&(c, d)| (c, d) != (a, b) && (dist(c, p) < tol || dist(d, p) < tol));
+            if carries_on || (touches(a) && touches(b) && !thick_at(a) && !thick_at(b)) {
                 e.layer = THIN.into();
                 changed = true;
             }
