@@ -1,0 +1,9 @@
+{
+  "entry": "read_drawing",
+  "description": "Without a folder the entry asks for one and reads nothing.",
+  "params": {"file": "plate-with-holes.dxf"},
+  "expect": {
+    "error": "invalid_input",
+    "message": "choose the folder the drawing is in"
+  }
+}

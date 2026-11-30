@@ -1,23 +1,33 @@
 {
-  "id": "my-plugin",
-  "name": "My Plugin",
+  "id": "solidcraft-views",
+  "name": "Model from Views",
   "version": "0.1.0",
-  "description": "Adds a block of the size you enter.",
-  "min_host_version": "0.50.0",
-  "updates": {"github": "your-name/my-plugin"},
-  "capabilities": ["commands@0.2"],
+  "description": "Builds a part from the views on a drawing. This first version reads a DXF drawing and reports what it found.",
+  "min_host_version": "0.51.0",
+  "updates": {"github": "Cyber-Tec-3D/solidcraft-views"},
+  "capabilities": ["commands@0.2", "folders@0.1"],
   "runtime": {
     "module": "plugin.wasm",
-    "commands": ["solid.box"],
+    "commands": [],
     "entries": [{
-      "name": "block",
-      "effect": "edit",
-      "input_schema": {"type": "object", "properties": {
-        "length": {"type": "number", "title": "Length", "default": 40, "minimum": 0.1, "unit": "mm"},
-        "width": {"type": "number", "title": "Width", "default": 20, "minimum": 0.1, "unit": "mm"},
-        "height": {"type": "number", "title": "Height", "default": 10, "minimum": 0.1, "unit": "mm"}
-      }}
+      "name": "read_drawing",
+      "effect": "read",
+      "input_schema": {
+        "type": "object",
+        "x-solidcraft-field-order": "declared",
+        "properties": {
+          "folder": {
+            "type": "string", "title": "Folder", "format": "directory",
+            "x-solidcraft-grant": "read",
+            "description": "The folder the drawing is in. The plugin reads only the file named below."
+          },
+          "file": {
+            "type": "string", "title": "Drawing file", "default": "",
+            "description": "The drawing's file name in that folder, such as bracket.dxf."
+          }
+        }
+      }
     }],
-    "limits": {"fuel": 1000000000, "memory_mib": 32, "deadline_ms": 5000}
+    "limits": {"fuel": 2000000000, "memory_mib": 64, "deadline_ms": 10000}
   }
 }

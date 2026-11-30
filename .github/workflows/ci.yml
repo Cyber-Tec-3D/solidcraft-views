@@ -29,6 +29,10 @@ jobs:
         with:
           tool: wasm-tools@1.263.0
 
+      # The reader's own tests, on the test drawings in tests/drawings.
+      - name: Unit tests
+        run: cargo test
+
       - name: Build
         run: scripts/build.sh
 

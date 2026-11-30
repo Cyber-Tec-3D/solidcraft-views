@@ -1,12 +1,27 @@
-//! The plugin's code. SolidCraft calls `execute` with an entry's name, from plugin.json, and the
-//! values of its form as JSON. Each entry is one arm of the `match`.
+//! Model from Views: builds a part from the views on a drawing.
+//!
+//! This first version reads a DXF drawing and reports what it found. The next steps group the
+//! entities into views, build the part from them, and add the drawing's dimensions; see
+//! README.md.
+//!
+//! SolidCraft calls `execute` with an entry's name, from plugin.json, and the values of its form
+//! as JSON. Each entry is one arm of the `match`.
 
-wit_bindgen::generate!({ path: "wit", world: "command-plugin" });
+wit_bindgen::generate!({ path: "wit", world: "command-with-folders" });
 
-use craft::plugin::commands;
+mod dxf;
+mod report;
+
+use craft::plugin::folders;
+use craft::plugin::log::{self, Level};
 use craft::plugin::types::{FieldFailure, PluginError};
 use exports::craft::plugin::entry::Guest;
-use serde_json::{Value, json};
+use serde_json::Value;
+
+/// The largest drawing read, so one run stays well inside its memory budget.
+const MAX_BYTES: u64 = 16 << 20;
+/// How much one host call reads; the host allows up to 1 MiB.
+const CHUNK: u32 = 1 << 20;
 
 struct Plugin;
 
@@ -14,30 +29,60 @@ impl Guest for Plugin {
     fn execute(entry: String, params: String) -> Result<String, PluginError> {
         let params: Value = serde_json::from_str(&params).map_err(|e| invalid("params", e))?;
         match entry.as_str() {
-            "block" => {
-                let length = number(&params, "length", 40.0)?;
-                let width = number(&params, "width", 20.0)?;
-                let height = number(&params, "height", 10.0)?;
-                // Runs a SolidCraft command, as `solidcraft-cli exec solid.box` would. Every command
-                // a plugin runs must be listed in plugin.json under `runtime.commands`.
-                let args = json!({"length": length, "width": width, "height": height});
-                commands::run("solid.box", &args.to_string())?;
-                Ok(json!({"block": [length, width, height]}).to_string())
-            }
+            "read_drawing" => read_drawing(&params),
             _ => Err(invalid("entry", format!("no entry `{entry}`"))),
         }
     }
 }
 
-/// A positive number from the form, or its default when the field is left out.
-fn number(params: &Value, field: &str, default: f64) -> Result<f64, PluginError> {
-    match params.get(field) {
-        None | Some(Value::Null) => Ok(default),
-        Some(value) => match value.as_f64() {
-            Some(n) if n.is_finite() && n > 0.0 => Ok(n),
-            _ => Err(invalid(field, "must be a number above 0")),
-        },
+fn read_drawing(params: &Value) -> Result<String, PluginError> {
+    let folder = text(params, "folder");
+    if folder.is_empty() {
+        return Err(invalid("folder", "choose the folder the drawing is in"));
     }
+    let name = text(params, "file");
+    if name.is_empty() {
+        return Err(invalid("file", "type the drawing's file name, such as bracket.dxf"));
+    }
+    if !name.to_ascii_lowercase().ends_with(".dxf") {
+        return Err(PluginError::Unsupported(format!(
+            "{name} is not a DXF file. This version reads DXF drawings only; PDFs, scans and photos come later."
+        )));
+    }
+
+    // The grant is the form field's key. `resolve` also finds the file when its name's case
+    // differs, as it often does on Windows.
+    let Some(path) = folders::resolve("folder", &name)? else {
+        return Err(invalid("file", format!("there is no {name} in that folder")));
+    };
+    let Some(size) = folders::size("folder", &path)? else {
+        return Err(invalid("file", format!("{name} is not a file")));
+    };
+    if size > MAX_BYTES {
+        return Err(PluginError::Unsupported(format!(
+            "{name} is {} MB; this version reads drawings up to {} MB",
+            size >> 20,
+            MAX_BYTES >> 20
+        )));
+    }
+    let mut bytes = Vec::with_capacity(size as usize);
+    while (bytes.len() as u64) < size {
+        let chunk = folders::read("folder", &path, bytes.len() as u64, CHUNK)?;
+        if chunk.is_empty() {
+            break;
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+
+    let drawing = dxf::read(&bytes).map_err(|e| invalid("file", format!("{name}: {e}")))?;
+    let report = report::report(&drawing);
+    log::log(Level::Info, &report.summary(&path));
+    Ok(report.to_json(&path).to_string())
+}
+
+/// A text field's value, trimmed, or empty when it is left out.
+fn text(params: &Value, field: &str) -> String {
+    params.get(field).and_then(Value::as_str).unwrap_or("").trim().to_string()
 }
 
 fn invalid(field: &str, reason: impl ToString) -> PluginError {

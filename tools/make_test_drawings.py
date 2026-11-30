@@ -1,0 +1,149 @@
+"""Draws the test drawings in tests/drawings/ as a CAD program would save them.
+
+Run from the repository root after changing it:  python tools/make_test_drawings.py
+Needs ezdxf (pip install ezdxf). The plugin never runs this; it only reads its output.
+
+Every drawing is in millimetres, with outlines on OUTLINE, hidden edges on HIDDEN (linetype
+HIDDEN), centre lines on CENTER (linetype CENTER), dimensions on DIMS and the border and title
+on BORDER. block-with-pocket also gives a few lines their linetype directly instead of by layer.
+"""
+
+from pathlib import Path
+
+import ezdxf
+
+OUT = Path(__file__).resolve().parent.parent / "tests" / "drawings"
+
+
+def new_drawing():
+    doc = ezdxf.new("R2010", setup=True)  # setup=True adds the standard linetypes
+    doc.header["$INSUNITS"] = 4  # millimetres
+    doc.header["$MEASUREMENT"] = 1  # metric
+    for name, linetype, color in [
+        ("OUTLINE", "CONTINUOUS", 7),
+        ("HIDDEN", "HIDDEN", 1),
+        ("CENTER", "CENTER", 3),
+        ("DIMS", "CONTINUOUS", 4),
+        ("BORDER", "CONTINUOUS", 8),
+    ]:
+        doc.layers.add(name, linetype=linetype, color=color)
+    return doc, doc.modelspace()
+
+
+def rect(msp, x, y, w, h, layer="OUTLINE"):
+    msp.add_lwpolyline([(x, y), (x + w, y), (x + w, y + h), (x, y + h)], close=True,
+                       dxfattribs={"layer": layer})
+
+
+def line(msp, a, b, layer="OUTLINE", linetype=None):
+    attribs = {"layer": layer}
+    if linetype:
+        attribs["linetype"] = linetype
+    msp.add_line(a, b, dxfattribs=attribs)
+
+
+def border(msp, title, w=297, h=210):
+    rect(msp, -40, -40, w, h, "BORDER")
+    rect(msp, w - 140, -40, 100, 25, "BORDER")
+    msp.add_text(title, height=4, dxfattribs={"layer": "BORDER"}).set_placement((w - 135, -30))
+
+
+def dim_linear(msp, base, p1, p2, angle=0, store_value=False):
+    """store_value writes the measured value into the file (code 42), as AutoCAD does. Without
+    it the plugin has to measure the dimension from its points, as for files from some other
+    programs."""
+    dim = msp.add_linear_dim(base=base, p1=p1, p2=p2, angle=angle, dxfattribs={"layer": "DIMS"})
+    dim.render()
+    if store_value:
+        dim.dimension.dxf.actual_measurement = dim.dimension.get_measurement()
+
+
+def plate_with_holes():
+    """100 x 60 x 6 plate with four 8 mm through holes 10 mm in from each edge.
+    Third-angle: top view above the front view."""
+    doc, msp = new_drawing()
+    # Front view, origin at its bottom-left corner.
+    rect(msp, 0, 0, 100, 6)
+    for x in (10, 90):
+        line(msp, (x - 4, 0), (x - 4, 6), "HIDDEN")
+        line(msp, (x + 4, 0), (x + 4, 6), "HIDDEN")
+        line(msp, (x, -3), (x, 9), "CENTER")
+    # Top view, 30 above the front view.
+    ty = 36
+    rect(msp, 0, ty, 100, 60)
+    for x in (10, 90):
+        for y in (10, 50):
+            msp.add_circle((x, ty + y), 4, dxfattribs={"layer": "OUTLINE"})
+            line(msp, (x - 7, ty + y), (x + 7, ty + y), "CENTER")
+            line(msp, (x, ty + y - 7), (x, ty + y + 7), "CENTER")
+    # This drawing stores its dimensions' values, as AutoCAD does; the other two do not.
+    dim_linear(msp, (0, -12), (0, 0), (100, 0), store_value=True)
+    dim_linear(msp, (112, 0), (100, 0), (100, 6), angle=90, store_value=True)
+    dim_linear(msp, (-14, ty), (0, ty), (0, ty + 60), angle=90, store_value=True)
+    dim_linear(msp, (0, ty + 70), (0, ty + 60), (10, ty + 50), store_value=True)
+    msp.add_diameter_dim(center=(90, ty + 50), radius=4, angle=45,
+                         dxfattribs={"layer": "DIMS"}).render()
+    border(msp, "PLATE WITH HOLES")
+    return doc
+
+
+def l_bracket():
+    """L-shaped bracket: 60 wide, 50 tall, 30 deep, both legs 5 thick.
+    First-angle: the top view is below the front view and the left view is right of it."""
+    doc, msp = new_drawing()
+    # Front view: the L as one closed polyline.
+    msp.add_lwpolyline([(0, 0), (60, 0), (60, 5), (5, 5), (5, 50), (0, 50)], close=True,
+                       dxfattribs={"layer": "OUTLINE"})
+    # Top view, 20 below the front view, depth 30 running downwards.
+    rect(msp, 0, -50, 60, 30)
+    line(msp, (5, -50), (5, -20))
+    # Left view (seen from the left, drawn to the right in first-angle), 20 right of the front.
+    rect(msp, 80, 0, 30, 50)
+    line(msp, (80, 5), (110, 5), "HIDDEN")
+    dim_linear(msp, (0, 60), (0, 50), (60, 5))
+    dim_linear(msp, (-12, 0), (0, 0), (0, 50), angle=90)
+    dim_linear(msp, (70, 0), (60, 0), (60, 5), angle=90)
+    dim_linear(msp, (0, 56), (0, 50), (5, 50))
+    dim_linear(msp, (80, 58), (80, 50), (110, 50))
+    border(msp, "L BRACKET")
+    return doc
+
+
+def block_with_pocket():
+    """80 x 50 x 30 block with a 40 x 20 pocket 10 deep, centred in its top face.
+    Third-angle: top view above the front, right view to the right of the front."""
+    doc, msp = new_drawing()
+    # Front view.
+    rect(msp, 0, 0, 80, 30)
+    # The pocket's hidden edges: two by layer, one with the linetype set on the line itself.
+    line(msp, (20, 20), (20, 30), "HIDDEN")
+    line(msp, (60, 20), (60, 30), "HIDDEN")
+    line(msp, (20, 20), (60, 20), "OUTLINE", linetype="HIDDEN")
+    # Top view, 25 above the front view.
+    rect(msp, 0, 55, 80, 50)
+    rect(msp, 20, 70, 40, 20)
+    # Right view, 25 right of the front view.
+    rect(msp, 105, 0, 50, 30)
+    line(msp, (120, 20), (120, 30), "HIDDEN")
+    line(msp, (140, 20), (140, 30), "HIDDEN")
+    line(msp, (120, 20), (140, 20), "OUTLINE", linetype="DASHED")
+    dim_linear(msp, (0, -12), (0, 0), (80, 0))
+    dim_linear(msp, (-12, 0), (0, 0), (0, 30), angle=90)
+    dim_linear(msp, (105, -12), (105, 0), (155, 0))
+    dim_linear(msp, (20, 112), (20, 90), (60, 90))
+    dim_linear(msp, (68, 70), (60, 70), (60, 90), angle=90)
+    dim_linear(msp, (166, 20), (155, 20), (155, 30), angle=90)
+    border(msp, "BLOCK WITH POCKET")
+    return doc
+
+
+def main():
+    OUT.mkdir(parents=True, exist_ok=True)
+    for name, make in [("plate-with-holes", plate_with_holes), ("l-bracket", l_bracket),
+                       ("block-with-pocket", block_with_pocket)]:
+        make().saveas(OUT / f"{name}.dxf")
+        print(f"wrote tests/drawings/{name}.dxf")
+
+
+if __name__ == "__main__":
+    main()
