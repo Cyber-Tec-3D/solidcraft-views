@@ -5,7 +5,8 @@ Needs ezdxf (pip install ezdxf). The plugin never runs this; it only reads its o
 
 Every drawing is in millimetres, with outlines on OUTLINE, hidden edges on HIDDEN (linetype
 HIDDEN), centre lines on CENTER (linetype CENTER), dimensions on DIMS and the border and title
-on BORDER. block-with-pocket also gives a few lines their linetype directly instead of by layer.
+on BORDER, on an A4 sheet with a title block. block-with-pocket also gives a few lines their
+linetype directly instead of by layer.
 """
 
 from pathlib import Path
@@ -42,10 +43,14 @@ def line(msp, a, b, layer="OUTLINE", linetype=None):
     msp.add_line(a, b, dxfattribs=attribs)
 
 
-def border(msp, title, w=297, h=210):
-    rect(msp, -40, -40, w, h, "BORDER")
-    rect(msp, w - 140, -40, 100, 25, "BORDER")
-    msp.add_text(title, height=4, dxfattribs={"layer": "BORDER"}).set_placement((w - 135, -30))
+def border(msp, title, x=-40, y=-40, w=297, h=210, note=None):
+    """An A4 sheet's border with its lower-left corner at (x, y), and a title block against its
+    lower edge. `note` adds a projection note to the title block, as many drawings have."""
+    rect(msp, x, y, w, h, "BORDER")
+    rect(msp, x + w - 100, y, 100, 25, "BORDER")
+    msp.add_text(title, height=4, dxfattribs={"layer": "BORDER"}).set_placement((x + w - 95, y + 15))
+    if note:
+        msp.add_text(note, height=2.5, dxfattribs={"layer": "BORDER"}).set_placement((x + w - 95, y + 5))
 
 
 def dim_linear(msp, base, p1, p2, angle=0, store_value=False):
@@ -60,7 +65,7 @@ def dim_linear(msp, base, p1, p2, angle=0, store_value=False):
 
 def plate_with_holes():
     """100 x 60 x 6 plate with four 8 mm through holes 10 mm in from each edge.
-    Third-angle: top view above the front view."""
+    Third-angle: top view above the front view, as the title block says."""
     doc, msp = new_drawing()
     # Front view, origin at its bottom-left corner.
     rect(msp, 0, 0, 100, 6)
@@ -83,7 +88,7 @@ def plate_with_holes():
     dim_linear(msp, (0, ty + 70), (0, ty + 60), (10, ty + 50), store_value=True)
     msp.add_diameter_dim(center=(90, ty + 50), radius=4, angle=45,
                          dxfattribs={"layer": "DIMS"}).render()
-    border(msp, "PLATE WITH HOLES")
+    border(msp, "PLATE WITH HOLES", note="THIRD ANGLE PROJECTION")
     return doc
 
 
@@ -105,7 +110,7 @@ def l_bracket():
     dim_linear(msp, (70, 0), (60, 0), (60, 5), angle=90)
     dim_linear(msp, (0, 56), (0, 50), (5, 50))
     dim_linear(msp, (80, 58), (80, 50), (110, 50))
-    border(msp, "L BRACKET")
+    border(msp, "L BRACKET", y=-80)
     return doc
 
 

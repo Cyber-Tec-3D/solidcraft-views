@@ -6,7 +6,8 @@ edition = "2024"
 publish = false
 
 [dependencies]
-serde_json = "1"
+# preserve_order keeps the reply's fields in the order written, so the summary comes first.
+serde_json = { version = "1", features = ["preserve_order"] }
 wit-bindgen = "0.63"
 
 [lib]

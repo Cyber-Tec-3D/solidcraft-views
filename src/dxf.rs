@@ -36,8 +36,7 @@ impl Units {
         }
     }
 
-    /// How many millimetres one drawing unit is, when known. Used once the part is built.
-    #[allow(dead_code)]
+    /// How many millimetres one drawing unit is, when known.
     pub fn to_mm(self) -> Option<f64> {
         match self {
             Units::Inches => Some(25.4),
@@ -157,6 +156,8 @@ pub enum Shape {
         /// The text shown instead of the value, when the drafter typed one. `<>` stands for the
         /// value.
         text: Option<String>,
+        /// A point on the dimension line (code 10), which sits beside the part, not on it.
+        at: Option<Point>,
     },
     Text { at: Point, text: String },
     /// Any entity the plugin does not read yet, by its DXF name.
@@ -457,7 +458,7 @@ fn dimension(record: &Record) -> Shape {
     };
     let value = record.number(42).filter(|v| *v >= 0.0).or_else(|| measure(kind, record));
     let text = record.text(1).filter(|t| !t.is_empty()).map(str::to_string);
-    Shape::Dimension { kind, value, text }
+    Shape::Dimension { kind, value, text, at: record.point(10) }
 }
 
 /// Works out a dimension's value from its definition points, for files that leave code 42 out.

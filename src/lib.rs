@@ -1,8 +1,7 @@
 //! Model from Views: builds a part from the views on a drawing.
 //!
-//! This first version reads a DXF drawing and reports what it found. The next steps group the
-//! entities into views, build the part from them, and add the drawing's dimensions; see
-//! README.md.
+//! This version reads a DXF drawing, finds its views and reports what it found. The next steps
+//! build the part from the views and add the drawing's dimensions; see README.md.
 //!
 //! SolidCraft calls `execute` with an entry's name, from plugin.json, and the values of its form
 //! as JSON. Each entry is one arm of the `match`.
@@ -10,7 +9,9 @@
 wit_bindgen::generate!({ path: "wit", world: "command-with-folders" });
 
 mod dxf;
+mod geom;
 mod report;
+mod views;
 
 use craft::plugin::folders;
 use craft::plugin::log::{self, Level};
@@ -74,10 +75,21 @@ fn read_drawing(params: &Value) -> Result<String, PluginError> {
         bytes.extend_from_slice(&chunk);
     }
 
+    let setting = match text(params, "projection").as_str() {
+        "" | "auto" => None,
+        "first-angle" => Some(views::Projection::First),
+        "third-angle" => Some(views::Projection::Third),
+        other => return Err(invalid("projection", format!("`{other}` is not auto, first-angle or third-angle"))),
+    };
+
     let drawing = dxf::read(&bytes).map_err(|e| invalid("file", format!("{name}: {e}")))?;
+    let layout = views::find(&drawing, setting);
     let report = report::report(&drawing);
-    log::log(Level::Info, &report.summary(&path));
-    Ok(report.to_json(&path).to_string())
+    let reply = report.to_json(&path, &layout, &drawing);
+    for line in reply["summary"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+        log::log(Level::Info, line);
+    }
+    Ok(reply.to_string())
 }
 
 /// A text field's value, trimmed, or empty when it is left out.

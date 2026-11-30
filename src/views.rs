@@ -1,0 +1,512 @@
+//! Finds the views on a drawing and works out which is front, top and side.
+//!
+//! 1. Entities that touch are one group: a view's outline, its hidden lines and the centre lines
+//!    that cross it hang together.
+//! 2. The border goes, with the title block drawn against it: the group that surrounds everything
+//!    else, when it is on a border layer, is a standard sheet size, or has dimensions inside it.
+//! 3. A group inside another group's outline (holes inside a plate's top view) joins it.
+//! 4. What is left are the views. Views whose outlines line up across or down the sheet are
+//!    projections of one another; the view lined up both ways is the front.
+//! 5. The projection (first- or third-angle) comes from the user's setting, a note on the
+//!    drawing ("THIRD ANGLE PROJECTION"), or where the top view sits; otherwise first-angle,
+//!    the ISO default, is assumed and said so.
+
+use std::collections::HashMap;
+
+use crate::dxf::{DimensionKind, Drawing, Shape, Style};
+use crate::geom::{self, Extent, Segment};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Projection {
+    First,
+    Third,
+}
+
+impl Projection {
+    pub fn name(self) -> &'static str {
+        match self {
+            Projection::First => "first-angle",
+            Projection::Third => "third-angle",
+        }
+    }
+}
+
+/// Where the projection came from, so the summary can say how sure it is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Source {
+    Setting,
+    Note,
+    Layout,
+    Assumed,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Role {
+    Front,
+    Top,
+    Bottom,
+    Left,
+    Right,
+    /// A view that does not line up with the front: a section, a detail, an isometric, or a
+    /// view the plugin could not place.
+    Other,
+}
+
+impl Role {
+    pub fn name(self) -> &'static str {
+        match self {
+            Role::Front => "front",
+            Role::Top => "top",
+            Role::Bottom => "bottom",
+            Role::Left => "left",
+            Role::Right => "right",
+            Role::Other => "other",
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct View {
+    pub role: Role,
+    /// The box around the view's outline and hidden lines, without its centre lines, which run
+    /// past the part.
+    pub extent: Extent,
+    /// Indexes into the drawing's entities.
+    pub entities: Vec<usize>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Layout {
+    /// Front first, then top or bottom, then the sides, then the rest.
+    pub views: Vec<View>,
+    /// The border and title block's entities, set aside.
+    pub border: Vec<usize>,
+    pub projection: Projection,
+    pub source: Source,
+    /// Groups of nothing but centre lines that belong to no view.
+    pub loose: usize,
+}
+
+/// One group of touching entities.
+struct Group {
+    entities: Vec<usize>,
+    /// Outline and hidden lines only; none for a group of centre lines.
+    outline: Option<Extent>,
+    all: Extent,
+}
+
+impl Group {
+    fn extent(&self) -> Extent {
+        self.outline.unwrap_or(self.all)
+    }
+}
+
+pub fn find(drawing: &Drawing, setting: Option<Projection>) -> Layout {
+    let pieces: Vec<(usize, Vec<Segment>, bool)> = drawing
+        .entities
+        .iter()
+        .enumerate()
+        .filter_map(|(i, e)| {
+            let segs = geom::segments(&e.shape);
+            let axis = matches!(e.style, Style::Centre | Style::Phantom);
+            (!segs.is_empty()).then_some((i, segs, axis))
+        })
+        .collect();
+    let empty = Layout { views: Vec::new(), border: Vec::new(), projection: Projection::First, source: Source::Assumed, loose: 0 };
+    let Some(all) = pieces.iter().filter_map(|(_, s, _)| geom::extent_of(s)).reduce(geom::union) else {
+        return empty;
+    };
+    let size = geom::width(all).max(geom::height(all));
+    let tol = (size * 1e-5).max(1e-9);
+
+    let mut groups = touching_groups(&pieces, all, tol);
+
+    // 2. The border, with whatever touches it.
+    let mut border = Vec::new();
+    if groups.len() > 1 {
+        if let Some(b) = groups.iter().position(|g| {
+            g.outline.is_some_and(|o| groups.iter().all(|h| std::ptr::eq(g, h) || geom::contains(o, h.all, tol)))
+        }) {
+            if is_border(drawing, &groups[b]) {
+                border = groups.remove(b).entities;
+            }
+        }
+    }
+
+    // 3. Groups inside another group's outline join it. Largest first, so a parent is placed
+    // before what is inside it.
+    groups.sort_by(|a, b| area(b.extent()).total_cmp(&area(a.extent())));
+    let mut root: Vec<usize> = (0..groups.len()).collect();
+    for i in 0..groups.len() {
+        let inner = groups[i].extent();
+        let parent = (0..i)
+            .filter(|&j| groups[j].outline.is_some_and(|o| geom::contains(o, inner, tol)))
+            .min_by(|&a, &b| area(groups[a].extent()).total_cmp(&area(groups[b].extent())));
+        if let Some(j) = parent {
+            root[i] = root[j];
+        }
+    }
+    let mut views: Vec<View> = Vec::new();
+    let mut index_of_root: HashMap<usize, usize> = HashMap::new();
+    let mut loose = 0;
+    for i in 0..groups.len() {
+        let r = root[i];
+        if r == i {
+            if groups[i].outline.is_none() {
+                loose += 1;
+                continue;
+            }
+            index_of_root.insert(i, views.len());
+            views.push(View { role: Role::Other, extent: groups[i].extent(), entities: groups[i].entities.clone() });
+        } else if let Some(&v) = index_of_root.get(&r) {
+            let view = &mut views[v];
+            view.entities.extend(&groups[i].entities);
+            if let Some(o) = groups[i].outline {
+                view.extent = geom::union(view.extent, o);
+            }
+        }
+    }
+    for view in &mut views {
+        view.entities.sort_unstable();
+    }
+
+    // 4 and 5.
+    let (projection, source) = match setting {
+        Some(p) => (p, Source::Setting),
+        None => match note(drawing) {
+            Some(p) => (p, Source::Note),
+            None => (Projection::First, Source::Assumed),
+        },
+    };
+    let mut layout = Layout { views, border, projection, source, loose };
+    name_views(&mut layout, tol);
+    layout
+}
+
+/// Groups entities whose segments touch, using a grid so a large drawing is not every entity
+/// against every other.
+fn touching_groups(pieces: &[(usize, Vec<Segment>, bool)], all: Extent, tol: f64) -> Vec<Group> {
+    let n = pieces.len();
+    let mut parent: Vec<usize> = (0..n).collect();
+    fn find(parent: &mut [usize], mut i: usize) -> usize {
+        while parent[i] != i {
+            parent[i] = parent[parent[i]];
+            i = parent[i];
+        }
+        i
+    }
+
+    let cells = 64usize;
+    let cell = (geom::width(all).max(geom::height(all)) / cells as f64).max(tol);
+    let col = |x: f64| (((x - all[0][0]) / cell).floor().max(0.0) as usize).min(cells - 1);
+    let row = |y: f64| (((y - all[0][1]) / cell).floor().max(0.0) as usize).min(cells - 1);
+    let mut grid: HashMap<(usize, usize), Vec<(usize, usize)>> = HashMap::new();
+    for (p, (_, segs, _)) in pieces.iter().enumerate() {
+        for (s, seg) in segs.iter().enumerate() {
+            let e = geom::extent_of(&[*seg]).unwrap();
+            for cx in col(e[0][0] - tol)..=col(e[1][0] + tol) {
+                for cy in row(e[0][1] - tol)..=row(e[1][1] + tol) {
+                    grid.entry((cx, cy)).or_default().push((p, s));
+                }
+            }
+        }
+    }
+    for members in grid.values() {
+        for (a, &(pa, sa)) in members.iter().enumerate() {
+            for &(pb, sb) in &members[a + 1..] {
+                if pa == pb {
+                    continue;
+                }
+                let (ra, rb) = (find(&mut parent, pa), find(&mut parent, pb));
+                if ra != rb && geom::distance(pieces[pa].1[sa], pieces[pb].1[sb]) <= tol {
+                    parent[ra] = rb;
+                }
+            }
+        }
+    }
+
+    let mut by_root: HashMap<usize, Vec<usize>> = HashMap::new();
+    for p in 0..n {
+        let r = find(&mut parent, p);
+        by_root.entry(r).or_default().push(p);
+    }
+    let mut groups: Vec<Group> = by_root
+        .into_values()
+        .map(|members| {
+            let all = members.iter().filter_map(|&p| geom::extent_of(&pieces[p].1)).reduce(geom::union).unwrap();
+            let outline =
+                members.iter().filter(|&&p| !pieces[p].2).filter_map(|&p| geom::extent_of(&pieces[p].1)).reduce(geom::union);
+            Group { entities: members.iter().map(|&p| pieces[p].0).collect(), outline, all }
+        })
+        .collect();
+    // A steady order, whatever order the map gave.
+    groups.sort_by_key(|g| g.entities[0]);
+    groups
+}
+
+/// Whether the group that surrounds everything is a border, not a view of a part with features
+/// inside it.
+fn is_border(drawing: &Drawing, group: &Group) -> bool {
+    let outline = group.outline.unwrap();
+    let named = group.entities.iter().any(|&i| {
+        let layer = drawing.entities[i].layer.to_ascii_uppercase();
+        ["BORDER", "FRAME", "TITLE", "SHEET"].iter().any(|w| layer.contains(w))
+    });
+    // A dimension line inside it: views have their dimensions beside them, not inside.
+    let dimensioned = drawing.entities.iter().any(|e| match &e.shape {
+        Shape::Dimension { kind: DimensionKind::Linear | DimensionKind::Aligned, at: Some(p), .. } => {
+            geom::contains_point(outline, *p)
+        }
+        _ => false,
+    });
+    let scale = drawing.units.to_mm().unwrap_or(1.0);
+    let sheet = sheet_size(geom::width(outline) * scale, geom::height(outline) * scale);
+    named || dimensioned || sheet
+}
+
+/// Whether a rectangle of `w` x `h` mm is a standard sheet, or a border drawn up to 50 mm inside
+/// one.
+fn sheet_size(w: f64, h: f64) -> bool {
+    const SHEETS: [(f64, f64); 10] = [
+        (297.0, 210.0), (420.0, 297.0), (594.0, 420.0), (841.0, 594.0), (1189.0, 841.0), // A4 to A0
+        (279.4, 215.9), (431.8, 279.4), (558.8, 431.8), (863.6, 558.8), (1117.6, 863.6), // ANSI A to E
+    ];
+    let (long, short) = if w >= h { (w, h) } else { (h, w) };
+    SHEETS.iter().any(|&(sl, ss)| {
+        let (ml, ms) = (sl - long, ss - short);
+        (-0.01 * sl..=50.0).contains(&ml) && (-0.01 * ss..=50.0).contains(&ms) && (ml - ms).abs() <= 25.0
+    })
+}
+
+/// A projection named in the drawing's text, as title blocks often do.
+fn note(drawing: &Drawing) -> Option<Projection> {
+    let mut first = false;
+    let mut third = false;
+    for e in &drawing.entities {
+        if let Shape::Text { text, .. } = &e.shape {
+            let t = text.to_ascii_uppercase();
+            first |= t.contains("FIRST ANGLE") || t.contains("1ST ANGLE");
+            third |= t.contains("THIRD ANGLE") || t.contains("3RD ANGLE");
+        }
+    }
+    match (first, third) {
+        (true, false) => Some(Projection::First),
+        (false, true) => Some(Projection::Third),
+        _ => None,
+    }
+}
+
+fn area(e: Extent) -> f64 {
+    geom::width(e) * geom::height(e)
+}
+
+/// Whether two ranges match closely enough to be one part's edges seen in two views.
+fn same(a: [f64; 2], b: [f64; 2], tol: f64) -> bool {
+    let t = 0.01 * (a[1] - a[0]).max(b[1] - b[0]) + tol;
+    (a[0] - b[0]).abs() <= t && (a[1] - b[1]).abs() <= t
+}
+
+fn xs(e: Extent) -> [f64; 2] {
+    [e[0][0], e[1][0]]
+}
+
+fn ys(e: Extent) -> [f64; 2] {
+    [e[0][1], e[1][1]]
+}
+
+/// Views lined up with view `i` down the sheet (same left and right edges) and across it (same
+/// top and bottom edges).
+fn neighbours(views: &[View], i: usize, tol: f64) -> (Vec<usize>, Vec<usize>) {
+    let e = views[i].extent;
+    let down = (0..views.len()).filter(|&j| j != i && same(xs(e), xs(views[j].extent), tol)).collect();
+    let across = (0..views.len()).filter(|&j| j != i && same(ys(e), ys(views[j].extent), tol)).collect();
+    (down, across)
+}
+
+fn name_views(layout: &mut Layout, tol: f64) {
+    let views = &mut layout.views;
+    if views.is_empty() {
+        return;
+    }
+    if views.len() == 1 {
+        views[0].role = Role::Front;
+        return;
+    }
+    let lined_up: Vec<(Vec<usize>, Vec<usize>)> = (0..views.len()).map(|i| neighbours(views, i, tol)).collect();
+    let centre_y = |v: &View| (v.extent[0][1] + v.extent[1][1]) / 2.0;
+    let centre_x = |v: &View| (v.extent[0][0] + v.extent[1][0]) / 2.0;
+
+    // A view lined up both ways is the front, and where its top view sits gives the projection.
+    let corner = (0..views.len())
+        .filter(|&i| !lined_up[i].0.is_empty() && !lined_up[i].1.is_empty())
+        .max_by_key(|&i| lined_up[i].0.len() + lined_up[i].1.len());
+    let front = if let Some(f) = corner {
+        if layout.source == Source::Assumed {
+            let above = lined_up[f].0.iter().any(|&j| centre_y(&views[j]) > centre_y(&views[f]));
+            let below = lined_up[f].0.iter().any(|&j| centre_y(&views[j]) < centre_y(&views[f]));
+            if above != below {
+                layout.projection = if above { Projection::Third } else { Projection::First };
+                layout.source = Source::Layout;
+            }
+        }
+        Some(f)
+    } else if let Some(i) = (0..views.len()).find(|&i| !lined_up[i].0.is_empty()) {
+        // Views only lined up down the sheet: the front is the middle one of three, or for two,
+        // the upper in first-angle (top view below it) and the lower in third-angle.
+        let mut column: Vec<usize> = std::iter::once(i).chain(lined_up[i].0.iter().copied()).collect();
+        column.sort_by(|&a, &b| centre_y(&views[b]).total_cmp(&centre_y(&views[a])));
+        Some(match (column.len(), layout.projection) {
+            (2, Projection::First) => column[0],
+            (2, Projection::Third) => column[1],
+            (n, _) => column[n / 2],
+        })
+    } else if let Some(i) = (0..views.len()).find(|&i| !lined_up[i].1.is_empty()) {
+        // Views only lined up across: the front is the middle one of three, or the left of two.
+        let mut row: Vec<usize> = std::iter::once(i).chain(lined_up[i].1.iter().copied()).collect();
+        row.sort_by(|&a, &b| centre_x(&views[a]).total_cmp(&centre_x(&views[b])));
+        Some(if row.len() == 2 { row[0] } else { row[row.len() / 2] })
+    } else {
+        None
+    };
+    let Some(f) = front else { return };
+
+    views[f].role = Role::Front;
+    let third = layout.projection == Projection::Third;
+    let (fx, fy) = (centre_x(&views[f]), centre_y(&views[f]));
+    // The nearest lined-up view on each side of the front; any further ones stay Other.
+    let nearest = |list: &[usize], side: &dyn Fn(&View) -> f64| {
+        list.iter().copied().filter(|&j| side(&views[j]) > 0.0).min_by(|&a, &b| side(&views[a]).total_cmp(&side(&views[b])))
+    };
+    let above = nearest(&lined_up[f].0, &|v| centre_y(v) - fy);
+    let below = nearest(&lined_up[f].0, &|v| fy - centre_y(v));
+    let right = nearest(&lined_up[f].1, &|v| centre_x(v) - fx);
+    let left = nearest(&lined_up[f].1, &|v| fx - centre_x(v));
+    for (view, if_third, if_first) in [
+        (above, Role::Top, Role::Bottom),
+        (below, Role::Bottom, Role::Top),
+        (right, Role::Right, Role::Left),
+        (left, Role::Left, Role::Right),
+    ] {
+        if let Some(j) = view {
+            views[j].role = if third { if_third } else { if_first };
+        }
+    }
+
+    let rank = |r: Role| match r {
+        Role::Front => 0,
+        Role::Top => 1,
+        Role::Bottom => 2,
+        Role::Right => 3,
+        Role::Left => 4,
+        Role::Other => 5,
+    };
+    views.sort_by_key(|v| rank(v.role));
+}
+
+impl Layout {
+    pub fn view(&self, role: Role) -> Option<&View> {
+        self.views.iter().find(|v| v.role == role)
+    }
+
+    /// The part's width (X), depth (Y) and height (Z) as drawn, from whichever views show them:
+    /// the front shows width and height, the top and bottom width and depth, the sides depth and
+    /// height.
+    pub fn part_size(&self) -> [Option<f64>; 3] {
+        let plan = self.view(Role::Top).or(self.view(Role::Bottom));
+        let side = self.view(Role::Right).or(self.view(Role::Left));
+        let front = self.view(Role::Front);
+        let x = front.or(plan).map(|v| geom::width(v.extent));
+        let y = plan.map(|v| geom::height(v.extent)).or(side.map(|v| geom::width(v.extent)));
+        let z = front.or(side).map(|v| geom::height(v.extent));
+        [x, y, z]
+    }
+
+    /// Where the views disagree: the depth seen in the plan and in the side view.
+    pub fn mismatch(&self) -> Option<(f64, f64)> {
+        let plan = self.view(Role::Top).or(self.view(Role::Bottom))?;
+        let side = self.view(Role::Right).or(self.view(Role::Left))?;
+        let (a, b) = (geom::height(plan.extent), geom::width(side.extent));
+        (!same([0.0, a], [0.0, b], 0.0)).then_some((a, b))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::dxf;
+
+    fn layout(name: &str, setting: Option<Projection>) -> Layout {
+        let path = format!("{}/tests/drawings/{name}", env!("CARGO_MANIFEST_DIR"));
+        find(&dxf::read(&std::fs::read(path).unwrap()).unwrap(), setting)
+    }
+
+    fn roles(l: &Layout) -> Vec<(&'static str, [f64; 2])> {
+        let r = |v: f64| (v * 1000.0).round() / 1000.0;
+        l.views.iter().map(|v| (v.role.name(), [r(geom::width(v.extent)), r(geom::height(v.extent))])).collect()
+    }
+
+    #[test]
+    fn plate_with_holes_is_a_front_and_a_top_in_third_angle_from_its_title_block() {
+        let l = layout("plate-with-holes.dxf", None);
+        assert_eq!(roles(&l), vec![("front", [100.0, 6.0]), ("top", [100.0, 60.0])]);
+        assert_eq!((l.projection, l.source), (Projection::Third, Source::Note));
+        assert!(!l.border.is_empty());
+        assert_eq!(l.part_size(), [Some(100.0), Some(60.0), Some(6.0)]);
+        // The four holes and their centre lines are part of the top view.
+        let top = l.view(Role::Top).unwrap();
+        let circles = top.entities.iter().filter(|&&i| matches!(l_entities("plate-with-holes.dxf")[i], Shape::Circle { .. })).count();
+        assert_eq!(circles, 4);
+        assert_eq!(l.loose, 0);
+    }
+
+    fn l_entities(name: &str) -> Vec<Shape> {
+        let path = format!("{}/tests/drawings/{name}", env!("CARGO_MANIFEST_DIR"));
+        dxf::read(&std::fs::read(path).unwrap()).unwrap().entities.into_iter().map(|e| e.shape).collect()
+    }
+
+    #[test]
+    fn l_bracket_is_first_angle_from_where_its_top_view_sits() {
+        let l = layout("l-bracket.dxf", None);
+        assert_eq!(roles(&l), vec![("front", [60.0, 50.0]), ("top", [60.0, 30.0]), ("left", [30.0, 50.0])]);
+        assert_eq!((l.projection, l.source), (Projection::First, Source::Layout));
+        assert_eq!(l.part_size(), [Some(60.0), Some(30.0), Some(50.0)]);
+        assert_eq!(l.mismatch(), None);
+    }
+
+    #[test]
+    fn block_with_pocket_is_third_angle_with_a_right_view() {
+        let l = layout("block-with-pocket.dxf", None);
+        assert_eq!(roles(&l), vec![("front", [80.0, 30.0]), ("top", [80.0, 50.0]), ("right", [50.0, 30.0])]);
+        assert_eq!((l.projection, l.source), (Projection::Third, Source::Layout));
+        assert_eq!(l.part_size(), [Some(80.0), Some(50.0), Some(30.0)]);
+    }
+
+    #[test]
+    fn the_setting_overrides_the_drawing() {
+        // Told first-angle, the plate's upper view is the front and the lower one its top.
+        let l = layout("plate-with-holes.dxf", Some(Projection::First));
+        assert_eq!(roles(&l), vec![("front", [100.0, 60.0]), ("top", [100.0, 6.0])]);
+        assert_eq!(l.source, Source::Setting);
+    }
+
+    #[test]
+    fn a_single_view_with_holes_is_not_taken_for_a_border() {
+        let body = "0\nLWPOLYLINE\n8\n0\n90\n4\n70\n1\n10\n0\n20\n0\n10\n50\n20\n0\n10\n50\n20\n30\n10\n0\n20\n30\n\
+                    0\nCIRCLE\n8\n0\n10\n10\n20\n10\n40\n3\n0\nCIRCLE\n8\n0\n10\n40\n20\n20\n40\n3\n";
+        let text = format!("0\nSECTION\n2\nENTITIES\n{body}0\nENDSEC\n0\nEOF\n");
+        let l = find(&dxf::read(text.as_bytes()).unwrap(), None);
+        assert!(l.border.is_empty());
+        assert_eq!(roles(&l), vec![("front", [50.0, 30.0])]);
+        assert_eq!(l.views[0].entities.len(), 3);
+    }
+
+    #[test]
+    fn standard_sheets_and_borders_drawn_inside_them() {
+        assert!(sheet_size(297.0, 210.0));
+        assert!(sheet_size(210.0, 297.0));
+        assert!(sheet_size(277.0, 190.0)); // A4 with a 10 mm margin
+        assert!(sheet_size(400.0, 277.0)); // A3 with ISO 5457 margins (20 left, 10 elsewhere)
+        assert!(!sheet_size(100.0, 60.0));
+        assert!(!sheet_size(297.0, 100.0));
+    }
+}

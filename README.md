@@ -19,19 +19,41 @@ for the whole idea.
 
 ## What it does now
 
-Version 0.1.0 adds **Read drawing** to the Plugins menu. Choose the folder a DXF drawing is in
-and type its file name; the plugin reads it and reports what it found: lines, circles, arcs and
-polylines, how many are hidden (dashed) or centre lines, the dimensions and their values, the
-drawing's units, and anything it does not read yet. It changes nothing in your design.
+Version 0.2.0 adds **Read drawing** to the Plugins menu. Choose the folder a DXF drawing is in
+and type its file name. The plugin reads the drawing, finds its views and reports, for example:
+
+```text
+3 views, third-angle (from where the top view sits).
+Views: front 80 x 30 mm, 3 hidden; top 80 x 50 mm; right 50 x 30 mm, 3 hidden.
+The part is about 80 x 50 x 30 mm (width x depth x height), as drawn.
+The border and title block were set aside.
+```
+
+then what the drawing holds: lines, circles, arcs and polylines, hidden and centre lines, the
+dimensions and their values, the units, and anything it does not read yet. It changes nothing in
+your design.
+
+How it finds the views: entities that touch are one group, so a view's outline, hidden lines and
+centre lines hang together. The group around everything else is the border when it is on a
+border layer, is a standard sheet size (A4 to A0, ANSI A to E, or a border drawn inside one) or
+has dimensions inside it; it goes, with the title block drawn against it. A group inside another
+group's outline, such as holes in a plate's top view, joins it. Views that line up across or down
+the sheet are projections of each other, and the one lined up both ways is the front.
+
+**Projection** says how the views are laid out. On **auto** the plugin reads a note on the
+drawing ("THIRD ANGLE PROJECTION"), or else where the top view sits: above the front is
+third-angle, below it first-angle. With only two views and no note it assumes first-angle and
+says so; choose the projection in the form if that is wrong.
 
 It reads ASCII DXF files up to 16 MB. Binary DXF, blocks (inserted symbols), splines and
-ellipses are not read yet.
+ellipses are not read yet. Sections, details and isometric views are listed as "other" and not
+used.
 
 ## Roadmap
 
-1. Read DXF drawings and report what is in them. **Done.**
-2. Find the views: group the entities into views, leave out the border and title block, and work
-   out which view is front, top and side (first- or third-angle).
+1. Read DXF drawings and report what is in them. **Done in 0.1.0.**
+2. Find the views: group the entities into views, set aside the border and title block, and work
+   out which view is front, top and side, in first- or third-angle. **Done in 0.2.0.**
 3. First solid: sketch each view's outline on its plane, extrude it through the part and
    intersect the extrusions.
 4. Holes and pockets: a circle in one view that lines up with hidden lines in another becomes a
@@ -78,9 +100,9 @@ says what each one shows:
 
 | Drawing | What it is |
 |---|---|
-| `plate-with-holes.dxf` | 100 x 60 x 6 plate, four 8 mm through holes. Third-angle. Stores its dimension values, as AutoCAD does. |
-| `l-bracket.dxf` | L bracket, 60 x 50 x 30, legs 5 thick. First-angle. |
-| `block-with-pocket.dxf` | 80 x 50 x 30 block with a 40 x 20 x 10 pocket. Third-angle. Some hidden lines have their linetype set on the line, not the layer. |
+| `plate-with-holes.dxf` | 100 x 60 x 6 plate, four 8 mm through holes. Third-angle, said in its title block. Stores its dimension values, as AutoCAD does. |
+| `l-bracket.dxf` | L bracket, 60 x 50 x 30, legs 5 thick. First-angle, with a left view. |
+| `block-with-pocket.dxf` | 80 x 50 x 30 block with a 40 x 20 x 10 pocket. Third-angle, with a right view. Some hidden lines have their linetype set on the line, not the layer. |
 
 ## Install
 

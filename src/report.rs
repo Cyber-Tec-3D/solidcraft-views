@@ -5,9 +5,12 @@ use std::collections::BTreeMap;
 use serde_json::{Value, json};
 
 use crate::dxf::{Drawing, Point, Shape, Style};
+use crate::geom;
+use crate::views::{Layout, Role, Source};
 
 pub struct Report {
     pub units: String,
+    units_mm: Option<f64>,
     /// Entities by kind: line, circle, arc, polyline, dimension, text, other.
     pub counts: BTreeMap<&'static str, usize>,
     /// Lines, circles, arcs and polylines by how they are drawn.
@@ -51,7 +54,7 @@ pub fn report(drawing: &Drawing) -> Report {
                 }
                 "polyline"
             }
-            Shape::Dimension { kind, value, text } => {
+            Shape::Dimension { kind, value, text, .. } => {
                 dimensions.push((kind.name().to_string(), *value, text.clone()));
                 "dimension"
             }
@@ -67,7 +70,8 @@ pub fn report(drawing: &Drawing) -> Report {
         }
     }
 
-    Report { units: drawing.units.name(), counts, styles, dimensions, skipped, extents }
+    let units_mm = drawing.units.to_mm();
+    Report { units: drawing.units.name(), units_mm, counts, styles, dimensions, skipped, extents }
 }
 
 impl Report {
@@ -76,11 +80,13 @@ impl Report {
     }
 
     /// A few lines for the user: what is in the drawing, and what was left out.
-    pub fn summary(&self, file: &str) -> String {
+    pub fn summary(&self, file: &str) -> Vec<String> {
         let count = |k: &str| self.counts.get(k).copied().unwrap_or(0);
+        let n = |k: &str, word: &str| plural(count(k), word);
         let mut lines = vec![format!(
-            "{file}: {} lines, {} circles, {} arcs, {} polylines, {} dimensions, {} texts.",
-            count("line"), count("circle"), count("arc"), count("polyline"), count("dimension"), count("text")
+            "{file}: {}, {}, {}, {}, {}, {}.",
+            n("line", "line"), n("circle", "circle"), n("arc", "arc"), n("polyline", "polyline"),
+            n("dimension", "dimension"), n("text", "text")
         )];
         lines.push(format!(
             "Units: {}. Hidden (dashed) lines: {}. Centre lines: {}.",
@@ -88,20 +94,87 @@ impl Report {
             self.hidden(),
             self.styles.get(Style::Centre.name()).copied().unwrap_or(0)
         ));
-        if let Some([min, max]) = self.extents {
-            lines.push(format!("Everything drawn fits in {} x {} drawing units.", round(max[0] - min[0]), round(max[1] - min[1])));
-        }
         if !self.skipped.is_empty() {
             let names: Vec<String> = self.skipped.iter().map(|(n, c)| format!("{c} {n}")).collect();
             lines.push(format!("Not read yet: {}.", names.join(", ")));
         }
-        lines.join("\n")
+        lines
     }
 
-    pub fn to_json(&self, file: &str) -> Value {
+    /// Sizes in millimetres when the drawing's units are known, else in drawing units.
+    fn size(&self, values: &[f64]) -> String {
+        let scale = self.units_mm.unwrap_or(1.0);
+        let joined: Vec<String> = values.iter().map(|v| round(v * scale).to_string()).collect();
+        let unit = if self.units_mm.is_some() { " mm" } else { " drawing units" };
+        joined.join(" x ") + unit
+    }
+
+    /// What the plugin made of the views.
+    pub fn views(&self, layout: &Layout, drawing: &Drawing) -> Vec<String> {
+        let mut lines = Vec::new();
+        if layout.views.is_empty() {
+            lines.push("No views found: the drawing has no lines, circles, arcs or polylines.".into());
+            return lines;
+        }
+        let how = match layout.source {
+            Source::Setting => "as set in the form",
+            Source::Note => "from the note on the drawing",
+            Source::Layout => "from where the top view sits",
+            Source::Assumed => "assumed: set Projection if this is wrong",
+        };
+        let n = layout.views.len();
+        lines.push(format!("{n} view{}, {} ({how}).", if n == 1 { "" } else { "s" }, layout.projection.name()));
+        let listed: Vec<String> = layout
+            .views
+            .iter()
+            .map(|v| {
+                let hidden = v.entities.iter().filter(|&&i| drawing.entities[i].style == Style::Hidden).count();
+                let extra = if hidden > 0 { format!(", {hidden} hidden") } else { String::new() };
+                format!("{} {}{extra}", v.role.name(), self.size(&[geom::width(v.extent), geom::height(v.extent)]))
+            })
+            .collect();
+        lines.push(format!("Views: {}.", listed.join("; ")));
+        let [x, y, z] = layout.part_size();
+        if let (Some(x), Some(y), Some(z)) = (x, y, z) {
+            lines.push(format!("The part is about {} (width x depth x height), as drawn.", self.size(&[x, y, z])));
+        } else if layout.views.len() == 1 {
+            lines.push("One view only: the part's third size has to be given.".into());
+        }
+        if let Some((plan, side)) = layout.mismatch() {
+            lines.push(format!(
+                "The plan view and the side view show different depths: {} and {}.",
+                self.size(&[plan]),
+                self.size(&[side])
+            ));
+        }
+        let others = layout.views.iter().filter(|v| v.role == Role::Other).count();
+        if others > 0 {
+            lines.push(format!("{others} view{} not lined up with the front, so not used.", if others == 1 { " is" } else { "s are" }));
+        }
+        if !layout.border.is_empty() {
+            lines.push("The border and title block were set aside.".into());
+        }
+        if layout.loose > 0 {
+            lines.push(format!("{} group{} of centre lines belong to no view.", layout.loose, if layout.loose == 1 { "" } else { "s" }));
+        }
+        lines
+    }
+
+    pub fn to_json(&self, file: &str, layout: &Layout, drawing: &Drawing) -> Value {
+        let mut summary = self.views(layout, drawing);
+        summary.extend(self.summary(file));
+        let [x, y, z] = layout.part_size();
         json!({
+            "summary": summary,
+            "projection": layout.projection.name(),
+            "views": layout.views.iter().map(|v| json!({
+                "role": v.role.name(),
+                "size": [round(geom::width(v.extent)), round(geom::height(v.extent))],
+                "min": [round(v.extent[0][0]), round(v.extent[0][1])],
+                "entities": v.entities.len(),
+            })).collect::<Vec<_>>(),
+            "part_size": [x.map(round), y.map(round), z.map(round)],
             "file": file,
-            "summary": self.summary(file),
             "units": self.units,
             "counts": self.counts,
             "styles": self.styles,
@@ -117,6 +190,11 @@ impl Report {
             })),
         })
     }
+}
+
+/// "1 line", "2 lines".
+fn plural(n: usize, word: &str) -> String {
+    if n == 1 { format!("1 {word}") } else { format!("{n} {word}s") }
 }
 
 /// Rounds to 0.001, which is finer than any drawing is dimensioned, so test results and the
@@ -170,7 +248,7 @@ mod tests {
     #[test]
     fn the_summary_names_what_was_left_out() {
         let d = dxf::read(b"0\nSECTION\n2\nENTITIES\n0\nSPLINE\n8\n0\n0\nSPLINE\n8\n0\n0\nENDSEC\n0\nEOF\n").unwrap();
-        let s = report(&d).summary("x.dxf");
+        let s = report(&d).summary("x.dxf").join("\n");
         assert!(s.contains("Not read yet: 2 SPLINE."), "{s}");
     }
 }
