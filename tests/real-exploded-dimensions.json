@@ -1,0 +1,13 @@
+{
+  "entry": "drawing",
+  "description": "A plate whose dimensions were exploded into plain lines and text: they are set aside, not taken for views.",
+  "file": "drawings/real/exploded-dimensions.dxf",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 92858.407
+      }
+    }
+  }
+}

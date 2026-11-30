@@ -50,10 +50,12 @@ struct Extrude {
     operation: &'static str,
     /// The view whose sketch it extrudes, by its place in the steps.
     step: usize,
-    /// The curves of the one region it takes; empty for all of the sketch.
-    curves: Vec<String>,
+    /// The regions it takes, each by the curves around it; empty for all of the sketch.
+    curves: Vec<Vec<String>>,
     distance: f64,
     start: f64,
+    /// Draft angle of its sides in degrees, positive widening as it goes.
+    taper: f64,
     /// The axis it runs along, when it runs through the whole part: its distance can then be the
     /// dimension that gives the part's size along that axis.
     through: Option<Axis>,
@@ -85,6 +87,7 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
                 curves: Vec::new(),
                 distance: through * scale,
                 start: 0.0,
+                taper: 0.0,
                 through: Some(along),
             });
         }
@@ -97,18 +100,26 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
         let mut counts: HashMap<&str, u32> = HashMap::new();
         for cut in cuts {
             let Some(k) = steps.iter().position(|s| s.role == cut.role) else { continue };
-            let curves: Vec<String> = cut.entities.iter().flat_map(|e| steps[k].sketch.of_entity.get(e).cloned().unwrap_or_default()).collect();
-            if curves.is_empty() {
+            let of = |entities: &[usize]| -> Vec<String> {
+                entities.iter().flat_map(|e| steps[k].sketch.of_entity.get(e).cloned().unwrap_or_default()).collect()
+            };
+            let outer = of(&cut.entities);
+            if outer.is_empty() {
                 continue;
             }
+            // The loop's own region, and the regions of the loops inside it, so a loop with
+            // another inside cuts the whole shape.
+            let curves: Vec<Vec<String>> = std::iter::once(outer).chain(cut.inner.iter().map(|e| of(e)).filter(|c| !c.is_empty())).collect();
             let what = match cut.kind {
                 Kind::Hole { .. } => "Hole",
                 Kind::Pocket { .. } => "Pocket",
                 Kind::Cutout { .. } => "Cutout",
+                Kind::Countersink { .. } => "Countersink",
             };
             let n = counts.entry(what).or_insert(0);
             *n += 1;
             extrudes.push(Extrude {
+                taper: cut.taper,
                 name: format!("{what} {n}"),
                 operation: "cut",
                 step: k,
@@ -132,6 +143,10 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
     let mut sizes: Vec<(Axis, f64, String, Role, [f64; 2])> = Vec::new();
     for (i, entity) in drawing.entities.iter().enumerate() {
         let Shape::Dimension { kind, value, text, from, to, angle, .. } = &entity.shape else { continue };
+        if !matches!(kind, DimensionKind::Linear | DimensionKind::Aligned | DimensionKind::Diameter | DimensionKind::Radius) {
+            unplaced.push((i, "angular and ordinate dimensions are not placed yet"));
+            continue;
+        }
         let Some(value) = dimension_value(*value, text.as_deref()) else {
             unplaced.push((i, "its value could not be read"));
             continue;
@@ -226,7 +241,13 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
             *next_param += 1;
             names.push(format!("d{next_param}"));
         }
-        let profiles = if e.curves.is_empty() { json!({"type": "all"}) } else { json!({"loops": [e.curves], "type": "curves"}) };
+        // Sides drafted out (a countersink's cone): the angle is a parameter of its own too.
+        if e.taper.abs() > 1e-9 {
+            extent["taper"] = json!(number(e.taper));
+            *next_param += 1;
+            names.push(format!("d{next_param}"));
+        }
+        let profiles = if e.curves.is_empty() { json!({"type": "all"}) } else { json!({"loops": e.curves, "type": "curves"}) };
         let mut feature = json!({
             "extent": extent,
             "id": *next_id,
@@ -302,22 +323,55 @@ fn along_index(axis: Axis) -> usize {
 }
 
 /// A dimension's value in drawing units: the number its text gives, when the drafter typed one
-/// over the measurement, else what it measures. "<>" in a text stands for the measurement.
+/// over the measurement, else what it measures. "<>" in a text stands for the measurement. A
+/// count in front ("2X", "4 X", "6x") is not the size, and symbols (Ø, %%c, R) and words after
+/// it ("THRU", "B.C.") are not part of it.
 pub fn dimension_value(measured: Option<f64>, text: Option<&str>) -> Option<f64> {
-    if let Some(t) = text.filter(|t| !t.contains("<>")) {
-        // Formatting codes (\A1; and the like) and symbols around the number go.
-        let plain: String = t.split(';').last().unwrap_or(t).to_string();
-        let number: String = plain
-            .chars()
-            .skip_while(|c| !c.is_ascii_digit() && *c != '.')
-            .take_while(|c| c.is_ascii_digit() || *c == '.' || *c == ',')
-            .map(|c| if c == ',' { '.' } else { c })
-            .collect();
-        if let Ok(v) = number.parse::<f64>() {
-            return (v > 0.0).then_some(v);
+    let Some(text) = text.filter(|t| !t.contains("<>")) else { return measured.filter(|v| *v > 0.0) };
+    // MTEXT formatting codes: "\A1;" and the like, and "\P" or "\X" line breaks; the size is on
+    // the first line.
+    let mut plain = String::new();
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            match chars.next() {
+                Some('P') | Some('X') => break,
+                Some(_) => {
+                    // Skip a code up to its ";", if it has one before the next space.
+                    let rest: String = chars.clone().take_while(|c| *c != ' ').collect();
+                    if let Some(end) = rest.find(';') {
+                        for _ in 0..=end {
+                            chars.next();
+                        }
+                    }
+                }
+                None => break,
+            }
+        } else if c != '{' && c != '}' {
+            plain.push(c);
         }
     }
-    measured.filter(|v| *v > 0.0)
+    let mut t = plain.trim().to_string();
+    // A count in front: digits, then X or × (spaces either side), then more text.
+    let lower = t.to_lowercase();
+    let digits = lower.chars().take_while(|c| c.is_ascii_digit()).count();
+    if digits > 0 {
+        let rest = lower[digits..].trim_start();
+        if (rest.starts_with('x') || rest.starts_with('×')) && rest.chars().nth(1).is_some_and(|c| c == ' ' || c == '%' || c == 'ø' || c == 'r' || c == '.' || c.is_ascii_digit()) {
+            let skip = t.len() - rest.len() + rest.chars().next().unwrap().len_utf8();
+            t = t[skip..].trim_start().to_string();
+        }
+    }
+    let number: String = t
+        .chars()
+        .skip_while(|c| !c.is_ascii_digit() && *c != '.')
+        .take_while(|c| c.is_ascii_digit() || *c == '.' || *c == ',')
+        .map(|c| if c == ',' { '.' } else { c })
+        .collect();
+    match number.parse::<f64>() {
+        Ok(v) if v > 0.0 => Some(v),
+        _ => measured.filter(|v| *v > 0.0),
+    }
 }
 
 fn body_name(_file: &str) -> String {
@@ -790,6 +844,17 @@ mod tests {
         assert_eq!(dimension_value(Some(9.8), Some("<> TYP")), Some(9.8));
         assert_eq!(dimension_value(Some(9.8), Some("REF")), Some(9.8));
         assert_eq!(dimension_value(None, None), None);
+        // A count in front is not the size.
+        assert_eq!(dimension_value(Some(7.9), Some("2X %%c8 THRU")), Some(8.0));
+        assert_eq!(dimension_value(Some(0.37), Some("4X %%c.375 THRU")), Some(0.375));
+        assert_eq!(dimension_value(Some(4.9), Some("6 x Ø5")), Some(5.0));
+        assert_eq!(dimension_value(Some(4.9), Some("6× R5")), Some(5.0));
+        assert_eq!(dimension_value(Some(2.9), Some("%%c3.000 B.C.")), Some(3.0));
+        assert_eq!(dimension_value(Some(10.9), Some("%%c11 \\X4 DEEP")), Some(11.0));
+        assert_eq!(dimension_value(Some(29.0), Some("{\\fArial;30}")), Some(30.0));
+        // A number that is the size, not a count: "12 X 90° CSK" keeps 12 (the X is followed by a
+        // number, so it reads as a count only with a symbol or decimal after it).
+        assert_eq!(dimension_value(Some(11.9), Some("%%c12 X 90%%d CSK")), Some(12.0));
     }
 
     #[test]

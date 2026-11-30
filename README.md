@@ -19,7 +19,7 @@ for the whole idea.
 
 ## What it does now
 
-Version 0.5.0 opens a DXF drawing as a part, driven by the drawing's dimensions. Open it with **File › Open** or drag it onto
+Version 0.6.0 opens a DXF drawing as a part, driven by the drawing's dimensions. Open it with **File › Open** or drag it onto
 SolidCraft (or use **Plugins › Model from Views › Drawing views** if SolidCraft's own DXF reader
 takes File › Open), choose the projection if the drawing doesn't make it clear, and it opens as a
 new design with:
@@ -46,9 +46,18 @@ How it finds holes and pockets: a closed loop inside a view's outline (a circle,
 polyline, or lines and arcs that close up) is cut along that view's line of sight. The other
 views say how deep: hidden lines at both sides of the loop, running along the line of sight, give
 where the cut starts and ends, so blind holes and pockets come out the right depth. A circle that
-nothing else accounts for is a hole straight through. Visible lines at its sides mean something
-standing up, such as a boss, and nothing is cut. Counterbores, countersinks, slots open to an
-edge and holes at an angle are not recognised yet; the report counts hidden lines it did not use.
+nothing else accounts for is a hole straight through, unless other hidden lines fall within it,
+which means something not understood, and it is left uncut. Visible lines at its sides mean
+something standing up, such as a boss, and nothing is cut. A loop with another inside it is cut
+whole, so a counterbore is its wide cut plus its hole. A circle whose sides show in another
+view as hidden lines sloping in to a smaller circle is a countersink, cut as a cone (a tapered
+extrude). Slots open to an edge and holes at an angle are not recognised yet; the report counts
+hidden lines it did not use.
+
+Dimensions, text and other annotation are set aside: entities on layers whose names say so
+(DIM, ANNO, NOTE, TEXT, HATCH, LEADER), and any group of lines with no closed outline, such as a
+dimension exploded into plain lines. Typed dimension texts are read as drafters write them:
+"2X Ø8 THRU" is 8, "4X Ø.375" is 0.375, "Ø3.000 B.C." is 3.
 
 How it places dimensions: each goes on the sketch of the view it is drawn on, between the points
 it measures. An across or up dimension measured from the middle of an edge takes any point level
@@ -120,8 +129,13 @@ drawings in `tests/drawings/`. `plugin test` opens each drawing in a real SolidC
 checks the report and the solid's volume. `python tools/check_parameters.py` then changes the
 imported parts' dimensions and checks the parts follow. The workflow runs them all on every push.
 
-The test drawings are made by `tools/make_test_drawings.py` (needs `pip install ezdxf`), which
-says what each one shows:
+The test drawings are made by `tools/make_test_drawings.py` and
+`tools/make_realistic_drawings.py` (both need `pip install ezdxf`). The realistic ones, in
+`tests/drawings/real/`, copy what CAD programs actually save: rectangles as four loose lines,
+fillets as separate arcs, a title block inserted as a block, an inch drawing, an AutoCAD R12 file
+with no units, typed dimension texts, dimensions exploded into plain lines, and a countersink and
+counterbore. Their tests check the volume against the true part, worked out from its dimensions.
+The tidy ones:
 
 | Drawing | What it is |
 |---|---|

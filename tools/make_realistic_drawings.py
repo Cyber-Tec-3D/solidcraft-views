@@ -1,0 +1,338 @@
+"""Draws test drawings in the styles real CAD programs save, in tests/drawings/real/.
+
+Where tools/make_test_drawings.py draws tidy drawings, these copy what turns up in practice:
+rectangles saved as four loose lines, fillets as separate arcs, title blocks inserted as blocks,
+inch drawings, an AutoCAD R12 file with no units, typed dimension text ("2X %%c8 THRU"),
+dimensions exploded into plain lines and text, and features the plugin does not handle yet
+(a countersink, an angular dimension). Each function's docstring says what the part is.
+
+Run from the repository root:  python tools/make_realistic_drawings.py   (needs: pip install ezdxf)
+"""
+
+import math
+from pathlib import Path
+
+import ezdxf
+
+OUT = Path(__file__).resolve().parent.parent / "tests" / "drawings" / "real"
+
+
+def setup(version="R2018", units=4, metric=1, layers=None):
+    doc = ezdxf.new(version, setup=True)
+    if version != "R12":
+        doc.header["$INSUNITS"] = units
+    doc.header["$MEASUREMENT"] = metric
+    for name, linetype, color in layers or []:
+        doc.layers.add(name, linetype=linetype, color=color)
+    return doc, doc.modelspace()
+
+
+def line(msp, a, b, layer="0", linetype=None):
+    attribs = {"layer": layer}
+    if linetype:
+        attribs["linetype"] = linetype
+    msp.add_line(a, b, dxfattribs=attribs)
+
+
+def box_lines(msp, x0, y0, x1, y1, layer="0"):
+    """A rectangle as four separate lines, as many programs save one."""
+    for a, b in [((x0, y0), (x1, y0)), ((x1, y0), (x1, y1)), ((x1, y1), (x0, y1)), ((x0, y1), (x0, y0))]:
+        line(msp, a, b, layer)
+
+
+def rounded_lines(msp, x0, y0, x1, y1, r, layer="0"):
+    """A rectangle with round corners as separate lines and arcs."""
+    line(msp, (x0 + r, y0), (x1 - r, y0), layer)
+    line(msp, (x1, y0 + r), (x1, y1 - r), layer)
+    line(msp, (x1 - r, y1), (x0 + r, y1), layer)
+    line(msp, (x0, y1 - r), (x0, y0 + r), layer)
+    for (cx, cy), start in [((x1 - r, y0 + r), 270), ((x1 - r, y1 - r), 0), ((x0 + r, y1 - r), 90), ((x0 + r, y0 + r), 180)]:
+        msp.add_arc((cx, cy), r, start, start + 90, dxfattribs={"layer": layer})
+
+
+def dim(msp, base, p1, p2, angle=0, text="<>", layer="DIM", store=True):
+    d = msp.add_linear_dim(base=base, p1=p1, p2=p2, angle=angle, text=text, dxfattribs={"layer": layer})
+    d.render()
+    if store:
+        d.dimension.dxf.actual_measurement = d.dimension.get_measurement()
+
+
+def diameter(msp, centre, r, angle=45, text="<>", layer="DIM"):
+    msp.add_diameter_dim(center=centre, radius=r, angle=angle, text=text, dxfattribs={"layer": layer}).render()
+
+
+def mounting_bracket():
+    """An L bracket, mm, first-angle, as a mid-range CAD program exports it: 80 wide, 40 deep,
+    50 tall, base and upright 6 thick, an R3 fillet inside the bend. Two 8 mm holes through the
+    base, a 10 mm hole through the upright. Rectangles as loose lines, the fillet a separate arc,
+    hidden lines in ACAD_ISO02W100 and centre lines in CENTER2 set on each line, everything on
+    layer 0. The border and title block are one inserted block, which the plugin does not read.
+    The hole dimension's text is typed: "2X %%c8 THRU".
+    Volume: 80x6 + 6x44 + the fillet's (9 - 9pi/4), times 40, less the three holes."""
+    doc, msp = setup()
+    hidden, centre = "ACAD_ISO02W100", "CENTER2"
+    # Front view (X across, Z up), origin at the bend's outside corner.
+    line(msp, (0, 0), (80, 0)); line(msp, (80, 0), (80, 6)); line(msp, (80, 6), (9, 6))
+    msp.add_arc((9, 9), 3, 180, 270)
+    line(msp, (6, 9), (6, 50)); line(msp, (6, 50), (0, 50)); line(msp, (0, 50), (0, 0))
+    for x in (26, 34, 56, 64):
+        line(msp, (x, 0), (x, 6), linetype=hidden)
+    for z in (27, 37):
+        line(msp, (0, z), (6, z), linetype=hidden)
+    for x in (30, 60):
+        line(msp, (x, -2), (x, 8), linetype=centre)
+    line(msp, (-2, 32), (8, 32), linetype=centre)
+    # Top view, first-angle: below the front, front edge at the bottom. Y = v + 65.
+    box_lines(msp, 0, -65, 80, -25)
+    line(msp, (6, -65), (6, -25))      # the upright's inside face
+    line(msp, (9, -65), (9, -25))      # the fillet's tangent edge
+    for x in (30, 60):
+        msp.add_circle((x, -45), 4)
+        line(msp, (x - 6, -45), (x + 6, -45), linetype=centre)
+        line(msp, (x, -51), (x, -39), linetype=centre)
+    for v in (-50, -40):
+        line(msp, (0, v), (6, v), linetype=hidden)
+    # Left view, first-angle: right of the front. Y runs right to left: Y = 145 - u.
+    box_lines(msp, 105, 0, 145, 50)
+    line(msp, (105, 6), (145, 6), linetype=hidden)  # the base's top, behind the upright
+    msp.add_circle((125, 32), 5)
+    line(msp, (118, 32), (132, 32), linetype=centre)
+    line(msp, (125, 25), (125, 39), linetype=centre)
+    for u in (121, 129):
+        line(msp, (u, 0), (u, 6), linetype=hidden)
+    # Dimensions.
+    dim(msp, (0, -12), (0, 0), (80, 0), layer="0")
+    dim(msp, (-12, 0), (0, 0), (0, 50), angle=90, layer="0")
+    dim(msp, (90, 0), (80, 0), (80, 6), angle=90, layer="0")
+    dim(msp, (0, 58), (0, 50), (6, 50), layer="0")
+    msp.add_radius_dim(center=(9, 9), radius=3, angle=225, dxfattribs={"layer": "0"}).render()
+    dim(msp, (90, -65), (80, -65), (80, -25), angle=90, layer="0")
+    dim(msp, (0, -75), (0, -65), (30, -45), layer="0")
+    dim(msp, (0, -82), (0, -65), (60, -45), layer="0")
+    diameter(msp, (60, -45), 4, text="2X %%c8 THRU", layer="0")
+    diameter(msp, (125, 32), 5, text="%%c10 THRU", layer="0")
+    dim(msp, (155, 0), (145, 0), (125, 32), angle=90, layer="0")
+    # Border and title block, inserted as a block.
+    block = doc.blocks.new("A3_FRAME")
+    block.add_lwpolyline([(0, 0), (400, 0), (400, 277), (0, 277)], close=True)
+    block.add_lwpolyline([(250, 0), (400, 0), (400, 40), (250, 40)], close=True)
+    block.add_text("MOUNTING BRACKET", height=5).set_placement((255, 25))
+    block.add_text("1ST ANGLE PROJECTION   SCALE 1:1   MATERIAL: S275", height=2.5).set_placement((255, 10))
+    msp.add_blockref("A3_FRAME", (-60, -120))
+    return doc
+
+
+def flange_plate_inch():
+    """A square flange plate in inches, third-angle, ANSI style: 4.000 x 4.000 x .500, a 1.500
+    bore through the middle and four .375 holes on a 3.000 bolt circle at 45 degrees. Dimension
+    texts are typed ("4X %%c.375 THRU", "%%c3.000 B.C."), there is an angular dimension, and
+    "THIRD ANGLE PROJECTION" is a note in model space. The border is a polyline on layer TITLE,
+    half an inch inside an ANSI B sheet. Volume: 8 cubic inches less the bore and the holes."""
+    doc, msp = setup(units=1, metric=0, layers=[("VISIBLE", "CONTINUOUS", 7), ("HIDDEN", "HIDDEN2", 1),
+                                                 ("CENTER", "CENTER", 3), ("DIMS", "CONTINUOUS", 2),
+                                                 ("TITLE", "CONTINUOUS", 8)])
+    k = 1.5 / math.sqrt(2)
+    holes_x = [2 - k, 2 + k]
+    # Front view.
+    msp.add_lwpolyline([(0, 0), (4, 0), (4, 0.5), (0, 0.5)], close=True, dxfattribs={"layer": "VISIBLE"})
+    for x in [1.25, 2.75] + [h + s for h in holes_x for s in (-0.1875, 0.1875)]:
+        line(msp, (x, 0), (x, 0.5), "HIDDEN")
+    line(msp, (2, -0.15), (2, 0.65), "CENTER")
+    # Top view, 1 inch above. Y = v - 1.5.
+    msp.add_lwpolyline([(0, 1.5), (4, 1.5), (4, 5.5), (0, 5.5)], close=True, dxfattribs={"layer": "VISIBLE"})
+    msp.add_circle((2, 3.5), 0.75, dxfattribs={"layer": "VISIBLE"})
+    msp.add_circle((2, 3.5), 1.5, dxfattribs={"layer": "CENTER"})
+    for hx in holes_x:
+        for hy in (3.5 - k, 3.5 + k):
+            msp.add_circle((hx, hy), 0.1875, dxfattribs={"layer": "VISIBLE"})
+    line(msp, (2, 1.3), (2, 5.7), "CENTER")
+    line(msp, (-0.2, 3.5), (4.2, 3.5), "CENTER")
+    # Right view, 1 inch to the right. Y = u - 5.
+    msp.add_lwpolyline([(5, 0), (9, 0), (9, 0.5), (5, 0.5)], close=True, dxfattribs={"layer": "VISIBLE"})
+    for y in [1.25, 2.75] + [h + s for h in (2 - k, 2 + k) for s in (-0.1875, 0.1875)]:
+        line(msp, (5 + y, 0), (5 + y, 0.5), "HIDDEN")
+    # Dimensions.
+    dim(msp, (0, -0.5), (0, 0), (4, 0), layer="DIMS")
+    dim(msp, (-0.5, 0), (0, 0), (0, 0.5), angle=90, layer="DIMS")
+    dim(msp, (-0.5, 1.5), (0, 1.5), (0, 5.5), angle=90, layer="DIMS")
+    diameter(msp, (2, 3.5), 0.75, angle=60, text="%%c1.500 THRU", layer="DIMS")
+    diameter(msp, (2 + k, 3.5 + k), 0.1875, angle=45, text="4X %%c.375 THRU", layer="DIMS")
+    diameter(msp, (2, 3.5), 1.5, angle=200, text="%%c3.000 B.C.", layer="DIMS")
+    msp.add_angular_dim_3p(base=(3.2, 4.0), center=(2, 3.5), p1=(3.5, 3.5), p2=(2 + k, 3.5 + k),
+                           dxfattribs={"layer": "DIMS"}).render()
+    msp.add_text("THIRD ANGLE PROJECTION", height=0.12, dxfattribs={"layer": "TITLE"}).set_placement((10, -2.6))
+    msp.add_lwpolyline([(-3, -3), (13, -3), (13, 7), (-3, 7)], close=True, dxfattribs={"layer": "TITLE"})
+    msp.add_lwpolyline([(9, -3), (13, -3), (13, -2), (9, -2)], close=True, dxfattribs={"layer": "TITLE"})
+    return doc
+
+
+def spacer_r12():
+    """A spacer block saved as AutoCAD R12, as old drawings and some CAM programs still are: no
+    units in the file, outlines as POLYLINE with VERTEX records, hidden lines DASHED. 50 x 30 x
+    20 with an obround slot 20 long and 8 wide through it. Three views, third-angle, nothing
+    saying so: the layout tells. The slot's length is dimensioned across its round ends, from
+    points no sketch has. Volume: 30000 less the slot (12 x 8 + 16 pi) x 20."""
+    doc, msp = setup(version="R12", metric=1, layers=[("OUTLINE", "CONTINUOUS", 7), ("HIDDEN", "DASHED", 1),
+                                                       ("CENTRE", "CENTER", 3), ("DIM", "CONTINUOUS", 4)])
+    msp.add_polyline2d([(0, 0), (50, 0), (50, 20), (0, 20)], close=True, dxfattribs={"layer": "OUTLINE"})
+    for x in (15, 35):
+        line(msp, (x, 0), (x, 20), "HIDDEN")
+    line(msp, (25, -3), (25, 23), "CENTRE")
+    msp.add_polyline2d([(0, 40), (50, 40), (50, 70), (0, 70)], close=True, dxfattribs={"layer": "OUTLINE"})
+    msp.add_polyline2d([(19, 51, 0), (31, 51, 1), (31, 59, 0), (19, 59, 1)], format="xyb", close=True,
+                       dxfattribs={"layer": "OUTLINE"})
+    line(msp, (10, 55), (40, 55), "CENTRE")
+    msp.add_polyline2d([(70, 0), (100, 0), (100, 20), (70, 20)], close=True, dxfattribs={"layer": "OUTLINE"})
+    for u in (81, 89):
+        line(msp, (u, 0), (u, 20), "HIDDEN")
+    dim(msp, (0, -10), (0, 0), (50, 0), store=False)
+    dim(msp, (-10, 0), (0, 0), (0, 20), angle=90, store=False)
+    dim(msp, (110, 0), (100, 0), (100, 20), angle=90, store=False)
+    dim(msp, (70, -10), (70, 0), (100, 0), store=False)
+    dim(msp, (15, 78), (15, 55), (35, 55), store=False)
+    dim(msp, (40, 51), (31, 51), (31, 59), angle=90, store=False)
+    return doc
+
+
+def countersunk_block():
+    """A block with what the plugin does not recognise yet, first-angle, as the note says:
+    60 x 40 x 20, a 3 mm chamfer along its front top edge, a counterbored hole (6 through,
+    11 x 4 deep) and a countersunk hole (6 through, 12 x 90 degrees). The countersink's sides
+    are hidden lines at 45 degrees. An angular dimension gives the countersink's angle.
+    The part, exactly: 48000 less the chamfer (270), the counterbore, its hole, the countersunk
+    hole and its cone."""
+    doc, msp = setup(layers=[("VISIBLE", "CONTINUOUS", 7), ("HIDDEN", "HIDDEN", 1), ("CENTER", "CENTER", 3),
+                             ("DIMENSIONS", "CONTINUOUS", 4)])
+    # Front view.
+    box_lines(msp, 0, 0, 60, 20, "VISIBLE")
+    line(msp, (0, 17), (60, 17), "VISIBLE")   # the chamfer's lower edge
+    for x in (14.5, 25.5):
+        line(msp, (x, 16), (x, 20), "HIDDEN")
+    line(msp, (14.5, 16), (25.5, 16), "HIDDEN")
+    for x in (17, 23):
+        line(msp, (x, 0), (x, 16), "HIDDEN")
+    line(msp, (36, 20), (39, 17), "HIDDEN")
+    line(msp, (48, 20), (45, 17), "HIDDEN")
+    for x in (39, 45):
+        line(msp, (x, 0), (x, 17), "HIDDEN")
+    for x in (20, 42):
+        line(msp, (x, -3), (x, 23), "CENTER")
+    # Top view, first-angle: below the front. Y = v + 60.
+    box_lines(msp, 0, -60, 60, -20, "VISIBLE")
+    line(msp, (0, -57), (60, -57), "VISIBLE")  # the chamfer's upper edge
+    for r in (5.5, 3):
+        msp.add_circle((20, -40), r, dxfattribs={"layer": "VISIBLE"})
+    for r in (6, 3):
+        msp.add_circle((42, -40), r, dxfattribs={"layer": "VISIBLE"})
+    # Left view, first-angle: right of the front, Y running right to left: u = 120 - Y.
+    msp.add_lwpolyline([(80, 0), (120, 0), (120, 17), (117, 20), (80, 20)], close=True, dxfattribs={"layer": "VISIBLE"})
+    for u in (105.5, 94.5):
+        line(msp, (u, 16), (u, 20), "HIDDEN")
+    for u in (103, 97):
+        line(msp, (u, 0), (u, 17), "HIDDEN")
+    msp.add_text("1ST ANGLE PROJECTION", height=3, dxfattribs={"layer": "VISIBLE"}).set_placement((80, -70))
+    # Dimensions.
+    dim(msp, (0, -8), (0, 0), (60, 0), layer="DIMENSIONS")
+    dim(msp, (-8, 0), (0, 0), (0, 20), angle=90, layer="DIMENSIONS")
+    dim(msp, (-8, -60), (0, -60), (0, -20), angle=90, layer="DIMENSIONS")
+    diameter(msp, (20, -40), 5.5, text="%%c11 \\X4 DEEP", layer="DIMENSIONS")
+    diameter(msp, (42, -40), 6, angle=30, text="%%c12 X 90%%d CSK", layer="DIMENSIONS")
+    msp.add_angular_dim_2l(base=(42, 26), line1=((36, 20), (39, 17)), line2=((48, 20), (45, 17)),
+                           dxfattribs={"layer": "DIMENSIONS"}).render()
+    return doc
+
+
+def exploded_dimensions():
+    """A 120 x 80 x 10 plate with four 10 mm holes, third-angle, whose dimensions have been
+    exploded into plain lines, solid arrowheads and text on layer DIM, as happens when a drawing
+    goes through another program. Extension lines start 1.5 from the part. No border. Volume:
+    96000 less four holes."""
+    doc, msp = setup(layers=[("PART", "CONTINUOUS", 7), ("HIDDEN", "HIDDEN", 1), ("CL", "CENTER", 3),
+                             ("DIM", "CONTINUOUS", 2)])
+    box_lines(msp, 0, 0, 120, 10, "PART")
+    for x in (10, 20, 100, 110):
+        line(msp, (x, 0), (x, 10), "HIDDEN")
+    box_lines(msp, 0, 30, 120, 110, "PART")
+    for x in (15, 105):
+        for y in (45, 95):
+            msp.add_circle((x, y), 5, dxfattribs={"layer": "PART"})
+
+    def exploded(p1, p2, offset, vertical=False):
+        """A dimension as lines, two arrowheads and its text."""
+        if not vertical:
+            y = p1[1] - offset
+            line(msp, (p1[0], p1[1] - 1.5), (p1[0], y - 2), "DIM")
+            line(msp, (p2[0], p2[1] - 1.5), (p2[0], y - 2), "DIM")
+            line(msp, (p1[0], y), (p2[0], y), "DIM")
+            for x, s in ((p1[0], 1), (p2[0], -1)):
+                msp.add_solid([(x, y), (x + 3 * s, y + 0.8), (x + 3 * s, y - 0.8)], dxfattribs={"layer": "DIM"})
+            msp.add_text(f"{abs(p2[0] - p1[0]):g}", height=3.5, dxfattribs={"layer": "DIM"}).set_placement(((p1[0] + p2[0]) / 2 - 3, y + 1))
+        else:
+            x = p1[0] - offset
+            line(msp, (p1[0] - 1.5, p1[1]), (x - 2, p1[1]), "DIM")
+            line(msp, (p2[0] - 1.5, p2[1]), (x - 2, p2[1]), "DIM")
+            line(msp, (x, p1[1]), (x, p2[1]), "DIM")
+            for y, s in ((p1[1], 1), (p2[1], -1)):
+                msp.add_solid([(x, y), (x + 0.8, y + 3 * s), (x - 0.8, y + 3 * s)], dxfattribs={"layer": "DIM"})
+            msp.add_text(f"{abs(p2[1] - p1[1]):g}", height=3.5, rotation=90, dxfattribs={"layer": "DIM"}).set_placement((x - 1, (p1[1] + p2[1]) / 2 - 3))
+
+    exploded((0, 0), (120, 0), 10)
+    exploded((0, 0), (0, 10), 10, vertical=True)
+    exploded((0, 30), (0, 110), 10, vertical=True)
+    msp.add_text("THIRD ANGLE PROJECTION", height=3.5, dxfattribs={"layer": "DIM"}).set_placement((60, -30))
+    return doc
+
+
+def cover_plate():
+    """A cover plate with round corners, third-angle from the layout: 100 x 70 x 5, corners R10,
+    six 5 mm holes and a 50 x 30 pocket 2 deep with R5 corners in the middle of the top face. The
+    outline and the pocket are separate lines and arcs. Volume: the rounded plate, less the
+    holes and the rounded pocket."""
+    doc, msp = setup(layers=[("OBJECT", "CONTINUOUS", 7), ("HIDDEN", "HIDDEN", 1), ("CENTER", "CENTER", 3)])
+    box_lines(msp, 0, 0, 100, 5, "OBJECT")
+    for x in (12.5, 17.5, 47.5, 52.5, 82.5, 87.5):
+        line(msp, (x, 0), (x, 5), "HIDDEN")
+    for x in (25, 75):
+        line(msp, (x, 3), (x, 5), "HIDDEN")
+    line(msp, (25, 3), (75, 3), "HIDDEN")
+    ty = 20
+    rounded_lines(msp, 0, ty, 100, ty + 70, 10, "OBJECT")
+    for x in (15, 50, 85):
+        for y in (12, 58):
+            msp.add_circle((x, ty + y), 2.5, dxfattribs={"layer": "OBJECT"})
+    rounded_lines(msp, 25, ty + 20, 75, ty + 50, 5, "OBJECT")
+    rx = 120
+    box_lines(msp, rx, 0, rx + 70, 5, "OBJECT")
+    for y in (9.5, 14.5, 55.5, 60.5):
+        line(msp, (rx + y, 0), (rx + y, 5), "HIDDEN")
+    for y in (20, 50):
+        line(msp, (rx + y, 3), (rx + y, 5), "HIDDEN")
+    line(msp, (rx + 20, 3), (rx + 50, 3), "HIDDEN")
+    dim(msp, (0, -10), (0, 0), (100, 0), layer="0")
+    dim(msp, (-10, 0), (0, 0), (0, 5), angle=90, layer="0")
+    dim(msp, (-10, ty), (10, ty), (10, ty + 70), angle=90, layer="0")
+    dim(msp, (25, ty + 80), (25, ty + 50), (75, ty + 50), layer="0")
+    msp.add_radius_dim(center=(90, ty + 60), radius=10, angle=45, dxfattribs={"layer": "0"}).render()
+    diameter(msp, (85, ty + 58), 2.5, text="6X %%c5", layer="0")
+    return doc
+
+
+DRAWINGS = {
+    "mounting-bracket": mounting_bracket,
+    "flange-plate-inch": flange_plate_inch,
+    "spacer-r12": spacer_r12,
+    "countersunk-block": countersunk_block,
+    "exploded-dimensions": exploded_dimensions,
+    "cover-plate": cover_plate,
+}
+
+
+def main():
+    OUT.mkdir(parents=True, exist_ok=True)
+    for name, make in DRAWINGS.items():
+        make().saveas(OUT / f"{name}.dxf")
+        print(f"wrote tests/drawings/real/{name}.dxf")
+
+
+if __name__ == "__main__":
+    main()

@@ -72,7 +72,8 @@ pub fn report(drawing: &Drawing) -> Report {
         }
     }
 
-    let units_mm = drawing.units.to_mm();
+    // Unknown units are read as millimetres, so the report says mm too.
+    let units_mm = drawing.units.to_mm().or((drawing.units == crate::dxf::Units::Unknown).then_some(1.0));
     Report { units: drawing.units.name(), units_mm, counts, styles, dimensions, skipped, extents }
 }
 
@@ -111,17 +112,21 @@ impl Report {
             Source::Assumed => "assumed",
         };
         let holes = found.cuts.iter().filter(|c| matches!(c.kind, Kind::Hole { .. })).count();
-        let pockets = found.cuts.len() - holes;
+        let sinks = found.cuts.iter().filter(|c| matches!(c.kind, Kind::Countersink { .. })).count();
+        let pockets = found.cuts.len() - holes - sinks;
         let mut cut = Vec::new();
         if holes > 0 {
             cut.push(plural(holes, "hole"));
+        }
+        if sinks > 0 {
+            cut.push(plural(sinks, "countersink"));
         }
         if pockets > 0 {
             cut.push(plural(pockets, "pocket"));
         }
         let mut done = Vec::new();
         if built.cuts > 0 {
-            done.push(format!("cut {}", cut.join(" and ")));
+            done.push(format!("cut {}", list(&cut.iter().map(String::as_str).collect::<Vec<_>>())));
         }
         if !built.placed.is_empty() {
             done.push(format!("placed {}", plural(built.placed.len(), "dimension")));
@@ -181,6 +186,9 @@ impl Report {
         if layout.views.len() > 1 {
             item("info", "Projection", file.into(), projection, "projection");
         }
+        if layout.annotation > 0 {
+            item("info", "Annotation set aside", file.into(), format!("{} on dimension or text layers, or in groups with no closed outline (such as dimensions drawn as plain lines), are not part of the part.", plural(layout.annotation, "line or curve")), "annotation");
+        }
         if layout.loose > 0 {
             item("info", "Centre lines set aside", file.into(), format!("{} of centre lines belong to no view.", plural(layout.loose, "group")), "loose-centre-lines");
         }
@@ -194,6 +202,7 @@ impl Report {
                     Kind::Hole { diameter } => ("Hole", format!("{} diameter", self.size(&[diameter]))),
                     Kind::Pocket { width, length } => ("Pocket", format!("{} pocket", self.size(&[width, length]))),
                     Kind::Cutout { width, length } => ("Cutout", format!("cutout in a {} box", self.size(&[width, length]))),
+                    Kind::Countersink { diameter, angle } => ("Countersink", format!("{} countersink, {}°", self.size(&[diameter]), round(angle))),
                 };
                 let n = counts.entry(what).or_insert(0);
                 *n += 1;
@@ -209,7 +218,7 @@ impl Report {
         }
         if !built.placed.is_empty() {
             let linked = if built.linked > 0 {
-                format!(" {} more take their size from them, so changing one changes the part everywhere it shows.", plural(built.linked, "extrude or view"))
+                format!(" {} follow them (extrudes, and the same size on other views), so changing one changes the part everywhere it shows.", plural(built.linked, "other size"))
             } else {
                 String::new()
             };

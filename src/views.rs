@@ -85,6 +85,9 @@ pub struct Layout {
     pub source: Source,
     /// Groups of nothing but centre lines that belong to no view.
     pub loose: usize,
+    /// Entities set aside as annotation: on a dimension or text layer, or in a group with no
+    /// closed outline, such as a dimension exploded into plain lines.
+    pub annotation: usize,
 }
 
 /// One group of touching entities.
@@ -102,17 +105,19 @@ impl Group {
 }
 
 pub fn find(drawing: &Drawing, setting: Option<Projection>) -> Layout {
+    let mut annotation = drawing.entities.iter().filter(|e| annotation_layer(&e.layer) && !geom::segments(&e.shape).is_empty()).count();
     let pieces: Vec<(usize, Vec<Segment>, bool)> = drawing
         .entities
         .iter()
         .enumerate()
+        .filter(|(_, e)| !annotation_layer(&e.layer))
         .filter_map(|(i, e)| {
             let segs = geom::segments(&e.shape);
             let axis = matches!(e.style, Style::Centre | Style::Phantom);
             (!segs.is_empty()).then_some((i, segs, axis))
         })
         .collect();
-    let empty = Layout { views: Vec::new(), border: Vec::new(), projection: Projection::First, source: Source::Assumed, loose: 0 };
+    let empty = Layout { views: Vec::new(), border: Vec::new(), projection: Projection::First, source: Source::Assumed, loose: 0, annotation: 0 };
     let Some(all) = pieces.iter().filter_map(|(_, s, _)| geom::extent_of(s)).reduce(geom::union) else {
         return empty;
     };
@@ -169,6 +174,14 @@ pub fn find(drawing: &Drawing, setting: Option<Projection>) -> Layout {
     for view in &mut views {
         view.entities.sort_unstable();
     }
+    // A view has a closed outline; a group without one is annotation drawn as plain lines.
+    views.retain(|v| {
+        let closed = has_loop(drawing, &v.entities, tol);
+        if !closed {
+            annotation += v.entities.len();
+        }
+        closed
+    });
 
     // 4 and 5.
     let (projection, source) = match setting {
@@ -178,9 +191,63 @@ pub fn find(drawing: &Drawing, setting: Option<Projection>) -> Layout {
             None => (Projection::First, Source::Assumed),
         },
     };
-    let mut layout = Layout { views, border, projection, source, loose };
+    let mut layout = Layout { views, border, projection, source, loose, annotation };
     name_views(&mut layout, tol);
     layout
+}
+
+/// Whether a layer's name says it holds dimensions, text or other annotation.
+fn annotation_layer(name: &str) -> bool {
+    let n = name.to_ascii_uppercase();
+    n.contains("DIM") || n.contains("ANNO") || n.contains("HATCH") || n.contains("NOTE") || n == "TEXT" || n.contains("LEADER")
+}
+
+/// Whether the visible edges among `entities` close up somewhere: some run of them makes a loop.
+fn has_loop(drawing: &Drawing, entities: &[usize], tol: f64) -> bool {
+    let key = |p: [f64; 2]| ((p[0] / tol).round() as i64, (p[1] / tol).round() as i64);
+    let mut ends: HashMap<(i64, i64), usize> = HashMap::new();
+    for &i in entities {
+        let e = &drawing.entities[i];
+        if matches!(e.style, Style::Centre | Style::Phantom) {
+            continue;
+        }
+        for seg in geom::segments(&e.shape) {
+            if key(seg[0]) == key(seg[1]) {
+                continue;
+            }
+            let n = ends.len();
+            ends.entry(key(seg[0])).or_insert(n);
+            let n = ends.len();
+            ends.entry(key(seg[1])).or_insert(n);
+        }
+    }
+    // An edge joining two ends already connected closes a loop. Edges that cross without sharing
+    // an end stay apart, as loose dimension lines do.
+    let mut parent: Vec<usize> = (0..ends.len()).collect();
+    fn root(p: &mut [usize], mut i: usize) -> usize {
+        while p[i] != i {
+            p[i] = p[p[i]];
+            i = p[i];
+        }
+        i
+    }
+    for &i in entities {
+        let e = &drawing.entities[i];
+        if matches!(e.style, Style::Centre | Style::Phantom) {
+            continue;
+        }
+        for seg in geom::segments(&e.shape) {
+            if key(seg[0]) == key(seg[1]) {
+                continue;
+            }
+            let (a, b) = (root(&mut parent, ends[&key(seg[0])]), root(&mut parent, ends[&key(seg[1])]));
+            if a == b {
+                return true; // this edge closes a loop
+            }
+            parent[a] = b;
+        }
+    }
+    false
 }
 
 /// Groups entities whose segments touch, using a grid so a large drawing is not every entity

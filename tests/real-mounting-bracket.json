@@ -1,0 +1,13 @@
+{
+  "entry": "drawing",
+  "description": "An L bracket in loose lines and arcs, first-angle from the layout, its title block an inserted block and its hole dimension typed as \"2X %%c8 THRU\".",
+  "file": "drawings/real/mounting-bracket.dxf",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 28762.832
+      }
+    }
+  }
+}

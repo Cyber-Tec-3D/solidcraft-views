@@ -1,0 +1,13 @@
+{
+  "entry": "drawing",
+  "description": "A block with a chamfer, a counterbored hole and a countersunk hole: the countersink is a 45 degree cone on its hole.",
+  "file": "drawings/real/countersunk-block.dxf",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 46218.894
+      }
+    }
+  }
+}

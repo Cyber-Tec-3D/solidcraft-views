@@ -143,8 +143,8 @@ def block_with_pocket():
 
 
 def open_top_view():
-    """A 50 x 20 x 30 block whose top view is missing an edge, so no solid can be made from it.
-    The plugin should fall back to the sketches alone. Third-angle, no border."""
+    """A 50 x 20 x 30 block whose top view is missing an edge, so it does not close up and is not
+    taken for a view: the import gives the front view as a sketch. Third-angle, no border."""
     doc, msp = new_drawing()
     rect(msp, 0, 0, 50, 20)
     msp.add_lwpolyline([(0, 30), (0, 60), (50, 60), (50, 30)], dxfattribs={"layer": "OUTLINE"})

@@ -1,0 +1,13 @@
+{
+  "entry": "drawing",
+  "description": "A flange plate in inches with a bore and four holes on a bolt circle, typed dimension texts (\"4X %%c.375 THRU\") and an angular dimension, which is not placed.",
+  "file": "drawings/real/flange-plate-inch.dxf",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 112997.554
+      }
+    }
+  }
+}

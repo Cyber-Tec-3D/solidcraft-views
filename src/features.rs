@@ -37,6 +37,8 @@ pub enum Kind {
     Pocket { width: f64, length: f64 },
     /// Any other closed shape, by the size of its box.
     Cutout { width: f64, length: f64 },
+    /// A cone into the part around a hole: its widest diameter and included angle in degrees.
+    Countersink { diameter: f64, angle: f64 },
 }
 
 #[derive(Clone, Debug)]
@@ -51,6 +53,11 @@ pub struct Cut {
     pub depth: [f64; 2],
     /// Whether it runs right through the part.
     pub through: bool,
+    /// The draft angle of its sides in degrees: positive widens along the line of sight.
+    pub taper: f64,
+    /// The loops drawn inside this one (a counterbore's hole inside it): the cut takes the
+    /// regions inside them too, so it is the whole shape, not a ring.
+    pub inner: Vec<Vec<usize>>,
 }
 
 pub struct Found {
@@ -93,7 +100,8 @@ pub fn find(drawing: &Drawing, layout: &Layout) -> Found {
     let mut unsure = 0;
     for view in &used {
         let Some((shown, along)) = axes(view.role) else { continue };
-        for (entities, kind, extent) in loops(drawing, view, tol) {
+        let found = loops(drawing, view, tol);
+        for (entities, kind, extent) in found.iter().cloned() {
             // The loop's range on each axis the view shows.
             let [a, b] = [world(view, extent[0]), world(view, extent[1])];
             let ranges = [[a[0].min(b[0]), a[0].max(b[0])], [a[1].min(b[1]), a[1].max(b[1])]];
@@ -137,11 +145,30 @@ pub fn find(drawing: &Drawing, layout: &Layout) -> Found {
             } else {
                 None
             };
+            // A circle with nothing at its sides: a countersink if hidden lines slope from its
+            // sides to a smaller circle inside it; a hole through only if no other hidden line
+            // falls within its width, which would mean something not understood.
+            let depth = match depth {
+                Some([0.0, d]) if spans.is_empty() && d == depth_size => {
+                    if let Some((cut, ids)) = countersink(drawing, view, &used, &found, &entities, &kind, extent, tol) {
+                        explained.extend(ids);
+                        cuts.push(cut);
+                        continue;
+                    }
+                    if hidden_within(drawing, view, &used, ranges, tol) {
+                        unsure += 1;
+                        continue;
+                    }
+                    Some([0.0, d])
+                }
+                other => other,
+            };
             match depth {
                 Some(depth) if depth[1] - depth[0] > tol => {
                     explained.extend(hidden_used);
                     let through = depth[0] <= tol && depth[1] >= depth_size - tol;
-                    cuts.push(Cut { role: view.role, entities, kind, depth, through });
+                    let inner = inside(&found, extent, tol);
+                    cuts.push(Cut { role: view.role, entities, kind, depth, through, taper: 0.0, inner });
                 }
                 _ if !standing => unsure += 1,
                 _ => {}
@@ -157,6 +184,111 @@ pub fn find(drawing: &Drawing, layout: &Layout) -> Found {
         .filter(|&&i| drawing.entities[i].style == Style::Hidden)
         .count();
     Found { cuts, unused_hidden: hidden_total.saturating_sub(explained.len()), unsure }
+}
+
+/// Whether another view has a hidden line within `ranges` (the loop's ranges on the axes `view`
+/// shows), on an axis it shares.
+fn hidden_within(drawing: &Drawing, view: &View, used: &[&View], ranges: [[f64; 2]; 2], tol: f64) -> bool {
+    let Some((shown, _)) = axes(view.role) else { return false };
+    used.iter().filter(|o| o.role != view.role).any(|other| {
+        let Some((other_shown, _)) = axes(other.role) else { return false };
+        shown.iter().enumerate().any(|(k, ax)| {
+            let Some(side) = other_shown.iter().position(|x| x == ax) else { return false };
+            other.entities.iter().any(|&i| {
+                drawing.entities[i].style == Style::Hidden
+                    && geom::segments(&drawing.entities[i].shape).iter().flatten().any(|&p| {
+                        let w = world(other, p);
+                        w[side] > ranges[k][0] + tol && w[side] < ranges[k][1] - tol
+                    })
+            })
+        })
+    })
+}
+
+/// A countersink: the circle `outer` with a smaller circle at its centre, and in another view two
+/// hidden lines sloping from the outer circle's sides to the inner one's. The cut starts at the
+/// narrow end, from the circle there, and its sides draft out to the wide end.
+#[allow(clippy::too_many_arguments)]
+fn countersink(
+    drawing: &Drawing,
+    view: &View,
+    used: &[&View],
+    found: &[(Vec<usize>, Kind, Extent)],
+    entities: &[usize],
+    kind: &Kind,
+    extent: Extent,
+    tol: f64,
+) -> Option<(Cut, Vec<usize>)> {
+    let Kind::Hole { diameter: outer } = kind else { return None };
+    let (shown, along) = axes(view.role)?;
+    let centre = [(extent[0][0] + extent[1][0]) / 2.0, (extent[0][1] + extent[1][1]) / 2.0];
+    let (inner_entities, inner) = found.iter().find_map(|(e, k, x)| match k {
+        Kind::Hole { diameter } if diameter < outer && {
+            let c = [(x[0][0] + x[1][0]) / 2.0, (x[0][1] + x[1][1]) / 2.0];
+            (c[0] - centre[0]).abs() < tol && (c[1] - centre[1]).abs() < tol
+        } => Some((e.clone(), *diameter)),
+        _ => None,
+    })?;
+    let wc = world(view, centre);
+    let (r_out, r_in) = (outer / 2.0, inner / 2.0);
+    for other in used.iter().filter(|o| o.role != view.role) {
+        let Some((other_shown, _)) = axes(other.role) else { continue };
+        let Some(d) = other_shown.iter().position(|&x| x == along) else { continue };
+        let Some((k, side)) = shown.iter().enumerate().find_map(|(k, ax)| other_shown.iter().position(|x| x == ax).map(|side| (k, side))) else {
+            continue;
+        };
+        // Each side: a hidden line from the outer edge to the inner one, at the depths it gives.
+        let mut ends = Vec::new();
+        let mut ids = Vec::new();
+        for (out_at, in_at) in [(wc[k] - r_out, wc[k] - r_in), (wc[k] + r_out, wc[k] + r_in)] {
+            let hit = other.entities.iter().find_map(|&i| {
+                if drawing.entities[i].style != Style::Hidden {
+                    return None;
+                }
+                straight(&drawing.entities[i].shape).into_iter().find_map(|seg| {
+                    let (p, q) = (world(other, seg[0]), world(other, seg[1]));
+                    let (p, q) = if (p[side] - out_at).abs() <= tol { (p, q) } else { (q, p) };
+                    ((p[side] - out_at).abs() <= tol && (q[side] - in_at).abs() <= tol && (p[d] - q[d]).abs() > tol)
+                        .then_some((i, p[d], q[d]))
+                })
+            });
+            let (i, wide, narrow) = hit?;
+            ends.push((wide, narrow));
+            ids.push(i);
+        }
+        let (wide, narrow) = ends[0];
+        if (ends[1].0 - wide).abs() > tol || (ends[1].1 - narrow).abs() > tol {
+            continue;
+        }
+        let half = ((r_out - r_in) / (wide - narrow).abs()).atan().to_degrees();
+        // Cut from the narrow end towards the wide one: from the inner circle widening if the
+        // wide end is further along the line of sight, else from the outer circle narrowing.
+        let (entities, taper) = if wide > narrow { (inner_entities, half) } else { (entities.to_vec(), -half) };
+        let start = if wide > narrow { inner } else { *outer };
+        let start_extent = [[centre[0] - start / 2.0, centre[1] - start / 2.0], [centre[0] + start / 2.0, centre[1] + start / 2.0]];
+        let cut = Cut {
+            inner: inside(found, start_extent, tol),
+            role: view.role,
+            entities,
+            kind: Kind::Countersink { diameter: *outer, angle: 2.0 * half },
+            depth: [wide.min(narrow), wide.max(narrow)],
+            through: false,
+            taper,
+        };
+        return Some((cut, ids));
+    }
+    None
+}
+
+/// The loops among `found` lying inside the box `extent`, not touching it.
+fn inside(found: &[(Vec<usize>, Kind, Extent)], extent: Extent, tol: f64) -> Vec<Vec<usize>> {
+    found
+        .iter()
+        .filter(|(_, _, e)| {
+            e[0][0] > extent[0][0] + tol && e[0][1] > extent[0][1] + tol && e[1][0] < extent[1][0] - tol && e[1][1] < extent[1][1] - tol
+        })
+        .map(|(entities, _, _)| entities.clone())
+        .collect()
 }
 
 /// What a view shows at the two sides of a loop: straight lines along the line of sight at
@@ -369,6 +501,27 @@ mod tests {
                 (Kind::Pocket { width: 20.0, length: 20.0 }, [15.0, 20.0], false),
             ]
         );
+        assert_eq!(f.unused_hidden, 0);
+    }
+
+    fn real(name: &str) -> Found {
+        let path = format!("{}/tests/drawings/real/{name}", env!("CARGO_MANIFEST_DIR"));
+        let d = dxf::read(&std::fs::read(path).unwrap()).unwrap();
+        find(&d, &views::find(&d, None))
+    }
+
+    #[test]
+    fn a_counterbore_is_two_cuts_and_a_countersink_a_cone_on_its_hole() {
+        let f = real("countersunk-block.dxf");
+        let mut cuts: Vec<(Kind, [f64; 2], f64)> = f.cuts.iter().map(|c| (c.kind.clone(), c.depth, c.taper)).collect();
+        cuts.sort_by(|a, b| format!("{:?}", a.0).cmp(&format!("{:?}", b.0)));
+        assert_eq!(cuts.len(), 4, "{cuts:?}");
+        assert!(cuts.contains(&(Kind::Hole { diameter: 11.0 }, [16.0, 20.0], 0.0)));
+        assert!(cuts.contains(&(Kind::Hole { diameter: 6.0 }, [0.0, 16.0], 0.0)));
+        assert!(cuts.contains(&(Kind::Hole { diameter: 6.0 }, [0.0, 17.0], 0.0)));
+        let csk = cuts.iter().find(|c| matches!(c.0, Kind::Countersink { .. })).unwrap();
+        assert_eq!(csk.1, [17.0, 20.0]);
+        assert!((csk.2 - 45.0).abs() < 1e-9);
         assert_eq!(f.unused_hidden, 0);
     }
 
