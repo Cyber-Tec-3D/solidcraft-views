@@ -129,3 +129,42 @@ fn invalid(field: &str, reason: impl ToString) -> PluginError {
 
 export!(Importer);
 
+
+/// For developers: prints the import report for every test drawing, and writes each design to
+/// target/designs/ so `solidcraft-cli eval` can measure it.
+/// Run with `cargo test print_reports -- --ignored --nocapture`.
+#[cfg(test)]
+mod print_reports {
+    use super::*;
+
+    #[test]
+    #[ignore]
+    fn print_reports() {
+        let root = env!("CARGO_MANIFEST_DIR");
+        let out = format!("{root}/target/designs");
+        std::fs::create_dir_all(&out).unwrap();
+        for dir in ["tests/drawings", "tests/drawings/real"] {
+            let mut names: Vec<String> = std::fs::read_dir(format!("{root}/{dir}"))
+                .unwrap()
+                .filter_map(|e| e.ok()?.file_name().into_string().ok())
+                .filter(|n| n.ends_with(".dxf"))
+                .collect();
+            names.sort();
+            for name in names {
+                let drawing = dxf::read(&std::fs::read(format!("{root}/{dir}/{name}")).unwrap()).unwrap();
+                let layout = views::find(&drawing, None);
+                let found = features::find(&drawing, &layout);
+                let scale = drawing.units.to_mm().unwrap_or(1.0);
+                let stem = name.trim_end_matches(".dxf");
+                let built = design::build(stem, &drawing, &layout, scale, true, &found.cuts);
+                std::fs::write(format!("{out}/{stem}.json"), built.design.to_string()).unwrap();
+                let r = report::report(&drawing).loss_report(&name, &drawing, &layout, &built, &found, None, None);
+                println!("=== {dir}/{name}\n{}", r["summary"].as_str().unwrap());
+                for item in r["items"].as_array().unwrap() {
+                    let s = |k: &str| item[k].as_str().unwrap_or("").to_string();
+                    println!("  [{}] {}: {} - {}", s("severity"), s("title"), s("subject"), s("message"));
+                }
+            }
+        }
+    }
+}

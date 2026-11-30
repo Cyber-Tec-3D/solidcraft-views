@@ -113,7 +113,8 @@ impl Report {
         };
         let holes = found.cuts.iter().filter(|c| matches!(c.kind, Kind::Hole { .. })).count();
         let sinks = found.cuts.iter().filter(|c| matches!(c.kind, Kind::Countersink { .. })).count();
-        let pockets = found.cuts.len() - holes - sinks;
+        let pockets = found.cuts.iter().filter(|c| matches!(c.kind, Kind::Pocket { .. })).count();
+        let cutouts = found.cuts.iter().filter(|c| matches!(c.kind, Kind::Cutout { .. })).count();
         let mut cut = Vec::new();
         if holes > 0 {
             cut.push(plural(holes, "hole"));
@@ -123,6 +124,9 @@ impl Report {
         }
         if pockets > 0 {
             cut.push(plural(pockets, "pocket"));
+        }
+        if cutouts > 0 {
+            cut.push(plural(cutouts, "cutout"));
         }
         let mut done = Vec::new();
         if built.cuts > 0 {
@@ -166,7 +170,20 @@ impl Report {
             let size = self.size(&[geom::width(v.extent), geom::height(v.extent)]);
             item("dropped", "Views not used", format!("view {} ({size})", k + 1), "It does not line up with the front view. Sections, details and pictorial views are not used yet.".into(), "view-not-used");
         }
-        for (name, count) in &self.skipped {
+        // Kinds of entity that are only ever annotation or construction aids are set aside
+        // quietly; anything else not read might have been part of the part.
+        let quiet = |name: &str| {
+            matches!(
+                name,
+                "SOLID" | "HATCH" | "LEADER" | "MULTILEADER" | "MLEADER" | "TOLERANCE" | "ATTDEF" | "ATTRIB" | "POINT"
+                    | "VIEWPORT" | "WIPEOUT" | "IMAGE" | "ARC_DIMENSION" | "ACAD_TABLE" | "TABLE" | "XLINE" | "RAY" | "OLE2FRAME"
+            )
+        };
+        let aside: Vec<String> = self.skipped.iter().filter(|(n, _)| quiet(n)).map(|(n, c)| format!("{c} {n}")).collect();
+        if !aside.is_empty() {
+            item("info", "Annotation set aside", file.into(), format!("Not part of the part: {}.", aside.join(", ")), "annotation-entities");
+        }
+        for (name, count) in self.skipped.iter().filter(|(n, _)| !quiet(n)) {
             let things = if *count == 1 { "1 entity".to_string() } else { format!("{count} entities") };
             item("dropped", "Drawing entities not read", name.clone(), format!("{things} of this kind not read."), "entity-not-read");
         }
@@ -187,7 +204,8 @@ impl Report {
             item("info", "Projection", file.into(), projection, "projection");
         }
         if layout.annotation > 0 {
-            item("info", "Annotation set aside", file.into(), format!("{} on dimension or text layers, or in groups with no closed outline (such as dimensions drawn as plain lines), are not part of the part.", plural(layout.annotation, "line or curve")), "annotation");
+            let (what, verb) = if layout.annotation == 1 { ("1 line or curve", "is") } else { (&*format!("{} lines and curves", layout.annotation), "are") };
+            item("info", "Annotation set aside", file.into(), format!("{what} on dimension or text layers, or in groups with no closed outline (such as dimensions drawn as plain lines), {verb} not part of the part."), "annotation");
         }
         if layout.loose > 0 {
             item("info", "Centre lines set aside", file.into(), format!("{} of centre lines belong to no view.", plural(layout.loose, "group")), "loose-centre-lines");
@@ -214,7 +232,8 @@ impl Report {
             item("info", "Shapes not cut", file.into(), format!("{} inside the views have nothing in the other views showing how deep they go, so they were not cut.", plural(found.unsure, "closed shape")), "cut-unsure");
         }
         if built.solid && found.unused_hidden > 0 {
-            item("info", "Hidden lines not used", file.into(), format!("{} show edges behind the part, or features not recognised yet. They are in the sketches as construction lines.", plural(found.unused_hidden, "hidden line")), "hidden-not-used");
+            let verb = if found.unused_hidden == 1 { "shows an edge" } else { "show edges" };
+            item("info", "Hidden lines not used", file.into(), format!("{} {verb} behind the part, or features not recognised yet. They are in the sketches as construction lines.", plural(found.unused_hidden, "hidden line")), "hidden-not-used");
         }
         if !built.placed.is_empty() {
             let linked = if built.linked > 0 {
@@ -342,7 +361,7 @@ mod tests {
 
     #[test]
     fn entities_not_read_are_counted_by_kind() {
-        let d = dxf::read(b"0\nSECTION\n2\nENTITIES\n0\nSPLINE\n8\n0\n0\nSPLINE\n8\n0\n0\nENDSEC\n0\nEOF\n").unwrap();
-        assert_eq!(report(&d).skipped.get("SPLINE"), Some(&2));
+        let d = dxf::read(b"0\nSECTION\n2\nENTITIES\n0\n3DFACE\n8\n0\n0\n3DFACE\n8\n0\n0\nENDSEC\n0\nEOF\n").unwrap();
+        assert_eq!(report(&d).skipped.get("3DFACE"), Some(&2));
     }
 }

@@ -134,7 +134,8 @@ The test drawings are made by `tools/make_test_drawings.py` and
 `tests/drawings/real/`, copy what CAD programs actually save: rectangles as four loose lines,
 fillets as separate arcs, a title block inserted as a block, an inch drawing, an AutoCAD R12 file
 with no units, typed dimension texts, dimensions exploded into plain lines, and a countersink and
-counterbore. Their tests check the volume against the true part, worked out from its dimensions.
+counterbore, and views and holes drawn as blocks inserted turned and mirrored. Their tests check
+the volume against the true part, worked out from its dimensions.
 The tidy ones:
 
 | Drawing | What it is |

@@ -317,6 +317,42 @@ def cover_plate():
     return doc
 
 
+def blocks_and_curves():
+    """Geometry inside blocks, as some programs save every view: a 90 x 60 x 8 plate, third-angle
+    as its note says. The top view's outline is a block inserted at its corner; the three 6 mm
+    holes are one block (a circle and its centre lines) inserted three times, once turned 90
+    degrees and once mirrored; the front view is a block inserted mirrored, so its lines come in
+    right to left. There is an elliptical hole 20 x 10 (an ELLIPSE, read as a 64-sided polygon),
+    and the top view's corner fillet arc is saved facing down (extrusion 0, 0, -1), as AutoCAD
+    leaves an arc it has mirrored. Volume: the plate less the corner, the holes and the ellipse
+    (the ellipse as its 64-sided polygon)."""
+    doc, msp = setup(layers=[("PART", "CONTINUOUS", 7), ("HID", "HIDDEN", 1), ("CL", "CENTER", 3)])
+    # The top view's outline, its lower-left corner at the block's base. Its top-right corner
+    # is rounded R6; the arc is saved facing down, so its centre's x is written negated and its
+    # angles mirrored (90..180 for an arc that really runs 0..90).
+    top = doc.blocks.new("TOP_OUTLINE")
+    top.add_line((0, 0), (90, 0)); top.add_line((90, 0), (90, 54)); top.add_line((84, 60), (0, 60)); top.add_line((0, 60), (0, 0))
+    top.add_arc((-84, 54), 6, 90, 180, dxfattribs={"extrusion": (0, 0, -1)})
+    msp.add_blockref("TOP_OUTLINE", (0, 30), dxfattribs={"layer": "PART"})
+    hole = doc.blocks.new("HOLE6")
+    hole.add_circle((0, 0), 3)
+    hole.add_line((-5, 0), (5, 0), dxfattribs={"layer": "CL"})
+    hole.add_line((0, -5), (0, 5), dxfattribs={"layer": "CL"})
+    msp.add_blockref("HOLE6", (15, 45), dxfattribs={"layer": "PART"})
+    msp.add_blockref("HOLE6", (15, 75), dxfattribs={"layer": "PART", "rotation": 90})
+    msp.add_blockref("HOLE6", (75, 45), dxfattribs={"layer": "PART", "xscale": -1})
+    msp.add_ellipse((55, 70), major_axis=(10, 0), ratio=0.5, dxfattribs={"layer": "PART"})
+    # The front view, drawn in its block from x = 0 to -90 and inserted mirrored, so it lands at
+    # 0 to 90. Hidden lines for the holes and the ellipse.
+    front = doc.blocks.new("FRONT")
+    front.add_lwpolyline([(0, 0), (-90, 0), (-90, 8), (0, 8)], close=True)
+    for x in (12, 18, 72, 78, 45, 65):
+        front.add_line((-x, 0), (-x, 8), dxfattribs={"layer": "HID"})
+    msp.add_blockref("FRONT", (0, 0), dxfattribs={"layer": "PART", "xscale": -1})
+    msp.add_text("THIRD ANGLE PROJECTION", height=3, dxfattribs={"layer": "PART"}).set_placement((0, -20))
+    return doc
+
+
 DRAWINGS = {
     "mounting-bracket": mounting_bracket,
     "flange-plate-inch": flange_plate_inch,
@@ -324,6 +360,7 @@ DRAWINGS = {
     "countersunk-block": countersunk_block,
     "exploded-dimensions": exploded_dimensions,
     "cover-plate": cover_plate,
+    "blocks-and-curves": blocks_and_curves,
 }
 
 

@@ -337,21 +337,123 @@ pub fn read(bytes: &[u8]) -> Result<Drawing, ReadError> {
         }
     }
 
+    // Blocks by name: their base point and their entities, for INSERT to place.
+    let mut blocks: HashMap<String, (Point, &[Record])> = HashMap::new();
+    if let Some(records) = sections.get("BLOCKS") {
+        let mut i = 0;
+        while i < records.len() {
+            if records[i].kind == "BLOCK" {
+                let name = records[i].text(2).unwrap_or("").to_string();
+                let base = records[i].point(10).unwrap_or([0.0, 0.0]);
+                let start = i + 1;
+                let mut end = start;
+                while end < records.len() && records[end].kind != "ENDBLK" {
+                    end += 1;
+                }
+                blocks.insert(name, (base, &records[start..end]));
+                i = end;
+            }
+            i += 1;
+        }
+    }
+
     let mut entities = Vec::new();
     if let Some(records) = sections.get("ENTITIES") {
+        let place = Place { m: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], layer: None, linetype: None };
+        let mut reader = Reader { layers: &layers, blocks: &blocks, out: &mut entities, budget: 1_000_000 };
+        reader.read(records, &place, 0, true);
+    }
+
+    Ok(Drawing { units, layers, entities })
+}
+
+/// Where the entities being read go: an affine map onto the drawing (from the inserts they are
+/// in), and what an entity on layer 0 or drawn "by block" takes from its insert.
+struct Place {
+    /// x' = m[0][0] x + m[0][1] y + m[0][2]; y' = m[1][0] x + m[1][1] y + m[1][2].
+    m: [[f64; 3]; 2],
+    layer: Option<String>,
+    linetype: Option<String>,
+}
+
+impl Place {
+    fn at(&self, p: Point) -> Point {
+        let m = &self.m;
+        [m[0][0] * p[0] + m[0][1] * p[1] + m[0][2], m[1][0] * p[0] + m[1][1] * p[1] + m[1][2]]
+    }
+
+    /// A direction (no move).
+    fn turn(&self, v: Point) -> Point {
+        let m = &self.m;
+        [m[0][0] * v[0] + m[0][1] * v[1], m[1][0] * v[0] + m[1][1] * v[1]]
+    }
+
+    fn mirrors(&self) -> bool {
+        self.m[0][0] * self.m[1][1] - self.m[0][1] * self.m[1][0] < 0.0
+    }
+
+    /// How much lengths grow (the mean of the two axes' scales).
+    fn scale(&self) -> f64 {
+        (self.m[0][0] * self.m[1][1] - self.m[0][1] * self.m[1][0]).abs().sqrt()
+    }
+
+    fn then(&self, inner: [[f64; 3]; 2]) -> [[f64; 3]; 2] {
+        let a = &self.m;
+        let b = &inner;
+        [
+            [a[0][0] * b[0][0] + a[0][1] * b[1][0], a[0][0] * b[0][1] + a[0][1] * b[1][1], a[0][0] * b[0][2] + a[0][1] * b[1][2] + a[0][2]],
+            [a[1][0] * b[0][0] + a[1][1] * b[1][0], a[1][0] * b[0][1] + a[1][1] * b[1][1], a[1][0] * b[0][2] + a[1][1] * b[1][2] + a[1][2]],
+        ]
+    }
+}
+
+struct Reader<'a, 'b> {
+    layers: &'a HashMap<String, Layer>,
+    blocks: &'a HashMap<String, (Point, &'b [Record<'b>])>,
+    out: &'a mut Vec<Entity>,
+    /// Entities left to read: a block inserted in a big array, or inside itself, stops here.
+    budget: usize,
+}
+
+impl Reader<'_, '_> {
+    fn read(&mut self, records: &[Record], place: &Place, depth: usize, model: bool) {
         let mut i = 0;
         while i < records.len() {
             let record = &records[i];
             i += 1;
-            // Paper-space entities (code 67 = 1) belong to a layout, not the drawing itself.
-            if record.integer(67) == Some(1) {
-                continue;
+            if self.budget == 0 {
+                return;
             }
-            let layer = record.text(8).unwrap_or("0").to_string();
-            if layers.get(&layer).is_some_and(|l: &Layer| !l.shown) {
+            self.budget -= 1;
+            // Paper-space entities (code 67 = 1) belong to a layout, not the drawing itself.
+            if model && record.integer(67) == Some(1) {
                 if record.kind == "POLYLINE" {
                     skip_vertices(records, &mut i);
                 }
+                continue;
+            }
+            // Layer 0 inside a block takes the insert's layer, as CAD programs draw it.
+            let own = record.text(8).unwrap_or("0");
+            let layer = match (&place.layer, own) {
+                (Some(l), "0") => l.clone(),
+                _ => own.to_string(),
+            };
+            if self.layers.get(&layer).is_some_and(|l| !l.shown) {
+                if record.kind == "POLYLINE" {
+                    skip_vertices(records, &mut i);
+                }
+                continue;
+            }
+            // Entities drawn in their own plane facing down (extrusion 0, 0, -1, as AutoCAD
+            // leaves them after a mirror) have their x the other way round.
+            let flipped = record.number(230).is_some_and(|z| z < 0.0) && matches!(record.kind, "CIRCLE" | "ARC" | "LWPOLYLINE" | "POLYLINE" | "INSERT" | "ELLIPSE");
+            let local = if flipped {
+                Place { m: place.then([[-1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]), layer: place.layer.clone(), linetype: place.linetype.clone() }
+            } else {
+                Place { m: place.m, layer: place.layer.clone(), linetype: place.linetype.clone() }
+            };
+            if record.kind == "INSERT" {
+                self.insert(record, &local, &layer, depth);
                 continue;
             }
             let shape = match record.kind {
@@ -364,28 +466,182 @@ pub fn read(bytes: &[u8]) -> Result<Drawing, ReadError> {
                     _ => Shape::Other("CIRCLE without its centre or radius".into()),
                 },
                 "ARC" => match (record.point(10), record.number(40), record.number(50), record.number(51)) {
-                    (Some(centre), Some(radius), Some(start), Some(end)) => {
-                        Shape::Arc { centre, radius, start, end }
-                    }
+                    (Some(centre), Some(radius), Some(start), Some(end)) => Shape::Arc { centre, radius, start, end },
                     _ => Shape::Other("ARC without its centre, radius or angles".into()),
                 },
                 "LWPOLYLINE" => lwpolyline(record),
                 "POLYLINE" => polyline(record, records, &mut i),
+                "SPLINE" => spline(record),
+                "ELLIPSE" => ellipse(record),
                 "DIMENSION" => dimension(record),
-                "TEXT" | "MTEXT" => Shape::Text {
-                    at: record.point(10).unwrap_or([0.0, 0.0]),
-                    text: record.text(1).unwrap_or("").to_string(),
-                },
+                "TEXT" | "MTEXT" => Shape::Text { at: record.point(10).unwrap_or([0.0, 0.0]), text: record.text(1).unwrap_or("").to_string() },
                 // These belong to a POLYLINE; one on its own is stray.
                 "VERTEX" | "SEQEND" => continue,
                 other => Shape::Other(other.to_string()),
             };
-            let style = style_of(record, &layer, &layers);
-            entities.push(Entity { shape, layer, style });
+            let shape = moved(shape, &local);
+            // A linetype "by block" is the insert's.
+            let by_block = record.text(6).is_some_and(|t| t.eq_ignore_ascii_case("BYBLOCK"));
+            let style = match (&place.linetype, by_block) {
+                (Some(lt), true) => Style::from_linetype(lt),
+                _ => style_of(record, &layer, self.layers),
+            };
+            self.out.push(Entity { shape, layer, style });
         }
     }
 
-    Ok(Drawing { units, layers, entities })
+    /// An INSERT: its block's entities, placed where it says (scale, then turn, then move), and
+    /// in rows and columns when it is an array.
+    fn insert(&mut self, record: &Record, place: &Place, layer: &str, depth: usize) {
+        let name = record.text(2).unwrap_or("");
+        let Some(&(base, block)) = self.blocks.get(name) else {
+            self.out.push(Entity { shape: Shape::Other("INSERT of a missing block".into()), layer: layer.to_string(), style: Style::Solid });
+            return;
+        };
+        if depth >= 8 {
+            self.out.push(Entity { shape: Shape::Other("INSERT nested too deep".into()), layer: layer.to_string(), style: Style::Solid });
+            return;
+        }
+        let at = record.point(10).unwrap_or([0.0, 0.0]);
+        let (sx, sy) = (record.number(41).unwrap_or(1.0), record.number(42).unwrap_or(1.0));
+        let turn = record.number(50).unwrap_or(0.0).to_radians();
+        let (cols, rows) = (record.integer(70).unwrap_or(1).clamp(1, 100), record.integer(71).unwrap_or(1).clamp(1, 100));
+        let (dx, dy) = (record.number(44).unwrap_or(0.0), record.number(45).unwrap_or(0.0));
+        let linetype = record.text(6).filter(|t| !t.eq_ignore_ascii_case("BYLAYER")).map(str::to_string).or_else(|| self.layers.get(layer).map(|l| l.linetype.clone()));
+        let (c, s) = (turn.cos(), turn.sin());
+        for row in 0..rows {
+            for col in 0..cols {
+                // The array's step is along the insert's own turned axes.
+                let off = [col as f64 * dx, row as f64 * dy];
+                let ox = at[0] + c * off[0] - s * off[1];
+                let oy = at[1] + s * off[0] + c * off[1];
+                let inner = [
+                    [c * sx, -s * sy, ox - (c * sx * base[0] - s * sy * base[1])],
+                    [s * sx, c * sy, oy - (s * sx * base[0] + c * sy * base[1])],
+                ];
+                let child = Place { m: place.then(inner), layer: Some(layer.to_string()), linetype: linetype.clone() };
+                self.read(block, &child, depth + 1, false);
+            }
+        }
+    }
+}
+
+/// A shape read in a block's or a flipped entity's own coordinates, put where `place` says.
+fn moved(shape: Shape, place: &Place) -> Shape {
+    if place.m == [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]] {
+        return shape;
+    }
+    let angle = |deg: f64| {
+        let v = place.turn([deg.to_radians().cos(), deg.to_radians().sin()]);
+        v[1].atan2(v[0]).to_degrees()
+    };
+    match shape {
+        Shape::Line { a, b } => Shape::Line { a: place.at(a), b: place.at(b) },
+        Shape::Circle { centre, radius } => Shape::Circle { centre: place.at(centre), radius: radius * place.scale() },
+        Shape::Arc { centre, radius, start, end } => {
+            // A mirror turns the arc the other way: it now runs from the old end to the old start.
+            let (s, e) = if place.mirrors() { (angle(end), angle(start)) } else { (angle(start), angle(end)) };
+            Shape::Arc { centre: place.at(centre), radius: radius * place.scale(), start: s, end: e }
+        }
+        Shape::Polyline { vertices, closed } => Shape::Polyline {
+            vertices: vertices.into_iter().map(|(p, b)| (place.at(p), if place.mirrors() { -b } else { b })).collect(),
+            closed,
+        },
+        Shape::Dimension { kind, value, text, at, from, to, angle: a } => Shape::Dimension {
+            kind,
+            value: value.map(|v| v * place.scale()),
+            text,
+            at: at.map(|p| place.at(p)),
+            from: from.map(|p| place.at(p)),
+            to: to.map(|p| place.at(p)),
+            angle: angle(a),
+        },
+        Shape::Text { at, text } => Shape::Text { at: place.at(at), text },
+        other => other,
+    }
+}
+
+/// A SPLINE as a polyline through points along it: its fit points when it has them, else points
+/// worked out from its control points and knots.
+fn spline(record: &Record) -> Shape {
+    let closed = record.integer(70).is_some_and(|f| f & 1 != 0);
+    let pairs = |xc: i32| -> Vec<Point> {
+        let xs: Vec<f64> = record.fields.iter().filter(|g| g.code == xc).filter_map(|g| g.value.parse().ok()).collect();
+        let ys: Vec<f64> = record.fields.iter().filter(|g| g.code == xc + 10).filter_map(|g| g.value.parse().ok()).collect();
+        xs.into_iter().zip(ys).map(|(x, y)| [x, y]).collect()
+    };
+    let control = pairs(10);
+    let knots: Vec<f64> = record.fields.iter().filter(|g| g.code == 40).filter_map(|g| g.value.parse().ok()).collect();
+    let weights: Vec<f64> = record.fields.iter().filter(|g| g.code == 41).filter_map(|g| g.value.parse().ok()).collect();
+    let degree = record.integer(71).unwrap_or(3).max(1) as usize;
+    let points = if control.len() > degree && knots.len() == control.len() + degree + 1 {
+        sample_bspline(&control, &knots, &weights, degree)
+    } else {
+        pairs(11)
+    };
+    if points.len() < 2 {
+        return Shape::Other("SPLINE without points".into());
+    }
+    Shape::Polyline { vertices: points.into_iter().map(|p| (p, 0.0)).collect(), closed }
+}
+
+/// Points along a (rational) B-spline, 16 to each knot span, by de Boor's algorithm.
+fn sample_bspline(control: &[Point], knots: &[f64], weights: &[f64], degree: usize) -> Vec<Point> {
+    let w = |i: usize| weights.get(i).copied().unwrap_or(1.0);
+    let (lo, hi) = (knots[degree], knots[control.len()]);
+    let mut out = Vec::new();
+    let spans = (degree..control.len()).filter(|&k| knots[k + 1] > knots[k]).count().max(1);
+    let steps = spans * 16;
+    for step in 0..=steps {
+        let t = lo + (hi - lo) * step as f64 / steps as f64;
+        let mut k = degree;
+        while k + 1 < control.len() && t >= knots[k + 1] {
+            k += 1;
+        }
+        let mut d: Vec<[f64; 3]> = (0..=degree).map(|j| {
+            let p = control[k - degree + j];
+            let wj = w(k - degree + j);
+            [p[0] * wj, p[1] * wj, wj]
+        }).collect();
+        for r in 1..=degree {
+            for j in (r..=degree).rev() {
+                let i = k - degree + j;
+                let den = knots[i + degree - r + 1] - knots[i];
+                let a = if den.abs() < 1e-12 { 0.0 } else { (t - knots[i]) / den };
+                for c in 0..3 {
+                    d[j][c] = (1.0 - a) * d[j - 1][c] + a * d[j][c];
+                }
+            }
+        }
+        let p = d[degree];
+        if p[2].abs() > 1e-12 {
+            out.push([p[0] / p[2], p[1] / p[2]]);
+        }
+    }
+    out
+}
+
+/// An ELLIPSE (or elliptical arc) as a polyline: 64 segments to the full turn.
+fn ellipse(record: &Record) -> Shape {
+    let (Some(c), Some(major), Some(ratio)) = (record.point(10), record.point(11), record.number(40)) else {
+        return Shape::Other("ELLIPSE without its centre or axes".into());
+    };
+    let minor = [-major[1] * ratio, major[0] * ratio];
+    let start = record.number(41).unwrap_or(0.0);
+    let mut end = record.number(42).unwrap_or(std::f64::consts::TAU);
+    if end <= start {
+        end += std::f64::consts::TAU;
+    }
+    let full = (end - start - std::f64::consts::TAU).abs() < 1e-9;
+    let steps = (((end - start) / std::f64::consts::TAU * 64.0).ceil() as usize).max(2);
+    let count = if full { steps } else { steps + 1 };
+    let vertices = (0..count)
+        .map(|k| {
+            let t = start + (end - start) * k as f64 / steps as f64;
+            ([c[0] + major[0] * t.cos() + minor[0] * t.sin(), c[1] + major[1] * t.cos() + minor[1] * t.sin()], 0.0)
+        })
+        .collect();
+    Shape::Polyline { vertices, closed: full }
 }
 
 /// The entity's own linetype, or its layer's when it is drawn "by layer".
@@ -555,6 +811,66 @@ mod tests {
         let Shape::Dimension { kind, value, .. } = d.entities[0].shape.clone() else { panic!() };
         assert_eq!(kind, DimensionKind::Linear);
         assert!((value.unwrap() - 40.0).abs() < 1e-9);
+    }
+
+    fn blocks(blocks: &str, entities: &str) -> Drawing {
+        let text = format!("0\nSECTION\n2\nBLOCKS\n{blocks}0\nENDSEC\n0\nSECTION\n2\nENTITIES\n{entities}0\nENDSEC\n0\nEOF\n");
+        read(text.as_bytes()).unwrap()
+    }
+
+    fn close(a: Point, b: Point) -> bool {
+        (a[0] - b[0]).abs() < 1e-9 && (a[1] - b[1]).abs() < 1e-9
+    }
+
+    #[test]
+    fn an_insert_places_its_block_scaled_turned_and_moved() {
+        // A block with its base at (1, 0): a line from the base to (3, 0), and a circle.
+        let block = "0\nBLOCK\n2\nB\n10\n1\n20\n0\n0\nLINE\n8\n0\n10\n1\n20\n0\n11\n3\n21\n0\n0\nCIRCLE\n8\n0\n10\n1\n20\n0\n40\n1\n0\nENDBLK\n";
+        // Inserted at (10, 10), twice the size, turned 90 degrees, on layer PART.
+        let d = blocks(block, "0\nINSERT\n8\nPART\n2\nB\n10\n10\n20\n10\n41\n2\n42\n2\n50\n90\n");
+        assert_eq!(d.entities.len(), 2);
+        let Shape::Line { a, b } = d.entities[0].shape.clone() else { panic!() };
+        assert!(close(a, [10.0, 10.0]) && close(b, [10.0, 14.0]), "{a:?} {b:?}");
+        assert_eq!(d.entities[0].layer, "PART"); // layer 0 in a block takes the insert's
+        let Shape::Circle { centre, radius } = d.entities[1].shape.clone() else { panic!() };
+        assert!(close(centre, [10.0, 10.0]) && (radius - 2.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_mirrored_insert_turns_its_arcs_the_other_way() {
+        // A quarter arc from 0 to 90 degrees about the origin, inserted mirrored in x.
+        let block = "0\nBLOCK\n2\nA\n10\n0\n20\n0\n0\nARC\n8\n0\n10\n0\n20\n0\n40\n5\n50\n0\n51\n90\n0\nENDBLK\n";
+        let d = blocks(block, "0\nINSERT\n8\n0\n2\nA\n10\n0\n20\n0\n41\n-1\n42\n1\n");
+        let Shape::Arc { start, end, .. } = d.entities[0].shape.clone() else { panic!() };
+        // Mirrored, it runs from (0, 5) round to (-5, 0): 90 to 180 degrees.
+        assert!((start - 90.0).abs() < 1e-9 && (end - 180.0).abs() < 1e-9, "{start} {end}");
+    }
+
+    #[test]
+    fn an_arc_facing_down_is_read_mirrored() {
+        // AutoCAD's mirror: extrusion (0, 0, -1), so x runs the other way. Centre x 10 is -10.
+        let d = read(dxf("0\nARC\n8\n0\n10\n10\n20\n0\n40\n5\n50\n0\n51\n90\n210\n0\n220\n0\n230\n-1\n").as_bytes()).unwrap();
+        let Shape::Arc { centre, start, end, .. } = d.entities[0].shape.clone() else { panic!() };
+        assert!(close(centre, [-10.0, 0.0]));
+        assert!((start - 90.0).abs() < 1e-9 && (end - 180.0).abs() < 1e-9, "{start} {end}");
+    }
+
+    #[test]
+    fn a_spline_and_an_ellipse_become_polylines_through_points_on_them() {
+        // A quadratic B-spline with control points (0,0), (5,10), (10,0): its middle is at (5,5).
+        let s = "0\nSPLINE\n8\n0\n70\n8\n71\n2\n72\n6\n73\n3\n40\n0\n40\n0\n40\n0\n40\n1\n40\n1\n40\n1\n\
+                 10\n0\n20\n0\n10\n5\n20\n10\n10\n10\n20\n0\n";
+        let d = read(dxf(s).as_bytes()).unwrap();
+        let Shape::Polyline { vertices, closed } = d.entities[0].shape.clone() else { panic!() };
+        assert!(!closed);
+        assert!(close(vertices[0].0, [0.0, 0.0]) && close(vertices.last().unwrap().0, [10.0, 0.0]));
+        assert!(vertices.iter().any(|v| close(v.0, [5.0, 5.0])), "{vertices:?}");
+        // A full ellipse 20 across and 10 tall, centred on (0, 0).
+        let e = "0\nELLIPSE\n8\n0\n10\n0\n20\n0\n11\n10\n21\n0\n40\n0.5\n41\n0\n42\n6.283185307179586\n";
+        let d = read(dxf(e).as_bytes()).unwrap();
+        let Shape::Polyline { vertices, closed } = d.entities[0].shape.clone() else { panic!() };
+        assert!(closed && vertices.len() == 64);
+        assert!(vertices.iter().any(|v| close(v.0, [0.0, 5.0])) && vertices.iter().any(|v| close(v.0, [-10.0, 0.0])));
     }
 
     #[test]

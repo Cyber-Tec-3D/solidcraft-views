@@ -1,0 +1,18 @@
+{
+  "entry": "drawing",
+  "description": "Views and holes drawn as blocks, inserted turned and mirrored, a fillet arc saved facing down, and an elliptical hole (read as a 64-sided polygon).",
+  "file": "drawings/real/blocks-and-curves.dxf",
+  "expect": {
+    "reply": {
+      "loss_report": {
+        "summary": "Made the part from its front and top views and cut 3 holes and 1 cutout (third-angle, as the drawing says)."
+      }
+    },
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 41204.991
+      }
+    }
+  }
+}
