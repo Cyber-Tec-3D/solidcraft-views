@@ -70,7 +70,7 @@ pub fn read(bytes: &[u8], scale: f64, dpi: Option<f64>) -> Result<(Drawing, Read
     // Pixels to points on the paper; image y runs down, the drawing's up.
     let pt_per_px = 72.0 / dpi_value;
     let mut out: Vec<Entity> = Vec::new();
-    // Each chain's stroke width: twice the median distance from its middle to the paper.
+    // Each chain's stroke width: twice the distance from its middle to the paper.
     let mut widths: Vec<(f64, usize)> = Vec::new();
     let mut entity_width: Vec<f64> = Vec::new();
     for chain in chains {
@@ -79,7 +79,9 @@ pub fn read(bytes: &[u8], scale: f64, dpi: Option<f64>) -> Result<(Drawing, Read
         }
         let mut d: Vec<u16> = chain.points.iter().map(|&(x, y)| depth[y * w + x]).collect();
         d.sort_unstable();
-        let width = 2.0 * d[d.len() / 2] as f64 / 3.0;
+        // The thinner parts' width (30th percentile): an arrowhead on the end of a leader does
+        // not make the leader thick; an outline is the same width all along.
+        let width = 2.0 * d[d.len() * 3 / 10] as f64 / 3.0;
         widths.push((width, chain.points.len()));
         let pts: Vec<Point> = chain.points.iter().map(|&(x, y)| [x as f64 * pt_per_px, (h - 1 - y) as f64 * pt_per_px]).collect();
         for e in fit(&pts, chain.closed, pt_per_px) {
@@ -99,11 +101,15 @@ pub fn read(bytes: &[u8], scale: f64, dpi: Option<f64>) -> Result<(Drawing, Read
             }
         }
     }
+    if weights.is_some() {
+        arrowheads_with_leaders(&mut out, 3.0 / pdf::MM_PER_PT, 2.0 * pt_per_px);
+    }
     let tilt = straighten(&mut out);
-    square_corners(&mut out, 4.0 * pt_per_px);
+    square_corners(&mut out, 4.0 * pt_per_px, false);
     square_up(&mut out, 1.5 * pt_per_px);
     join_straight(&mut out, 1.5 * pt_per_px);
     merge_arcs(&mut out, 2.0 * pt_per_px);
+    drop_scraps_on_circles(&mut out, 1.5 * pt_per_px);
     // Closed loops far smaller than lettering are letters (an O, a 0, the holes of an 8).
     let letter = 1.0 / pdf::MM_PER_PT;
     for e in out.iter_mut() {
@@ -161,6 +167,10 @@ pub fn round_views(drawing: &mut Drawing, layout: &crate::views::Layout, step: f
             };
         }
     }
+    // A corner diagonal small enough to slip through before rounds to a step at 45 degrees: at
+    // under one and a half steps it is a rounded corner, not a chamfer (a scan cannot tell a
+    // chamfer that small from one).
+    square_corners(&mut drawing.entities, step * 1.5, true);
 }
 
 /// Grey pixels (0 black to 255 white), with the resolution the file gives, if any.
@@ -685,11 +695,13 @@ fn square_up(entities: &mut [Entity], tol: f64) {
 
 /// Thinning rounds a corner into a short diagonal. A line shorter than `short` linking two lines
 /// that meet at more than 45 degrees goes, and the two are extended to where they cross.
-fn square_corners(entities: &mut Vec<Entity>, short: f64) {
+/// `geometry_only` keeps to the part's visible edges (layer 0, solid): after a scan is read, its
+/// annotation is set aside, and hidden and centre lines are not corners to square.
+fn square_corners(entities: &mut Vec<Entity>, short: f64, geometry_only: bool) {
     let tol = short * 0.5;
     loop {
         let lines: Vec<(usize, Point, Point)> = entities.iter().enumerate().filter_map(|(i, e)| match e.shape {
-            Shape::Line { a, b } => Some((i, a, b)),
+            Shape::Line { a, b } if !geometry_only || (e.layer == "0" && e.style == Style::Solid) => Some((i, a, b)),
             _ => None,
         }).collect();
         let mut done = None;
@@ -785,6 +797,55 @@ fn merge_arcs(entities: &mut Vec<Entity>, tol: f64) {
         entities.remove(i);
     }
     entities.extend(circles);
+}
+
+/// Short lines left lying on a circle (pieces of it between crossings that fitted as straight
+/// lines) go once the circle is whole: both ends within `tol` (or a tenth of the radius) of it,
+/// on the circle's layer, and shorter than its radius.
+fn drop_scraps_on_circles(entities: &mut Vec<Entity>, tol: f64) {
+    let circles: Vec<(Point, f64, String)> = entities.iter().filter_map(|e| match e.shape {
+        Shape::Circle { centre, radius } => Some((centre, radius, e.layer.clone())),
+        _ => None,
+    }).collect();
+    entities.retain(|e| {
+        let Shape::Line { a, b } = e.shape else { return true };
+        !circles.iter().any(|(c, r, layer)| {
+            *layer == e.layer && dist(a, b) < *r && [a, b].iter().all(|p| (dist(*p, *c) - r).abs() < tol.max(r * 0.1))
+        })
+    });
+}
+
+/// A filled arrowhead is thick, so thinning leaves it as short thick stubs carrying on from its
+/// thin leader or dimension line. A thick line shorter than `short` meeting a thin line end to end
+/// (within `tol`) and in line with it (within 15 degrees) goes with the thin line.
+fn arrowheads_with_leaders(entities: &mut [Entity], short: f64, tol: f64) {
+    for _ in 0..3 {
+        let thin: Vec<(Point, Point)> = entities.iter().filter(|e| e.layer == THIN).filter_map(|e| match e.shape {
+            Shape::Line { a, b } => Some((a, b)),
+            _ => None,
+        }).collect();
+        let mut changed = false;
+        for e in entities.iter_mut().filter(|e| e.layer == "0") {
+            let Shape::Line { a, b } = e.shape else { continue };
+            if dist(a, b) >= short {
+                continue;
+            }
+            let carries_on = thin.iter().any(|&(p, q)| {
+                [p, q].iter().any(|t| dist(*t, a) < tol || dist(*t, b) < tol) && {
+                    let (u, v) = ([b[0] - a[0], b[1] - a[1]], [q[0] - p[0], q[1] - p[1]]);
+                    let (lu, lv) = (u[0].hypot(u[1]), v[0].hypot(v[1]));
+                    lu > 0.0 && lv > 0.0 && ((u[0] * v[1] - u[1] * v[0]) / (lu * lv)).abs() < 15f64.to_radians().sin()
+                }
+            });
+            if carries_on {
+                e.layer = THIN.into();
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
 }
 
 /// Rejoins straight lines that thinning broke where others cross or meet them: two lines whose
@@ -902,7 +963,7 @@ mod tests {
     fn a_corner_rounded_into_a_diagonal_is_square_again() {
         let l = |a: Point, b: Point| Entity { shape: Shape::Line { a, b }, layer: "0".into(), style: Style::Solid };
         let mut es = vec![l([0.0, 10.0], [0.0, 1.0]), l([0.0, 1.0], [1.0, 0.0]), l([1.0, 0.0], [20.0, 0.0])];
-        square_corners(&mut es, 2.0);
+        square_corners(&mut es, 2.0, false);
         assert_eq!(es.len(), 2);
         assert!(es.iter().all(|e| matches!(e.shape, Shape::Line { a, b } if a == [0.0, 0.0] || b == [0.0, 0.0])), "{es:?}");
     }

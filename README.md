@@ -125,7 +125,10 @@ Scanned or flat-photographed drawings, as PNG or JPEG, open too. No AI: classic 
   scan is coarse) as drawings are dimensioned in round numbers. Check them against the drawing.
 
 Not yet: reading the numbers (without AI that means recognising a few known fonts), scans whose
-lines are all one weight, and photos taken at an angle.
+lines are all one weight, and photos taken at an angle. A chamfer smaller than one and a half
+rounding steps (under about 0.75 mm) cannot be told from a corner the scan rounded, so it is
+squared off. Known: a small fillet (R3 at 150 dpi) can come out as two short slanted edges, and
+a leader meeting a hole can leave a short slanted piece.
 
 ### DXF
 

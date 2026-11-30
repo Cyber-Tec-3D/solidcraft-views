@@ -76,6 +76,29 @@ def main():
             print(f"{'pass' if ok else 'FAIL'}  {drawing}: {param} = {value}: volume {got_volume}, expected "
                   f"{round(volume, 3)}; corner {got_corner}, expected {corner}")
             failed += not ok
+        # No stray chamfers: a scan's corners come out square (the parts scanned have none). Two
+        # known left: the mounting bracket's R3 fillet read as chords, and a short slanted piece
+        # where the plate's Ø8 leader meets its hole. Anything else fails.
+        known = {("scan-mounting-bracket", "Front view", (6.0, -9.0)), ("scan-plate-with-holes", "Front view", (87.0, -47.0)),
+                 ("scan-plate-with-holes", "Front view", (86.0, -46.0)), ("scan-plate-with-holes", "Front view", (85.0, -45.0))}
+        import zipfile
+        for sc in sorted(Path(out).glob("scan-*.sc")):
+            doc = json.loads(zipfile.ZipFile(sc).read("document.json"))
+            slanted = []
+            for feature in doc["features"]:
+                if feature["type"] != "sketch":
+                    continue
+                pts = feature["sketch"]["points"]
+                for c in feature["sketch"]["curves"]:
+                    if c["type"] != "line" or c.get("construction"):
+                        continue
+                    a, b = pts[c["a"]]["pos"], pts[c["b"]]["pos"]
+                    angle = math.degrees(math.atan2(b[1] - a[1], b[0] - a[0])) % 90
+                    if math.dist(a, b) < 5 and 1 < angle < 89 and (sc.stem, feature["name"], (round(a[0], 2), round(a[1], 2))) not in known:
+                        slanted.append((feature["name"], [round(v, 2) for v in a]))
+            ok = not slanted
+            print(f"{'pass' if ok else 'FAIL'}  {sc.stem}: no stray chamfers{'' if ok else ': ' + str(slanted[:3])}")
+            failed += not ok
         sys.exit(1 if failed else 0)
 
 
