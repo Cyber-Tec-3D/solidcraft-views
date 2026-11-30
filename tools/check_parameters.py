@@ -28,6 +28,14 @@ CHANGES = [
     ("real/cover-plate", "d1", "120", (120 * 70 - (4 - math.pi) * 100) * 5 - 6 * math.pi * 6.25 * 5 - (50 * 30 - (4 - math.pi) * 25) * 2, [120, 70, 5]),
     ("real/cover-plate", "d3", "90", (100 * 90 - (4 - math.pi) * 100) * 5 - 6 * math.pi * 6.25 * 5 - (50 * 30 - (4 - math.pi) * 25) * 2, [100, 90, 5]),
     ("real/cover-plate", "d5", "15", (100 * 70 - (4 - math.pi) * 225) * 5 - 6 * math.pi * 6.25 * 5 - (50 * 30 - (4 - math.pi) * 25) * 2, [100, 70, 5]),
+    # The block: 30 tall (d2), its pocket 10 deep (d6) from the top. The pocket follows the top.
+    ("block-with-pocket", "d2", "40", 80 * 50 * 40 - 40 * 20 * 10, [80, 50, 40]),
+    ("block-with-pocket", "d6", "15", 80 * 50 * 30 - 40 * 20 * 15, [80, 50, 30]),
+    # The mounting bracket: base 6 thick (d3), upright 6 thick (d4), an R3 fillet between them.
+    # The base's holes go through the base and the upright's through the upright, whatever their
+    # thickness.
+    ("real/mounting-bracket", "d3", "8", (80 * 8 + 6 * 42 + (9 - 9 * math.pi / 4)) * 40 - 2 * math.pi * 16 * 8 - math.pi * 25 * 6, [80, 40, 50]),
+    ("real/mounting-bracket", "d4", "10", (80 * 6 + 10 * 44 + (9 - 9 * math.pi / 4)) * 40 - 2 * math.pi * 16 * 6 - math.pi * 25 * 10, [80, 40, 50]),
     # The L bracket: 60 wide (d1), 50 tall (d2), 30 deep (d5, on the left view).
     ("l-bracket", "d1", "80", (80 * 5 + 5 * 45) * 30, [80, 30, 50]),
     ("l-bracket", "d2", "70", (60 * 5 + 5 * 65) * 30, [60, 30, 70]),

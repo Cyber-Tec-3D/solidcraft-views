@@ -59,6 +59,9 @@ struct Extrude {
     /// The axis it runs along, when it runs through the whole part: its distance can then be the
     /// dimension that gives the part's size along that axis.
     through: Option<Axis>,
+    /// The axis a cut runs along and the part's size that way (mm), so its depth and start can
+    /// follow the dimensions of the same sizes.
+    along: Option<(Axis, f64)>,
 }
 
 /// The design for a drawing's views, with `cuts` cut from the solid. `solid` false gives the
@@ -89,6 +92,7 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
                 start: 0.0,
                 taper: 0.0,
                 through: Some(along),
+                along: None,
             });
         }
         steps.push(Step { role, plane: plane(role), sketch, placement });
@@ -127,6 +131,7 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
                 distance: (cut.depth[1] - cut.depth[0]) * scale,
                 start: cut.depth[0] * scale,
                 through: if cut.through { axes(cut.role).map(|(_, along)| along) } else { None },
+                along: axes(cut.role).and_then(|(_, along)| [x, y, z][along_index(along)].map(|size| (along, size * scale))),
             });
             made += 1;
         }
@@ -233,11 +238,31 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
                 p.clone()
             })
             .unwrap_or_else(|| number(e.distance));
+        // A cut that is not through: its depth is the dimension of that size along its axis, if
+        // the drawing has one, and when it reaches the far face, it starts at the part's size
+        // there less that depth, so both follow when either changes.
+        let size_named = |v: f64, ax: Axis| sizes.iter().find(|(a, w, _, _, _)| *a == ax && (w - v).abs() < 1e-6).map(|(_, _, p, _, _)| p.clone());
+        let mut distance = distance;
+        let mut start = number(e.start);
+        if e.through.is_none() {
+            if let Some((ax, full)) = e.along {
+                if let Some(name) = size_named(e.distance, ax) {
+                    distance = name;
+                    *linked += 1;
+                }
+                if e.start > 1e-6 && (e.start + e.distance - full).abs() < 1e-6 {
+                    if let Some(whole) = size_named(full, ax) {
+                        start = format!("{whole} - {distance}");
+                        *linked += 1;
+                    }
+                }
+            }
+        }
         let mut extent = json!({"convention": "total_distance", "direction": "positive", "distance": distance});
         // A cut that starts inside the part starts this far along the plane's normal; the
         // offset is a parameter of its own.
         if e.start > 1e-6 {
-            extent["start_offset"] = json!(number(e.start));
+            extent["start_offset"] = json!(start);
             *next_param += 1;
             names.push(format!("d{next_param}"));
         }
@@ -473,6 +498,7 @@ fn sketch(drawing: &Drawing, entities: &[usize], placement: &Placement) -> Sketc
     }
     s.tangents();
     s.equals();
+    s.on_edges();
     s.anchor();
     s
 }
@@ -586,6 +612,47 @@ impl Sketch {
             let k = self.next("k");
             let (a, b) = if self.curves[j]["type"] == "line" { (j, i) } else { (i, j) };
             self.constraints.push(json!({"a": a, "b": b, "id": format!("k{k}"), "type": "tangent"}));
+        }
+    }
+
+    /// Holds a curve's end on a straight outline edge it lies along (not at a corner): a line
+    /// ending on another, such as a pocket's hidden side ending on the top face, so it follows
+    /// the edge when a dimension moves it.
+    fn on_edges(&mut self) {
+        let ends: Vec<usize> = {
+            let mut v: Vec<usize> = self.curves.iter().flat_map(|c| ["a", "b"].iter().filter_map(|k| c[*k].as_u64().map(|x| x as usize)).collect::<Vec<_>>()).collect();
+            v.sort_unstable();
+            v.dedup();
+            v
+        };
+        let mut found = Vec::new();
+        for p in ends.into_iter().filter(|&p| p != 0) {
+            let at = self.pos[p];
+            let edge = self.curves.iter().position(|c| {
+                if c["type"] != "line" || c["construction"] == true {
+                    return false;
+                }
+                let (a, b) = (c["a"].as_u64().unwrap() as usize, c["b"].as_u64().unwrap() as usize);
+                if a == p || b == p {
+                    return false;
+                }
+                let (pa, pb) = (self.pos[a], self.pos[b]);
+                let d = [pb[0] - pa[0], pb[1] - pa[1]];
+                let len2 = d[0] * d[0] + d[1] * d[1];
+                if len2 < 1e-12 {
+                    return false;
+                }
+                let t = ((at[0] - pa[0]) * d[0] + (at[1] - pa[1]) * d[1]) / len2;
+                let off = ((at[0] - pa[0]) * d[1] - (at[1] - pa[1]) * d[0]).abs() / len2.sqrt();
+                t > 1e-9 && t < 1.0 - 1e-9 && off < 1e-6
+            });
+            if let Some(c) = edge {
+                found.push((p, c));
+            }
+        }
+        for (p, c) in found {
+            let k = self.next("k");
+            self.constraints.push(json!({"c": c, "id": format!("k{k}"), "p": p, "type": "point_on_curve"}));
         }
     }
 
@@ -959,10 +1026,11 @@ mod tests {
         let d = dimensions(&b);
         assert!(d.contains(&("Top view".into(), "distance_x".into(), 40.0)));
         assert!(d.contains(&("Top view".into(), "distance_y".into(), 20.0)));
-        // The pocket is cut from its rectangle in the top view's sketch, 10 deep from 20 up.
+        // The pocket is cut from its rectangle in the top view's sketch: as deep as its 10 mm
+        // depth dimension (d6, on the right view), starting at the 30 mm height (d2) less that.
         let pocket = b.design["features"].as_array().unwrap().iter().find(|f| f["name"] == "Pocket 1").unwrap();
         assert_eq!(pocket["profiles"]["loops"][0].as_array().unwrap().len(), 4);
-        assert_eq!((pocket["extent"]["distance"].as_str(), pocket["extent"]["start_offset"].as_str()), (Some("10"), Some("20")));
+        assert_eq!((pocket["extent"]["distance"].as_str(), pocket["extent"]["start_offset"].as_str()), (Some("d6"), Some("d2 - d6")));
         assert!(d.contains(&("Right view".into(), "distance_x".into(), 50.0)));
     }
 
