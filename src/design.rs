@@ -471,6 +471,9 @@ fn sketch(drawing: &Drawing, entities: &[usize], placement: &Placement) -> Sketc
             s.of_entity.insert(i, ids);
         }
     }
+    s.tangents();
+    s.equals();
+    s.anchor();
     s
 }
 
@@ -537,6 +540,133 @@ impl Sketch {
             self.constraints.push(json!({"id": format!("k{n}"), "p": 0, "q": i, "type": "coincident"}));
         }
         i
+    }
+
+    /// Holds curves that meet smoothly so: a line running along an arc where they share an end,
+    /// or two arcs turning the same way through a shared end. SolidCraft does the same when you
+    /// draw a fillet; without it, moving an edge bends a rounded corner out of shape.
+    fn tangents(&mut self) {
+        let ends = |c: &Value| -> Vec<usize> { ["a", "b"].iter().filter_map(|k| c[*k].as_u64().map(|v| v as usize)).collect() };
+        let mut found = Vec::new();
+        for (i, ci) in self.curves.iter().enumerate() {
+            if ci["type"] != "arc" || ci["construction"] == true {
+                continue;
+            }
+            let centre = self.pos[ci["c"].as_u64().unwrap() as usize];
+            for (j, cj) in self.curves.iter().enumerate() {
+                if j == i || cj["construction"] == true || !matches!(cj["type"].as_str(), Some("line") | Some("arc")) {
+                    continue;
+                }
+                if cj["type"] == "arc" && j < i {
+                    continue; // each pair of arcs once
+                }
+                for p in ends(ci).into_iter().filter(|p| ends(cj).contains(p)) {
+                    let at = self.pos[p];
+                    let r = [at[0] - centre[0], at[1] - centre[1]];
+                    let smooth = if cj["type"] == "line" {
+                        let other = ends(cj).into_iter().find(|&q| q != p).map(|q| self.pos[q]);
+                        other.is_some_and(|o| {
+                            let d = [o[0] - at[0], o[1] - at[1]];
+                            let (ld, lr) = ((d[0] * d[0] + d[1] * d[1]).sqrt(), (r[0] * r[0] + r[1] * r[1]).sqrt());
+                            ld > 0.0 && lr > 0.0 && (d[0] * r[0] + d[1] * r[1]).abs() < 1e-6 * ld * lr
+                        })
+                    } else {
+                        let c2 = self.pos[cj["c"].as_u64().unwrap() as usize];
+                        let r2 = [at[0] - c2[0], at[1] - c2[1]];
+                        let (l1, l2) = ((r[0] * r[0] + r[1] * r[1]).sqrt(), (r2[0] * r2[0] + r2[1] * r2[1]).sqrt());
+                        l1 > 0.0 && l2 > 0.0 && (r[0] * r2[1] - r[1] * r2[0]).abs() < 1e-6 * l1 * l2
+                    };
+                    if smooth {
+                        found.push((i, j));
+                    }
+                }
+            }
+        }
+        for (i, j) in found {
+            let k = self.next("k");
+            let (a, b) = if self.curves[j]["type"] == "line" { (j, i) } else { (i, j) };
+            self.constraints.push(json!({"a": a, "b": b, "id": format!("k{k}"), "type": "tangent"}));
+        }
+    }
+
+    /// Holds arcs drawn the same radius equal, and circles drawn the same size equal, as a drawing
+    /// that dimensions one fillet or one hole of several means ("R10 TYP", "4X Ø8"). Arcs and
+    /// circles are kept apart: a hole the size of a fillet is not tied to it.
+    fn equals(&mut self) {
+        let mut groups: HashMap<(&str, i64), Vec<usize>> = HashMap::new();
+        for (i, c) in self.curves.iter().enumerate() {
+            let kind = match c["type"].as_str() {
+                Some("arc") => "arc",
+                Some("circle") => "circle",
+                _ => continue,
+            };
+            if c["construction"] == true {
+                continue;
+            }
+            let r = match kind {
+                "circle" => c["r"].as_f64().unwrap_or(0.0),
+                _ => {
+                    let (a, centre) = (self.pos[c["a"].as_u64().unwrap() as usize], self.pos[c["c"].as_u64().unwrap() as usize]);
+                    ((a[0] - centre[0]).powi(2) + (a[1] - centre[1]).powi(2)).sqrt()
+                }
+            };
+            groups.entry((kind, (r * 1000.0).round() as i64)).or_default().push(i);
+        }
+        let mut pairs: Vec<(usize, usize)> = groups.values().filter(|g| g.len() > 1).flat_map(|g| g[1..].iter().map(move |&j| (g[0], j))).collect();
+        pairs.sort_unstable();
+        for (a, b) in pairs {
+            let k = self.next("k");
+            self.constraints.push(json!({"a": a, "b": b, "id": format!("k{k}"), "type": "equal"}));
+        }
+    }
+
+    /// Pins the sketch in place when none of its outline's points sits on the origin (a part with
+    /// rounded corners, say): the origin is held on the outline's straight edge along each axis,
+    /// so a dimension moves the edges it measures, not the whole outline, and a corner's radius
+    /// can still change. With no straight edge on an axis, the outline point on its left edge
+    /// nearest the bottom is fixed instead.
+    fn anchor(&mut self) {
+        if self.constraints.iter().any(|c| c["type"] == "coincident" && c["p"] == 0) {
+            return;
+        }
+        let mut held = 0;
+        for ax in [0, 1] {
+            // A straight outline edge lying on this axis's line through the origin: x = 0 for
+            // ax 0 (an upright edge), y = 0 for ax 1 (a level one).
+            let edge = self.curves.iter().position(|c| {
+                c["type"] == "line" && c["construction"] == false && {
+                    let (p, q) = (self.pos[c["a"].as_u64().unwrap() as usize], self.pos[c["b"].as_u64().unwrap() as usize]);
+                    p[ax].abs() < 1e-6 && q[ax].abs() < 1e-6
+                }
+            });
+            if let Some(c) = edge {
+                let k = self.next("k");
+                self.constraints.push(json!({"c": c, "id": format!("k{k}"), "p": 0, "type": "point_on_curve"}));
+                held += 1;
+            }
+        }
+        if held == 2 {
+            return;
+        }
+        let mut points: Vec<usize> = self
+            .curves
+            .iter()
+            .filter(|c| c["construction"] == false)
+            .flat_map(|c| ["a", "b"].iter().filter_map(|k| c[*k].as_u64().map(|v| v as usize)).collect::<Vec<_>>())
+            .collect();
+        points.sort_unstable();
+        points.dedup();
+        if points.is_empty() {
+            return;
+        }
+        let left = points.iter().map(|&i| self.pos[i][0]).fold(f64::INFINITY, f64::min);
+        let pick = points
+            .iter()
+            .copied()
+            .filter(|&i| (self.pos[i][0] - left).abs() < 1e-6)
+            .min_by(|&i, &j| self.pos[i][1].total_cmp(&self.pos[j][1]))
+            .unwrap();
+        self.points[pick]["fixed"] = json!(true);
     }
 
     /// The point already at `p`, if any.

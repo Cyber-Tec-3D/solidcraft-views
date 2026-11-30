@@ -21,7 +21,13 @@ CHANGES = [
     ("plate-with-holes", "d1", "120", 120 * 60 * 6 - 4 * math.pi * 16 * 6, [120, 60, 6]),
     ("plate-with-holes", "d2", "10", 100 * 60 * 10 - 4 * math.pi * 16 * 10, [100, 60, 10]),
     ("plate-with-holes", "d3", "80", 100 * 80 * 6 - 4 * math.pi * 16 * 6, [100, 80, 6]),
-    ("plate-with-holes", "d5", "12", 36000 - 3 * math.pi * 16 * 6 - math.pi * 36 * 6, [100, 60, 6]),
+    # The four holes are drawn the same size, so they are held equal: one diameter drives them all.
+    ("plate-with-holes", "d5", "12", 36000 - 4 * math.pi * 36 * 6, [100, 60, 6]),
+    # The cover plate: rounded corners (R10, one dimensioned, the others held equal and tangent),
+    # 100 wide (d1), 70 deep (d3), 5 thick (d2).
+    ("real/cover-plate", "d1", "120", (120 * 70 - (4 - math.pi) * 100) * 5 - 6 * math.pi * 6.25 * 5 - (50 * 30 - (4 - math.pi) * 25) * 2, [120, 70, 5]),
+    ("real/cover-plate", "d3", "90", (100 * 90 - (4 - math.pi) * 100) * 5 - 6 * math.pi * 6.25 * 5 - (50 * 30 - (4 - math.pi) * 25) * 2, [100, 90, 5]),
+    ("real/cover-plate", "d5", "15", (100 * 70 - (4 - math.pi) * 225) * 5 - 6 * math.pi * 6.25 * 5 - (50 * 30 - (4 - math.pi) * 25) * 2, [100, 70, 5]),
     # The L bracket: 60 wide (d1), 50 tall (d2), 30 deep (d5, on the left view).
     ("l-bracket", "d1", "80", (80 * 5 + 5 * 45) * 30, [80, 30, 50]),
     ("l-bracket", "d2", "70", (60 * 5 + 5 * 65) * 30, [60, 30, 70]),
@@ -37,7 +43,8 @@ def main():
             script = Path(out) / "change.json"
             script.write_text(json.dumps({"commands": [
                 {"command": "parameters.change", "params": {"name": param, "expression": value}}]}))
-            run = subprocess.run([CLI, "eval", str(script), "--in", str(Path(out) / f"{drawing}.sc")],
+            design = Path(out) / f"{drawing.replace('real/', 'real-')}.sc"
+            run = subprocess.run([CLI, "eval", str(script), "--in", str(design)],
                                  capture_output=True, text=True)
             got = json.loads(run.stdout) if run.returncode == 0 else {}
             got_volume = got.get("total", {}).get("volume_mm3")
