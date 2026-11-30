@@ -50,6 +50,13 @@ pub fn report(drawing: &Drawing) -> Report {
                 grow([centre[0] + radius, centre[1] + radius]);
                 if matches!(entity.shape, Shape::Circle { .. }) { "circle" } else { "arc" }
             }
+            Shape::Ellipse { .. } => {
+                if let Some(e) = geom::extent_of(&geom::segments(&entity.shape)) {
+                    grow(e[0]);
+                    grow(e[1]);
+                }
+                "ellipse"
+            }
             Shape::Polyline { vertices, .. } => {
                 for (p, _) in vertices {
                     grow(*p);
@@ -67,7 +74,7 @@ pub fn report(drawing: &Drawing) -> Report {
             }
         };
         *counts.entry(kind).or_insert(0) += 1;
-        if matches!(kind, "line" | "circle" | "arc" | "polyline") {
+        if matches!(kind, "line" | "circle" | "arc" | "ellipse" | "polyline") {
             *styles.entry(entity.style.name().to_string()).or_insert(0) += 1;
         }
     }

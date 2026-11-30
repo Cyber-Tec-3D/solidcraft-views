@@ -14,6 +14,14 @@ pub fn segments(shape: &Shape) -> Vec<Segment> {
     match shape {
         Shape::Line { a, b } => vec![[*a, *b]],
         Shape::Circle { centre, radius } => arc(*centre, *radius, 0.0, 360.0),
+        Shape::Ellipse { centre, major, ratio } => {
+            let minor = [-major[1] * ratio, major[0] * ratio];
+            let at = |k: usize| {
+                let t = std::f64::consts::TAU * k as f64 / 64.0;
+                [centre[0] + major[0] * t.cos() + minor[0] * t.sin(), centre[1] + major[1] * t.cos() + minor[1] * t.sin()]
+            };
+            (0..64).map(|k| [at(k), at(k + 1)]).collect()
+        }
         Shape::Arc { centre, radius, start, end } => {
             let mut sweep = end - start;
             if sweep <= 0.0 {

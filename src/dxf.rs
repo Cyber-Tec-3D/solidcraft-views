@@ -145,6 +145,9 @@ pub enum Shape {
     Circle { centre: Point, radius: f64 },
     /// Angles in degrees, counter-clockwise from `start` to `end`.
     Arc { centre: Point, radius: f64, start: f64, end: f64 },
+    /// A whole ellipse: its centre, the vector from the centre to the end of its major axis, and
+    /// its minor radius as a share of the major one.
+    Ellipse { centre: Point, major: Point, ratio: f64 },
     /// Each vertex with its bulge: the tangent of a quarter of the arc's angle to the next
     /// vertex, 0 for a straight segment.
     Polyline { vertices: Vec<(Point, f64)>, closed: bool },
@@ -542,6 +545,7 @@ fn moved(shape: Shape, place: &Place) -> Shape {
     match shape {
         Shape::Line { a, b } => Shape::Line { a: place.at(a), b: place.at(b) },
         Shape::Circle { centre, radius } => Shape::Circle { centre: place.at(centre), radius: radius * place.scale() },
+        Shape::Ellipse { centre, major, ratio } => Shape::Ellipse { centre: place.at(centre), major: place.turn(major), ratio },
         Shape::Arc { centre, radius, start, end } => {
             // A mirror turns the arc the other way: it now runs from the old end to the old start.
             let (s, e) = if place.mirrors() { (angle(end), angle(start)) } else { (angle(start), angle(end)) };
@@ -627,7 +631,7 @@ fn sample_bspline(control: &[Point], knots: &[f64], weights: &[f64], degree: usi
     out
 }
 
-/// An ELLIPSE (or elliptical arc) as a polyline: 64 segments to the full turn.
+/// An ELLIPSE: a whole one as it is; an elliptical arc as a polyline, 64 segments to the turn.
 fn ellipse(record: &Record) -> Shape {
     let (Some(c), Some(major), Some(ratio)) = (record.point(10), record.point(11), record.number(40)) else {
         return Shape::Other("ELLIPSE without its centre or axes".into());
@@ -639,6 +643,9 @@ fn ellipse(record: &Record) -> Shape {
         end += std::f64::consts::TAU;
     }
     let full = (end - start - std::f64::consts::TAU).abs() < 1e-9;
+    if full && ratio > 0.0 && ratio <= 1.0 {
+        return Shape::Ellipse { centre: c, major, ratio };
+    }
     let steps = (((end - start) / std::f64::consts::TAU * 64.0).ceil() as usize).max(2);
     let count = if full { steps } else { steps + 1 };
     let vertices = (0..count)
@@ -895,9 +902,13 @@ mod tests {
         // A full ellipse 20 across and 10 tall, centred on (0, 0).
         let e = "0\nELLIPSE\n8\n0\n10\n0\n20\n0\n11\n10\n21\n0\n40\n0.5\n41\n0\n42\n6.283185307179586\n";
         let d = read(dxf(e).as_bytes()).unwrap();
+        assert_eq!(d.entities[0].shape, Shape::Ellipse { centre: [0.0, 0.0], major: [10.0, 0.0], ratio: 0.5 });
+        // Half of one is an arc, read as a polyline from (10, 0) round to (-10, 0).
+        let half = "0\nELLIPSE\n8\n0\n10\n0\n20\n0\n11\n10\n21\n0\n40\n0.5\n41\n0\n42\n3.141592653589793\n";
+        let d = read(dxf(half).as_bytes()).unwrap();
         let Shape::Polyline { vertices, closed } = d.entities[0].shape.clone() else { panic!() };
-        assert!(closed && vertices.len() == 64);
-        assert!(vertices.iter().any(|v| close(v.0, [0.0, 5.0])) && vertices.iter().any(|v| close(v.0, [-10.0, 0.0])));
+        assert!(!closed && vertices.len() == 33);
+        assert!(vertices.iter().any(|v| close(v.0, [0.0, 5.0])) && close(vertices.last().unwrap().0, [-10.0, 0.0]));
     }
 
     #[test]

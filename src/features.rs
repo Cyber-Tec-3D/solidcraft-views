@@ -386,6 +386,7 @@ fn loops(drawing: &Drawing, view: &View, tol: f64) -> Vec<(Vec<usize>, Kind, Ext
         }
         match &entity.shape {
             Shape::Circle { radius, .. } => out.push((vec![i], Kind::Hole { diameter: 2.0 * radius }, extent)),
+            Shape::Ellipse { .. } => out.push((vec![i], Kind::Cutout { width: geom::width(extent), length: geom::height(extent) }, extent)),
             Shape::Polyline { vertices, closed: true } => out.push((vec![i], shape_kind(vertices.len(), vertices.iter().all(|v| v.1.abs() < 1e-9), extent), extent)),
             _ => {
                 let (first, last) = (segs[0][0], segs[segs.len() - 1][1]);

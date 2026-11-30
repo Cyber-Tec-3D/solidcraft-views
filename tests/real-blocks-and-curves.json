@@ -1,6 +1,6 @@
 {
   "entry": "drawing",
-  "description": "Views and holes drawn as blocks, inserted turned and mirrored, a fillet arc saved facing down, and an elliptical hole (read as a 64-sided polygon).",
+  "description": "Views and holes drawn as blocks, inserted turned and mirrored, a fillet arc saved facing down, and an elliptical hole, cut as a true ellipse.",
   "file": "drawings/real/blocks-and-curves.dxf",
   "expect": {
     "reply": {
@@ -11,7 +11,7 @@
     "model": {
       "body_count": 1,
       "total": {
-        "volume_mm3": 41204.991
+        "volume_mm3": 41202.974
       }
     }
   }

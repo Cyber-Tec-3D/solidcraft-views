@@ -500,6 +500,11 @@ fn sketch(drawing: &Drawing, entities: &[usize], placement: &Placement) -> Sketc
         match &entity.shape {
             Shape::Line { a, b } => ids.extend(s.line(placement.place(*a), placement.place(*b), construction)),
             Shape::Circle { centre, radius } => ids.extend(s.circle(placement.place(*centre), radius * placement.scale, construction)),
+            Shape::Ellipse { centre, major, ratio } => {
+                let end = placement.place([centre[0] + major[0], centre[1] + major[1]]);
+                let minor = (major[0] * major[0] + major[1] * major[1]).sqrt() * ratio * placement.scale;
+                ids.extend(s.ellipse(placement.place(*centre), end, minor, construction));
+            }
             Shape::Arc { centre, radius, start, end } => {
                 let at = |deg: f64| {
                     let r = deg.to_radians();
@@ -951,6 +956,21 @@ impl Sketch {
         self.round.push((pc, r, self.curves.len()));
         self.curves.push(json!({"c": pc, "construction": construction, "id": format!("c{n}"), "r": r, "type": "circle"}));
         Some(format!("c{n}"))
+    }
+
+    /// An ellipse about `c`, its major axis ending at `m`, with minor radius `r`.
+    fn ellipse(&mut self, c: Point, m: Point, r: f64, construction: bool) -> Option<String> {
+        if r <= 1e-6 {
+            return None;
+        }
+        let n = self.next("e");
+        let pc = self.point(c, format!("e{n}.center"));
+        let pm = self.point(m, format!("e{n}.major"));
+        if pc == pm {
+            return None;
+        }
+        self.curves.push(json!({"c": pc, "construction": construction, "id": format!("e{n}"), "m": pm, "r": r, "type": "ellipse"}));
+        Some(format!("e{n}"))
     }
 
     /// An arc counter-clockwise from `a` to `b` about `c`.

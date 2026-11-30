@@ -86,8 +86,9 @@ says so.
 
 It reads ASCII DXF files up to 32 MB, AutoCAD R12 to current. Blocks are read where they are
 inserted (scaled, turned, mirrored, in arrays, nested), so a view or title block drawn as a block
-counts. Entities AutoCAD saves facing down after a mirror are read the right way round. Splines
-and ellipses are read as polylines through points along them. Binary DXF is not read yet.
+counts. Entities AutoCAD saves facing down after a mirror are read the right way round. Ellipses
+are read as true ellipses (an elliptical arc as a polyline along it), and splines as polylines
+through points along them. Binary DXF is not read yet.
 Sections, details and pictorial views are not used.
 
 ## Roadmap

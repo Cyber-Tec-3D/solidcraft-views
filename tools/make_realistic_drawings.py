@@ -322,10 +322,9 @@ def blocks_and_curves():
     as its note says. The top view's outline is a block inserted at its corner; the three 6 mm
     holes are one block (a circle and its centre lines) inserted three times, once turned 90
     degrees and once mirrored; the front view is a block inserted mirrored, so its lines come in
-    right to left. There is an elliptical hole 20 x 10 (an ELLIPSE, read as a 64-sided polygon),
+    right to left. There is an elliptical hole 20 x 10 (an ELLIPSE, cut as a true ellipse),
     and the top view's corner fillet arc is saved facing down (extrusion 0, 0, -1), as AutoCAD
-    leaves an arc it has mirrored. Volume: the plate less the corner, the holes and the ellipse
-    (the ellipse as its 64-sided polygon)."""
+    leaves an arc it has mirrored. Volume: the plate less the corner, the holes and the ellipse."""
     doc, msp = setup(layers=[("PART", "CONTINUOUS", 7), ("HID", "HIDDEN", 1), ("CL", "CENTER", 3)])
     # The top view's outline, its lower-left corner at the block's base. Its top-right corner
     # is rounded R6; the arc is saved facing down, so its centre's x is written negated and its
