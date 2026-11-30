@@ -165,6 +165,10 @@ pub enum Shape {
         to: Option<Point>,
         /// A linear dimension's direction in degrees: 0 measures across, 90 up (code 50).
         angle: f64,
+        /// For an angular dimension, the two lines it measures between, each by two points on
+        /// it: codes 13, 14 and 15, 10 for one between two lines; for one by three points, the
+        /// vertex (15) with each of codes 13 and 14.
+        lines: Option<[[Point; 2]; 2]>,
     },
     Text { at: Point, text: String },
     /// Any entity the plugin does not read yet, by its DXF name.
@@ -547,9 +551,11 @@ fn moved(shape: Shape, place: &Place) -> Shape {
             vertices: vertices.into_iter().map(|(p, b)| (place.at(p), if place.mirrors() { -b } else { b })).collect(),
             closed,
         },
-        Shape::Dimension { kind, value, text, at, from, to, angle: a } => Shape::Dimension {
+        Shape::Dimension { kind, value, text, at, from, to, angle: a, lines } => Shape::Dimension {
+            lines: lines.map(|l| l.map(|pair| pair.map(|p| place.at(p)))),
             kind,
-            value: value.map(|v| v * place.scale()),
+            // Angles do not grow with the insert's scale.
+            value: if kind == DimensionKind::Angular { value } else { value.map(|v| v * place.scale()) },
             text,
             at: at.map(|p| place.at(p)),
             from: from.map(|p| place.at(p)),
@@ -726,7 +732,28 @@ fn dimension(record: &Record) -> Shape {
         DimensionKind::Radius => (record.point(10), record.point(15)),
         _ => (record.point(13), record.point(14)),
     };
-    Shape::Dimension { kind, value, text, at: record.point(10), from, to, angle: record.number(50).unwrap_or(0.0) }
+    let p = |c: i32| record.point(c);
+    let lines = match record.integer(70).unwrap_or(0) & 0x0f {
+        2 => match (p(13), p(14), p(15), p(10)) {
+            (Some(a), Some(b), Some(c), Some(d)) => Some([[a, b], [c, d]]),
+            _ => None,
+        },
+        5 => match (p(15), p(13), p(14)) {
+            (Some(v), Some(a), Some(b)) => Some([[v, a], [v, b]]),
+            _ => None,
+        },
+        _ => None,
+    };
+    // An angular dimension's value: the angle between its lines, in degrees, 0 to 180.
+    let value = match (kind, lines) {
+        (DimensionKind::Angular, Some([[a, b], [c, d]])) => {
+            let (u, v) = ([b[0] - a[0], b[1] - a[1]], [d[0] - c[0], d[1] - c[1]]);
+            let turn = (u[0] * v[1] - u[1] * v[0]).atan2(u[0] * v[0] + u[1] * v[1]).abs().to_degrees();
+            Some(turn)
+        }
+        _ => value,
+    };
+    Shape::Dimension { kind, value, text, at: record.point(10), from, to, angle: record.number(50).unwrap_or(0.0), lines }
 }
 
 /// Works out a dimension's value from its definition points, for files that leave code 42 out.

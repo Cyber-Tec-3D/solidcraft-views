@@ -247,7 +247,11 @@ impl Report {
             let what = match &drawing.entities[*i].shape {
                 Shape::Dimension { kind, value, text, .. } => {
                     let v = crate::design::dimension_value(*value, text.as_deref());
-                    format!("{} {}", kind.name(), v.map(|v| self.size(&[v])).unwrap_or_default())
+                    let shown = match kind {
+                        crate::dxf::DimensionKind::Angular => v.map(|v| format!("{}°", round(v))).unwrap_or_default(),
+                        _ => v.map(|v| self.size(&[v])).unwrap_or_default(),
+                    };
+                    format!("{} {shown}", kind.name())
                 }
                 _ => "dimension".into(),
             };

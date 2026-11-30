@@ -36,6 +36,12 @@ CHANGES = [
     # thickness.
     ("real/mounting-bracket", "d3", "8", (80 * 8 + 6 * 42 + (9 - 9 * math.pi / 4)) * 40 - 2 * math.pi * 16 * 8 - math.pi * 25 * 6, [80, 40, 50]),
     ("real/mounting-bracket", "d4", "10", (80 * 6 + 10 * 44 + (9 - 9 * math.pi / 4)) * 40 - 2 * math.pi * 16 * 6 - math.pi * 25 * 10, [80, 40, 50]),
+    # The countersunk block: its countersink's included angle (d6, 90 degrees) drives the cone's
+    # draft. At 120 degrees the cone, still 3 deep down to its 6 mm hole, is wider.
+    ("real/countersunk-block", "d6", "120",
+     48000 - 270 - math.pi * 5.5 ** 2 * 4 - math.pi * 9 * 16 - math.pi * 9 * 17
+     - math.pi * 3 / 3 * ((3 + 3 * math.tan(math.radians(60))) ** 2 + (3 + 3 * math.tan(math.radians(60))) * 3 + 9),
+     [60, 40, 20]),
     # The L bracket: 60 wide (d1), 50 tall (d2), 30 deep (d5, on the left view).
     ("l-bracket", "d1", "80", (80 * 5 + 5 * 45) * 30, [80, 30, 50]),
     ("l-bracket", "d2", "70", (60 * 5 + 5 * 65) * 30, [60, 30, 70]),

@@ -146,10 +146,34 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
     // parameter, the view it is on, and where it runs along that axis (mm from the part's
     // lowest side).
     let mut sizes: Vec<(Axis, f64, String, Role, [f64; 2])> = Vec::new();
+    // Angle dimensions placed: the angle in degrees and its parameter.
+    let mut angles: Vec<(f64, String)> = Vec::new();
     for (i, entity) in drawing.entities.iter().enumerate() {
-        let Shape::Dimension { kind, value, text, from, to, angle, .. } = &entity.shape else { continue };
+        let Shape::Dimension { kind, value, text, from, to, angle, lines, .. } = &entity.shape else { continue };
+        if *kind == DimensionKind::Angular {
+            let (Some(lines), Some(degrees)) = (lines, dimension_value(*value, text.as_deref())) else {
+                unplaced.push((i, "the file does not say which lines it measures"));
+                continue;
+            };
+            let mut done = false;
+            for step in steps.iter_mut() {
+                if !lines.iter().flatten().all(|p| step.placement.holds(*p)) {
+                    continue;
+                }
+                let placed_lines = lines.map(|pair| pair.map(|p| step.placement.place(p)));
+                let param = format!("d{}", next_param + 1);
+                if step.sketch.angle(placed_lines, degrees, &param) {
+                    next_param += 1;
+                    angles.push((degrees, param));
+                    done = true;
+                    break;
+                }
+            }
+            if done { placed.push(i) } else { unplaced.push((i, "no sketch has both of the lines it measures")) }
+            continue;
+        }
         if !matches!(kind, DimensionKind::Linear | DimensionKind::Aligned | DimensionKind::Diameter | DimensionKind::Radius) {
-            unplaced.push((i, "angular and ordinate dimensions are not placed yet"));
+            unplaced.push((i, "ordinate dimensions are not placed yet"));
             continue;
         }
         let Some(value) = dimension_value(*value, text.as_deref()) else {
@@ -266,9 +290,19 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
             *next_param += 1;
             names.push(format!("d{next_param}"));
         }
-        // Sides drafted out (a countersink's cone): the angle is a parameter of its own too.
+        // Sides drafted out (a countersink's cone): the angle is a parameter of its own too. When
+        // the drawing dimensions the cone's included angle, the draft is half of it.
         if e.taper.abs() > 1e-9 {
-            extent["taper"] = json!(number(e.taper));
+            let sign = if e.taper < 0.0 { "-" } else { "" };
+            let taper = angles
+                .iter()
+                .find(|(deg, _)| (deg - 2.0 * e.taper.abs()).abs() < 1e-6)
+                .map(|(_, p)| {
+                    *linked += 1;
+                    format!("{sign}{p} / 2")
+                })
+                .unwrap_or_else(|| number(e.taper));
+            extent["taper"] = json!(taper);
             *next_param += 1;
             names.push(format!("d{next_param}"));
         }
@@ -513,9 +547,10 @@ struct Sketch {
     round: Vec<(usize, f64, usize)>,
     constraints: Vec<Value>,
     counters: HashMap<&'static str, u32>,
-    /// Dimensions: the constraint without its id, its parameter's name, its value, and the
-    /// expression it takes from another dimension, if it does.
-    dimensions: Vec<(Value, String, f64, Option<String>)>,
+    /// Dimensions: the constraint without its id, its parameter's name, its value (mm, or
+    /// radians for an angle), the expression it takes from another dimension or the angle in
+    /// degrees, and the parameter's unit.
+    dimensions: Vec<(Value, String, f64, Option<String>, &'static str)>,
     /// The curves each of the drawing's entities became, by entity index.
     of_entity: HashMap<usize, Vec<String>>,
 }
@@ -741,6 +776,39 @@ impl Sketch {
         self.at.get(&key(p)).copied()
     }
 
+    /// Adds an angle dimension between the straight curves through `lines[0]` and `lines[1]`
+    /// (sketch coordinates), `degrees` as the drawing gives it. Of the angle and its supplement,
+    /// the one matching how the two lines run is used. False when this sketch has no such lines.
+    fn angle(&mut self, lines: [[Point; 2]; 2], degrees: f64, param: &str) -> bool {
+        let through = |pair: [Point; 2]| {
+            self.curves.iter().position(|c| {
+                c["type"] == "line" && {
+                    let (a, b) = (self.pos[c["a"].as_u64().unwrap() as usize], self.pos[c["b"].as_u64().unwrap() as usize]);
+                    let d = [b[0] - a[0], b[1] - a[1]];
+                    let len = (d[0] * d[0] + d[1] * d[1]).sqrt();
+                    len > 1e-9 && pair.iter().all(|p| ((p[0] - a[0]) * d[1] - (p[1] - a[1]) * d[0]).abs() / len < 1e-3)
+                }
+            })
+        };
+        let (Some(a), Some(b)) = (through(lines[0]), through(lines[1])) else { return false };
+        if a == b {
+            return false;
+        }
+        let dir = |c: usize| {
+            let (p, q) = (self.pos[self.curves[c]["a"].as_u64().unwrap() as usize], self.pos[self.curves[c]["b"].as_u64().unwrap() as usize]);
+            [q[0] - p[0], q[1] - p[1]]
+        };
+        let (u, v) = (dir(a), dir(b));
+        let drawn = (u[0] * v[1] - u[1] * v[0]).atan2(u[0] * v[0] + u[1] * v[1]).abs().to_degrees();
+        let value = if (drawn - degrees).abs() <= (drawn - (180.0 - degrees)).abs() { degrees } else { 180.0 - degrees };
+        let constraint = json!({"a": a, "b": b, "type": "angle"});
+        if self.dimensions.iter().any(|(c, _, _, _, _)| *c == constraint) {
+            return true;
+        }
+        self.dimensions.push((constraint, param.to_string(), value.to_radians(), Some(number(value)), "deg"));
+        true
+    }
+
     /// The nearest point level with `p` along axis `ax` (same x for 0, same y for 1), other than
     /// `not`.
     fn level(&self, p: Point, ax: usize, not: Option<usize>) -> Option<usize> {
@@ -814,10 +882,10 @@ impl Sketch {
             _ => return Err(Some("angle and ordinate dimensions are not placed yet")),
         };
         // The same measurement twice is placed once.
-        if self.dimensions.iter().any(|(c, _, _, _)| *c == constraint) {
+        if self.dimensions.iter().any(|(c, _, _, _, _)| *c == constraint) {
             return Ok(None);
         }
-        self.dimensions.push((constraint, param.to_string(), value, None));
+        self.dimensions.push((constraint, param.to_string(), value, None, "mm"));
         Ok(sizes)
     }
 
@@ -826,7 +894,7 @@ impl Sketch {
     fn spanned(&self, ax: usize, lo: f64, hi: f64) -> bool {
         let kind = if ax == 0 { "distance_x" } else { "distance_y" };
         let touches = |level: f64| {
-            self.dimensions.iter().any(|(c, _, _, _)| {
+            self.dimensions.iter().any(|(c, _, _, _, _)| {
                 c["type"] == kind
                     && ["p", "q"].iter().any(|k| c[*k].as_u64().is_some_and(|i| (self.pos[i as usize][ax] - level).abs() < 1e-3))
             })
@@ -844,7 +912,7 @@ impl Sketch {
         let Some(q) = self.level(at, ax, Some(p)) else { return false };
         let (p, q) = if self.pos[p][ax] <= self.pos[q][ax] { (p, q) } else { (q, p) };
         let constraint = json!({"p": p, "q": q, "type": if ax == 0 { "distance_x" } else { "distance_y" }});
-        self.dimensions.push((constraint, param.to_string(), value, Some(expr.to_string())));
+        self.dimensions.push((constraint, param.to_string(), value, Some(expr.to_string()), "mm"));
         true
     }
 
@@ -902,13 +970,13 @@ impl Sketch {
 
     /// The sketch as the design file writes it, adding its dimensions' parameters to `params`.
     fn finish(mut self, params: &mut Vec<Value>) -> Value {
-        for (mut constraint, name, value, expr) in std::mem::take(&mut self.dimensions) {
+        for (mut constraint, name, value, expr, unit) in std::mem::take(&mut self.dimensions) {
             let n = self.next("k");
             constraint["id"] = json!(format!("k{n}"));
             constraint["param"] = json!(name);
             constraint["value"] = json!(value);
             self.constraints.push(constraint);
-            params.push(json!({"expr": expr.unwrap_or_else(|| number(value)), "model": true, "name": name, "unit": "mm"}));
+            params.push(json!({"expr": expr.unwrap_or_else(|| number(value)), "model": true, "name": name, "unit": unit}));
         }
         let counters: serde_json::Map<String, Value> =
             self.counters.into_iter().map(|(k, v)| (k.to_string(), json!(v))).collect();
