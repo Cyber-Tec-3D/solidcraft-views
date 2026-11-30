@@ -29,7 +29,7 @@ impl Guest for Plugin {
     fn execute(entry: String, params: String) -> Result<String, PluginError> {
         let params: Value = serde_json::from_str(&params).map_err(|e| invalid("params", e))?;
         match entry.as_str() {
-            "read_drawing" => read_drawing(&params),
+            "read-drawing" => read_drawing(&params),
             _ => Err(invalid("entry", format!("no entry `{entry}`"))),
         }
     }

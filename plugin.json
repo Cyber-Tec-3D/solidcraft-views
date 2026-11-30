@@ -10,7 +10,7 @@
     "module": "plugin.wasm",
     "commands": [],
     "entries": [{
-      "name": "read_drawing",
+      "name": "read-drawing",
       "effect": "read",
       "input_schema": {
         "type": "object",
