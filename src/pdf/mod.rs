@@ -79,19 +79,19 @@ pub fn read(bytes: &[u8]) -> Result<(Drawing, Read), ReadError> {
     let mut run = Run { file: &file, out: Vec::new(), fills: 0, arrows: Vec::new(), fonts: HashMap::new() };
     let state = Gfx { ctm: base, dash: Vec::new(), width: 1.0 };
     run.content(&content, &resources, state, 0);
-    let (entities, scale, source, disagree) = assemble(run.out, &run.arrows, run.fills, 0.0, None);
+    let (entities, scale, source, disagree) = assemble(run.out, &run.arrows, run.fills, 0.0, None, None);
     let mut layers: HashMap<String, Layer> = HashMap::new();
     for e in &entities {
         layers.entry(e.layer.clone()).or_insert(Layer { linetype: "CONTINUOUS".into(), shown: true });
     }
-    Ok((Drawing { units: Units::Millimetres, layers, entities }, Read { scale, source, note_disagrees: disagree, pages: pages.len() }))
+    Ok((Drawing { units: Units::Millimetres, precision: 0.0, layers, entities }, Read { scale, source, note_disagrees: disagree, pages: pages.len() }))
 }
 
 /// From a page's entities, in points on the paper, to the drawing's, in millimetres at full size:
 /// dimension graphics marked and dimensions rebuilt, the scale found (or `given`), sizes scaled,
 /// dashes joined and centre lines found. `fuzz` is how far apart, in points, things that meet
 /// may be drawn: 0 for a PDF's exact geometry, about a pixel and a half for a scan's.
-pub(crate) fn assemble(mut out: Vec<Entity>, arrows: &[[Point; 2]], fills: usize, fuzz: f64, given: Option<f64>) -> (Vec<Entity>, f64, ScaleSource, Option<f64>) {
+pub(crate) fn assemble(mut out: Vec<Entity>, arrows: &[[Point; 2]], fills: usize, fuzz: f64, given: Option<f64>, dash_layer: Option<&str>) -> (Vec<Entity>, f64, ScaleSource, Option<f64>) {
     let marked = mark_dimensions(&mut out, arrows, fuzz);
     let found = dimensions(&out, &marked);
 
@@ -116,7 +116,7 @@ pub(crate) fn assemble(mut out: Vec<Entity>, arrows: &[[Point; 2]], fills: usize
         entities.push(Entity { shape: Shape::Other("FILL".into()), layer: "0".into(), style: Style::Solid });
     }
     let fuzz_mm = fuzz * k;
-    let (mut entities, joined) = join_dashes(entities, fuzz_mm);
+    let (mut entities, joined) = join_dashes(entities, fuzz_mm, dash_layer);
     // A dashed line's last dash rarely ends where the line does: reach to the edge it meets, up
     // to a dash and gap (5 mm on the paper) further.
     reach_edges(&mut entities, joined, 5.0 * scale);
@@ -853,7 +853,13 @@ fn mark_dimensions(entities: &mut [Entity], arrows: &[[Point; 2]], fuzz: f64) ->
     let mut tick_mids: Vec<Point> = Vec::new();
     for &(i, a, b) in &lines {
         let len = dist(a, b);
-        if len > 5.0 / MM_PER_PT || len < 1e-6 {
+        // A tick is a millimetre to 5 mm long, with its ends free: a corner a scan rounded into
+        // a tiny diagonal has its ends on the edges it joins.
+        if len > 5.0 / MM_PER_PT || len < 1.0 / MM_PER_PT {
+            continue;
+        }
+        let free = |p: Point| !lines.iter().any(|&(j, c, d)| j != i && (dist(c, p) < tol || dist(d, p) < tol));
+        if !free(a) || !free(b) {
             continue;
         }
         let mid = [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0];
@@ -1115,7 +1121,8 @@ fn dimensions(entities: &[Entity], marked: &Marked) -> Vec<Entity> {
 
 /// Joins dashed lines a PDF drew as separate short strokes (as AutoCAD exports linetypes) into
 /// one line each, styled by the pattern: even dashes hidden, long and short a centre line.
-fn join_dashes(entities: Vec<Entity>, fuzz: f64) -> (Vec<Entity>, usize) {
+/// `only`: the layer dashes must be on (a scan's thin lines, when it has two weights).
+fn join_dashes(entities: Vec<Entity>, fuzz: f64, only: Option<&str>) -> (Vec<Entity>, usize) {
     // Short solid lines, grouped by the infinite line they lie on.
     let lengths: Vec<f64> = entities.iter().filter_map(|e| match e.shape {
         Shape::Line { a, b } => Some(dist(a, b)),
@@ -1160,7 +1167,7 @@ fn join_dashes(entities: Vec<Entity>, fuzz: f64) -> (Vec<Entity>, usize) {
     for (i, e) in entities.iter().enumerate() {
         let Shape::Line { a, b } = e.shape else { continue };
         let len = dist(a, b);
-        if e.style != Style::Solid || e.layer == DIMENSION_LAYER || len > short || len < 1e-9 || touched(i, a, b) {
+        if e.style != Style::Solid || e.layer == DIMENSION_LAYER || only.is_some_and(|l| e.layer != l) || len > short || len < 1e-9 || touched(i, a, b) {
             continue;
         }
         let mut angle = (b[1] - a[1]).atan2(b[0] - a[0]);
@@ -1367,7 +1374,7 @@ mod tests {
             let x = k as f64 * 5.0;
             entities.push(Entity { shape: Shape::Line { a: [x, 20.0], b: [x + 3.0, 20.0] }, layer: "0".into(), style: Style::Solid });
         }
-        let (out, joined) = join_dashes(entities, 0.0);
+        let (out, joined) = join_dashes(entities, 0.0, None);
         assert_eq!((out.len(), joined), (2, 1));
         assert!(out.iter().any(|e| e.style == Style::Hidden && e.shape == Shape::Line { a: [0.0, 20.0], b: [23.0, 20.0] }), "{out:?}");
     }

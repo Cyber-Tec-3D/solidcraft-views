@@ -22,6 +22,11 @@ use std::collections::HashMap;
 use crate::dxf::{Drawing, Entity, Layer, Point, ReadError, Shape, Style, Units};
 use crate::pdf;
 
+/// The layer thin lines go on while they are read, and the one thin solid lines end on: its name
+/// marks it as annotation.
+const THIN: &str = "SCAN THIN";
+const THIN_ANNOTATION: &str = "SCAN THIN ANNOTATION";
+
 /// What the reader says about the scan, for the report.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Read {
@@ -34,6 +39,8 @@ pub struct Read {
     pub tilt: f64,
     pub scale: f64,
     pub halved: bool,
+    /// The step sizes were rounded to, in mm (0 for none).
+    pub rounded: f64,
 }
 
 pub fn is_image(bytes: &[u8]) -> bool {
@@ -54,6 +61,7 @@ pub fn read(bytes: &[u8], scale: f64, dpi: Option<f64>) -> Result<(Drawing, Read
     }
     let ink = threshold(&grey);
     drop(grey);
+    let depth = distance(&ink, w, h);
     let mut skel = ink;
     thin(&mut skel, w, h);
     let chains = trace(&skel, w, h);
@@ -62,31 +70,97 @@ pub fn read(bytes: &[u8], scale: f64, dpi: Option<f64>) -> Result<(Drawing, Read
     // Pixels to points on the paper; image y runs down, the drawing's up.
     let pt_per_px = 72.0 / dpi_value;
     let mut out: Vec<Entity> = Vec::new();
+    // Each chain's stroke width: twice the median distance from its middle to the paper.
+    let mut widths: Vec<(f64, usize)> = Vec::new();
+    let mut entity_width: Vec<f64> = Vec::new();
     for chain in chains {
         if chain.points.len() < 3 {
             continue;
         }
+        let mut d: Vec<u16> = chain.points.iter().map(|&(x, y)| depth[y * w + x]).collect();
+        d.sort_unstable();
+        let width = 2.0 * d[d.len() / 2] as f64 / 3.0;
+        widths.push((width, chain.points.len()));
         let pts: Vec<Point> = chain.points.iter().map(|&(x, y)| [x as f64 * pt_per_px, (h - 1 - y) as f64 * pt_per_px]).collect();
-        out.extend(fit(&pts, chain.closed, pt_per_px));
+        for e in fit(&pts, chain.closed, pt_per_px) {
+            out.push(e);
+            entity_width.push(width);
+        }
+    }
+    drop(depth);
+    // ISO 128: visible outlines thick, everything else (dimensions, text, hidden and centre lines)
+    // thin. When the drawing has two weights, thin lines are marked to set aside after their
+    // dashes are joined.
+    let weights = two_weights(&widths);
+    if let Some(split) = weights {
+        for (e, &wd) in out.iter_mut().zip(&entity_width) {
+            if wd < split {
+                e.layer = THIN.into();
+            }
+        }
     }
     let tilt = straighten(&mut out);
+    square_corners(&mut out, 4.0 * pt_per_px);
     square_up(&mut out, 1.5 * pt_per_px);
     join_straight(&mut out, 1.5 * pt_per_px);
+    merge_arcs(&mut out, 2.0 * pt_per_px);
     // Closed loops far smaller than lettering are letters (an O, a 0, the holes of an 8).
     let letter = 1.0 / pdf::MM_PER_PT;
     for e in out.iter_mut() {
         if matches!(e.shape, Shape::Circle { radius, .. } if radius < letter) {
-            e.layer = "SCAN TEXT".into();
+            e.layer = "SCAN TEXT ANNOTATION".into();
         }
     }
 
     let fuzz = 1.5 * pt_per_px;
-    let (entities, scale, _, _) = pdf::assemble(out, &[], 0, fuzz, Some(scale));
+    // With two weights, hidden lines are thin (ISO 128): only thin pieces can be dashes, so a
+    // thick letter stroke is never one.
+    let (mut entities, scale, _, _) = pdf::assemble(out, &[], 0, fuzz, Some(scale), weights.map(|_| THIN));
+    // Thin dashes joined into hidden and centre lines are part of the views; thin solid lines are
+    // dimensions, leaders and text.
+    for e in entities.iter_mut().filter(|e| e.layer == THIN) {
+        e.layer = if e.style == Style::Solid { THIN_ANNOTATION.into() } else { "0".into() };
+    }
     let mut layers: HashMap<String, Layer> = HashMap::new();
     for e in &entities {
         layers.entry(e.layer.clone()).or_insert(Layer { linetype: "CONTINUOUS".into(), shown: true });
     }
-    Ok((Drawing { units: Units::Millimetres, layers, entities }, Read { width: w, height: h, dpi: dpi_value, dpi_from_file, tilt, scale, halved }))
+    let precision = fuzz * pdf::MM_PER_PT * scale;
+    Ok((Drawing { units: Units::Millimetres, precision, layers, entities }, Read { width: w, height: h, dpi: dpi_value, dpi_from_file, tilt, scale, halved, rounded: 0.0 }))
+}
+
+/// The step to round a scan's sizes to: the one asked for, but at least twice the scan's precision
+/// (rounded up to a half millimetre), or rounding would go the wrong way as often as not. 0 asks
+/// for none.
+pub fn step(asked: f64, precision: f64) -> f64 {
+    if asked <= 0.0 {
+        return 0.0;
+    }
+    asked.max((2.0 * precision / 0.5).ceil() * 0.5)
+}
+
+/// Rounds each view's sizes to `step` mm, measured from the view's lowest corner: points to the
+/// nearest step, and circles' and arcs' diameters to the nearest step. A scan reads sizes to
+/// about a pixel; drawings are dimensioned in round numbers, so 4.92 is 5.
+pub fn round_views(drawing: &mut Drawing, layout: &crate::views::Layout, step: f64) {
+    if step <= 0.0 {
+        return;
+    }
+    let snap = |v: f64, o: f64| o + ((v - o) / step).round() * step;
+    for view in &layout.views {
+        let o = view.extent[0];
+        let p = |q: Point| [snap(q[0], o[0]), snap(q[1], o[1])];
+        let r = |v: f64| (((2.0 * v) / step).round() * step / 2.0).max(step / 2.0);
+        for &i in &view.entities {
+            let e = &mut drawing.entities[i];
+            e.shape = match std::mem::replace(&mut e.shape, Shape::Other(String::new())) {
+                Shape::Line { a, b } => Shape::Line { a: p(a), b: p(b) },
+                Shape::Circle { centre, radius } => Shape::Circle { centre: p(centre), radius: r(radius) },
+                Shape::Arc { centre, radius, start, end } => Shape::Arc { centre: p(centre), radius: r(radius), start, end },
+                other => other,
+            };
+        }
+    }
 }
 
 /// Grey pixels (0 black to 255 white), with the resolution the file gives, if any.
@@ -179,6 +253,75 @@ fn threshold(grey: &[u8]) -> Vec<bool> {
         }
     }
     grey.iter().map(|&g| (g as usize) <= level).collect()
+}
+
+/// Each ink pixel's distance to the paper, in thirds of a pixel (the 3-4 chamfer distance).
+fn distance(ink: &[bool], w: usize, h: usize) -> Vec<u16> {
+    let big = u16::MAX / 2;
+    let mut d: Vec<u16> = ink.iter().map(|&b| if b { big } else { 0 }).collect();
+    for y in 0..h {
+        for x in 0..w {
+            let i = y * w + x;
+            if d[i] == 0 {
+                continue;
+            }
+            let mut v = d[i];
+            if x > 0 { v = v.min(d[i - 1] + 3) }
+            if y > 0 {
+                v = v.min(d[i - w] + 3);
+                if x > 0 { v = v.min(d[i - w - 1] + 4) }
+                if x + 1 < w { v = v.min(d[i - w + 1] + 4) }
+            }
+            d[i] = v;
+        }
+    }
+    for y in (0..h).rev() {
+        for x in (0..w).rev() {
+            let i = y * w + x;
+            if d[i] == 0 {
+                continue;
+            }
+            let mut v = d[i];
+            if x + 1 < w { v = v.min(d[i + 1] + 3) }
+            if y + 1 < h {
+                v = v.min(d[i + w] + 3);
+                if x + 1 < w { v = v.min(d[i + w + 1] + 4) }
+                if x > 0 { v = v.min(d[i + w - 1] + 4) }
+            }
+            d[i] = v;
+        }
+    }
+    d
+}
+
+/// The width between a drawing's thin and thick lines, when it has both: Otsu's split of the
+/// stroke widths of its longer lines (weighted by length), used when the thick lines are at
+/// least 1.4 times as wide as the thin.
+fn two_weights(widths: &[(f64, usize)]) -> Option<f64> {
+    let long: Vec<(f64, f64)> = widths.iter().filter(|w| w.1 >= 20).map(|&(w, n)| (w, n as f64)).collect();
+    if long.len() < 4 {
+        return None;
+    }
+    let mut candidates: Vec<f64> = long.iter().map(|w| w.0).collect();
+    candidates.sort_by(f64::total_cmp);
+    candidates.dedup();
+    let total: f64 = long.iter().map(|w| w.1).sum();
+    let mut best: Option<(f64, f64, f64, f64)> = None; // (between-class score, split, thin mean, thick mean)
+    for k in 1..candidates.len() {
+        let split = (candidates[k - 1] + candidates[k]) / 2.0;
+        let (lo, hi): (Vec<&(f64, f64)>, Vec<&(f64, f64)>) = long.iter().partition(|w| w.0 < split);
+        let (wl, wh) = (lo.iter().map(|w| w.1).sum::<f64>(), hi.iter().map(|w| w.1).sum::<f64>());
+        if wl == 0.0 || wh == 0.0 {
+            continue;
+        }
+        let (ml, mh) = (lo.iter().map(|w| w.0 * w.1).sum::<f64>() / wl, hi.iter().map(|w| w.0 * w.1).sum::<f64>() / wh);
+        let score = wl * wh / (total * total) * (mh - ml).powi(2);
+        if best.is_none_or(|b| score > b.0) {
+            best = Some((score, split, ml, mh));
+        }
+    }
+    let (_, split, thin, thick) = best?;
+    (thick >= thin * 1.4).then_some(split)
 }
 
 /// Zhang and Suen's thinning: peels ink from its edges until each stroke is one pixel wide.
@@ -340,7 +483,9 @@ fn fit(pts: &[Point], closed: bool, px: f64) -> Vec<Entity> {
     let curved = simple.len() > 3;
     if curved || closed {
         if let Some((c, r, rms)) = fit_circle(pts) {
-            if r > 2.0 * px && rms < 0.6 * px.max(r * 0.01) {
+            // Within about a pixel (thinning bends a line a little where others cross it), or
+            // 2% of the radius for big circles.
+            if r > 2.0 * px && rms < (0.9 * px).max(r * 0.02) {
                 if closed {
                     return vec![entity(Shape::Circle { centre: c, radius: r })];
                 }
@@ -538,43 +683,159 @@ fn square_up(entities: &mut [Entity], tol: f64) {
     }
 }
 
-/// Rejoins straight lines that thinning broke where others cross or meet them: two lines with an
-/// end in common (within `tol`) and running on in the same direction become one. A dimension's
-/// tick, crossed by its dimension line, is one tick again; a line crossed by another is one line.
+/// Thinning rounds a corner into a short diagonal. A line shorter than `short` linking two lines
+/// that meet at more than 45 degrees goes, and the two are extended to where they cross.
+fn square_corners(entities: &mut Vec<Entity>, short: f64) {
+    let tol = short * 0.5;
+    loop {
+        let lines: Vec<(usize, Point, Point)> = entities.iter().enumerate().filter_map(|(i, e)| match e.shape {
+            Shape::Line { a, b } => Some((i, a, b)),
+            _ => None,
+        }).collect();
+        let mut done = None;
+        'look: for &(k, p, q) in &lines {
+            if dist(p, q) >= short {
+                continue;
+            }
+            // The lines at each end of this short one.
+            let at = |end: Point| lines.iter().find(|&&(j, a, b)| j != k && (dist(a, end) < tol || dist(b, end) < tol)).copied();
+            let (Some((i, a1, b1)), Some((j, a2, b2))) = (at(p), at(q)) else { continue };
+            if i == j || dist(a1, b1) < short || dist(a2, b2) < short {
+                continue;
+            }
+            let (u, v) = ([b1[0] - a1[0], b1[1] - a1[1]], [b2[0] - a2[0], b2[1] - a2[1]]);
+            let cross = u[0] * v[1] - u[1] * v[0];
+            let (lu, lv) = (u[0].hypot(u[1]), v[0].hypot(v[1]));
+            if cross.abs() < (45.0f64).to_radians().sin() * lu * lv {
+                continue;
+            }
+            // Where the two lines cross.
+            let t = ((a2[0] - a1[0]) * v[1] - (a2[1] - a1[1]) * v[0]) / cross;
+            let x = [a1[0] + u[0] * t, a1[1] + u[1] * t];
+            if dist(x, p) > short * 2.0 {
+                continue 'look;
+            }
+            done = Some((k, i, p, j, q, x));
+            break;
+        }
+        let Some((k, i, p, j, q, x)) = done else { break };
+        for (idx, end) in [(i, p), (j, q)] {
+            if let Shape::Line { a, b } = &mut entities[idx].shape {
+                if dist(*a, end) < dist(*b, end) { *a = x } else { *b = x }
+            }
+        }
+        entities.remove(k);
+    }
+}
+
+/// Arcs a crossing line split a circle into (a hole's centre lines cross it four times) are one
+/// circle again: arcs on one layer with centres and radii within `tol` (or a tenth of the radius), going 270
+/// degrees or more round between them, become the circle through them.
+fn merge_arcs(entities: &mut Vec<Entity>, tol: f64) {
+    let arcs: Vec<(usize, Point, f64, f64)> = entities
+        .iter()
+        .enumerate()
+        .filter_map(|(i, e)| match e.shape {
+            Shape::Arc { centre, radius, start, end } => Some((i, centre, radius, (end - start).rem_euclid(360.0))),
+            _ => None,
+        })
+        .collect();
+    let mut taken = vec![false; arcs.len()];
+    let mut drop: Vec<usize> = Vec::new();
+    let mut circles: Vec<Entity> = Vec::new();
+    for k in 0..arcs.len() {
+        if taken[k] {
+            continue;
+        }
+        let (i, c, r, _) = arcs[k];
+        let near = |m: usize| {
+            let (j, c2, r2, _) = arcs[m];
+            // A quarter circle's fit is rough: centres and radii within a tenth of the radius.
+            entities[j].layer == entities[i].layer && dist(c, c2) < tol.max(r * 0.1) && (r - r2).abs() < tol.max(r * 0.1)
+        };
+        let group: Vec<usize> = (k..arcs.len()).filter(|&m| !taken[m] && near(m)).collect();
+        let sweep: f64 = group.iter().map(|&m| arcs[m].3).sum();
+        // Three quarters of the way round is a circle: a leader or centre line crossing it can
+        // leave a stretch too short to fit.
+        if sweep >= 270.0 {
+            // One circle through points along all the arcs: truer than averaging their fits.
+            let mut pts = Vec::new();
+            for &m in &group {
+                if let Shape::Arc { centre, radius, start, end } = entities[arcs[m].0].shape {
+                    let span = (end - start).rem_euclid(360.0);
+                    for k in 0..=8 {
+                        let a = (start + span * k as f64 / 8.0).to_radians();
+                        pts.push([centre[0] + radius * a.cos(), centre[1] + radius * a.sin()]);
+                    }
+                }
+            }
+            let (centre, radius) = match fit_circle(&pts) {
+                Some((c, r, _)) => (c, r),
+                None => (c, r),
+            };
+            for &m in &group {
+                taken[m] = true;
+                drop.push(arcs[m].0);
+            }
+            circles.push(Entity { shape: Shape::Circle { centre, radius }, layer: entities[i].layer.clone(), style: Style::Solid });
+        }
+    }
+    drop.sort_unstable();
+    for &i in drop.iter().rev() {
+        entities.remove(i);
+    }
+    entities.extend(circles);
+}
+
+/// Rejoins straight lines that thinning broke where others cross or meet them: two lines whose
+/// ends are within `gap` of each other, each in line with the other (within a couple of pixels),
+/// and running on in the same direction, become one. Thinning can shift the two halves of a line
+/// where it crosses others, so their ends need not meet. A dimension's tick, crossed by its
+/// dimension line, is one tick again; a line crossed by another is one line.
 fn join_straight(entities: &mut Vec<Entity>, tol: f64) {
+    let gap = tol * 3.5;
     loop {
         let lines: Vec<(usize, Point, Point)> = entities
             .iter()
             .enumerate()
             .filter_map(|(i, e)| match e.shape {
-                Shape::Line { a, b } if e.layer == "0" => Some((i, a, b)),
+                Shape::Line { a, b } if (e.layer == "0" || e.layer == THIN) && dist(a, b) > 1e-9 => Some((i, a, b)),
                 _ => None,
             })
             .collect();
-        let mut by_end: HashMap<(i64, i64), Vec<(usize, Point, Point)>> = HashMap::new();
-        let cell = (tol * 2.0).max(1e-9);
+        let layer_of = |i: usize| entities[i].layer.clone();
+        let cell = gap.max(1e-9);
+        let mut grid: HashMap<(i64, i64), Vec<(usize, Point, Point)>> = HashMap::new();
         for &(i, a, b) in &lines {
-            by_end.entry(((a[0] / cell).round() as i64, (a[1] / cell).round() as i64)).or_default().push((i, a, b));
-            by_end.entry(((b[0] / cell).round() as i64, (b[1] / cell).round() as i64)).or_default().push((i, b, a));
+            for (end, far) in [(a, b), (b, a)] {
+                grid.entry(((end[0] / cell).floor() as i64, (end[1] / cell).floor() as i64)).or_default().push((i, end, far));
+            }
         }
-        // Each meeting point: pair the lines leaving it in opposite directions, best pair first.
+        let off = |p: Point, a: Point, b: Point| {
+            let l = dist(a, b).max(1e-12);
+            ((p[0] - a[0]) * (b[1] - a[1]) - (p[1] - a[1]) * (b[0] - a[0])).abs() / l
+        };
         let mut merge: Option<(usize, usize, Point, Point)> = None;
-        'outer: for group in by_end.values() {
-            for (x, &(i, at_i, far_i)) in group.iter().enumerate() {
-                for &(j, at_j, far_j) in &group[x + 1..] {
-                    if i == j || dist(at_i, at_j) > tol {
-                        continue;
-                    }
-                    let (u, v) = ([far_i[0] - at_i[0], far_i[1] - at_i[1]], [far_j[0] - at_j[0], far_j[1] - at_j[1]]);
-                    let (lu, lv) = (u[0].hypot(u[1]), v[0].hypot(v[1]));
-                    if lu < 1e-9 || lv < 1e-9 {
-                        continue;
-                    }
-                    // Opposite directions, within 3 degrees.
-                    let cos = (u[0] * v[0] + u[1] * v[1]) / (lu * lv);
-                    if cos < -(3.0f64.to_radians().cos()) {
-                        merge = Some((i, j, far_i, far_j));
-                        break 'outer;
+        'outer: for &(i, a, b) in &lines {
+            for (end_i, far_i) in [(a, b), (b, a)] {
+                let (gx, gy) = ((end_i[0] / cell).floor() as i64, (end_i[1] / cell).floor() as i64);
+                for dx in -1..=1 {
+                    for dy in -1..=1 {
+                        for &(j, end_j, far_j) in grid.get(&(gx + dx, gy + dy)).map(|v| v.as_slice()).unwrap_or(&[]) {
+                            // Thick to thick and thin to thin: a thin line is not part of a thick one.
+                            if j == i || dist(end_i, end_j) > gap || layer_of(i) != layer_of(j) {
+                                continue;
+                            }
+                            let (u, v) = ([far_i[0] - end_i[0], far_i[1] - end_i[1]], [far_j[0] - end_j[0], far_j[1] - end_j[1]]);
+                            let (lu, lv) = (u[0].hypot(u[1]), v[0].hypot(v[1]));
+                            let cos = (u[0] * v[0] + u[1] * v[1]) / (lu * lv);
+                            let allowed = 3.0f64.to_radians().max((tol * 1.5 / lu.min(lv)).atan()).min(15.0f64.to_radians());
+                            // Opposite ways from the joint, and each end in line with the other line.
+                            if cos < -allowed.cos() && off(end_j, end_i, far_i) < tol * 1.5 && off(end_i, end_j, far_j) < tol * 1.5 {
+                                merge = Some((i, j, far_i, far_j));
+                                break 'outer;
+                            }
+                        }
                     }
                 }
             }
@@ -628,12 +889,48 @@ mod tests {
     #[test]
     fn lines_broken_at_a_crossing_are_one_line_each_again() {
         let l = |a: Point, b: Point| Entity { shape: Shape::Line { a, b }, layer: "0".into(), style: Style::Solid };
-        // A plus sign broken at its middle into four arms, and an L whose corner is not a crossing.
-        let mut es = vec![l([0.0, 5.0], [5.0, 5.0]), l([5.0, 5.0], [10.0, 5.0]), l([5.0, 0.0], [5.0, 5.0]), l([5.0, 5.0], [5.0, 10.0]), l([20.0, 0.0], [30.0, 0.0]), l([20.0, 0.0], [20.0, 10.0])];
+        // A plus sign broken at its middle into four arms (one pair shifted apart a little, as
+        // thinning leaves them), and an L whose corner is not a crossing.
+        let mut es = vec![l([0.0, 5.0], [4.85, 5.0]), l([5.15, 5.05], [10.0, 5.05]), l([5.0, 0.0], [5.0, 5.0]), l([5.0, 5.0], [5.0, 10.0]), l([20.0, 0.0], [30.0, 0.0]), l([20.0, 0.0], [20.0, 10.0])];
         join_straight(&mut es, 0.1);
         assert_eq!(es.len(), 4);
         let lens: Vec<f64> = es.iter().map(|e| match e.shape { Shape::Line { a, b } => dist(a, b), _ => 0.0 }).collect();
-        assert_eq!(lens.iter().filter(|l| (**l - 10.0).abs() < 1e-9).count(), 4);
+        assert_eq!(lens.iter().filter(|l| (**l - 10.0).abs() < 1e-3).count(), 4, "{lens:?}");
+    }
+
+    #[test]
+    fn a_corner_rounded_into_a_diagonal_is_square_again() {
+        let l = |a: Point, b: Point| Entity { shape: Shape::Line { a, b }, layer: "0".into(), style: Style::Solid };
+        let mut es = vec![l([0.0, 10.0], [0.0, 1.0]), l([0.0, 1.0], [1.0, 0.0]), l([1.0, 0.0], [20.0, 0.0])];
+        square_corners(&mut es, 2.0);
+        assert_eq!(es.len(), 2);
+        assert!(es.iter().all(|e| matches!(e.shape, Shape::Line { a, b } if a == [0.0, 0.0] || b == [0.0, 0.0])), "{es:?}");
+    }
+
+    #[test]
+    fn thick_and_thin_lines_are_told_apart() {
+        // Long lines 4 pixels wide and 2 wide: the split falls between.
+        let widths = [(4.0, 300), (4.2, 200), (3.8, 250), (2.0, 400), (2.1, 100), (1.9, 300), (2.0, 5)];
+        let split = two_weights(&widths).unwrap();
+        assert!(split > 2.1 && split < 3.8, "{split}");
+        // One weight only: nothing is split off.
+        assert_eq!(two_weights(&[(3.0, 300), (3.2, 200), (2.9, 250), (3.1, 400)]), None);
+        // The distance transform of a 5-pixel-wide bar: 3 (one pixel) at its edge, 9 (three) in
+        // its middle.
+        let (w, h) = (20, 9);
+        let ink: Vec<bool> = (0..w * h).map(|i| (2..7).contains(&(i / w))).collect();
+        let d = distance(&ink, w, h);
+        assert_eq!((d[2 * w + 10], d[4 * w + 10]), (3, 9));
+    }
+
+    #[test]
+    fn arcs_of_one_circle_are_the_circle() {
+        let arc = |s: f64, e: f64, dx: f64| Entity { shape: Shape::Arc { centre: [10.0 + dx, 10.0], radius: 5.0 + dx, start: s, end: e }, layer: "0".into(), style: Style::Solid };
+        let mut es = vec![arc(3.0, 87.0, 0.0), arc(93.0, 177.0, 0.05), arc(183.0, 267.0, -0.05), arc(273.0, 357.0, 0.0), arc(10.0, 80.0, 30.0)];
+        merge_arcs(&mut es, 0.2);
+        assert_eq!(es.len(), 2);
+        let Shape::Circle { centre, radius } = es[1].shape else { panic!("{es:?}") };
+        assert!(dist(centre, [10.0, 10.0]) < 0.05 && (radius - 5.0).abs() < 0.05);
     }
 
     #[test]

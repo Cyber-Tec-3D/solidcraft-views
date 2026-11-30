@@ -92,7 +92,7 @@ fn world(view: &View, p: Point) -> [f64; 2] {
 pub fn find(drawing: &Drawing, layout: &Layout) -> Found {
     let size = layout.part_size();
     let biggest = size.iter().flatten().fold(0.0f64, |a, b| a.max(*b));
-    let tol = biggest * 1e-3 + 1e-6;
+    let tol = (biggest * 1e-3 + 1e-6).max(drawing.precision);
     let used: Vec<&View> = layout.views.iter().filter(|v| v.role != Role::Other).collect();
 
     let mut cuts = Vec::new();

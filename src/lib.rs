@@ -69,7 +69,20 @@ impl Guest for Importer {
             })?;
             (d, None)
         };
-        let layout = views::find(&drawing, setting);
+        let mut drawing = drawing;
+        let mut layout = views::find(&drawing, setting);
+        // A scan's sizes, rounded to the step the drawing is dimensioned in, and its views found
+        // again from them.
+        if from_scan.is_some() {
+            let step = scan::step(options.get("round").and_then(Value::as_f64).unwrap_or(0.5), drawing.precision);
+            if step > 0.0 {
+                scan::round_views(&mut drawing, &layout, step);
+                layout = views::find(&drawing, setting);
+            }
+            if let Some(info) = from_scan.as_mut() {
+                info.rounded = step;
+            }
+        }
         let scale = drawing.units.to_mm().unwrap_or(1.0);
         let stem = file.name.rsplit_once('.').map_or(file.name.as_str(), |(s, _)| s);
 
@@ -198,7 +211,13 @@ mod print_reports {
                 } else {
                     (dxf::read(&bytes).unwrap(), None)
                 };
-                let layout = views::find(&drawing, None);
+                let mut drawing = drawing;
+                let mut layout = views::find(&drawing, None);
+                if from_scan.is_some() {
+                    let step = scan::step(0.5, drawing.precision);
+                    scan::round_views(&mut drawing, &layout, step);
+                    layout = views::find(&drawing, None);
+                }
                 let found = features::find(&drawing, &layout);
                 let scale = drawing.units.to_mm().unwrap_or(1.0);
                 let stem = name.split('.').next().unwrap();

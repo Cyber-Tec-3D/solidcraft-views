@@ -1,0 +1,14 @@
+{
+  "entry": "drawing",
+  "description": "The L bracket scanned at 200 dpi, its thin dimension lines and text set aside by line weight.",
+  "file": "drawings/scan/l-bracket.png",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 15750
+      }
+    },
+    "tolerance": 0.001
+  }
+}

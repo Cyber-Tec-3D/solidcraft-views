@@ -1,0 +1,14 @@
+{
+  "entry": "drawing",
+  "description": "The plate scanned at 200 dpi (resolution in the file): views, four holes and sizes read from the pixels, rounded to 0.5 mm.",
+  "file": "drawings/scan/plate-with-holes.png",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 34793.628
+      }
+    },
+    "tolerance": 0.001
+  }
+}

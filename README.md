@@ -19,7 +19,7 @@ for the whole idea.
 
 ## What it does now
 
-Version 0.8.0 opens a DXF or vector PDF drawing as a part, driven by the drawing's dimensions. Open it with **File › Open** or drag it onto
+Version 0.9.0 opens a DXF, vector PDF or scanned drawing as a part, driven by the drawing's dimensions. Open it with **File › Open** or drag it onto
 SolidCraft (or use **Plugins › Model from Views › Drawing views** if SolidCraft's own DXF reader
 takes File › Open), choose the projection if the drawing doesn't make it clear, and it opens as a
 new design with:
@@ -109,6 +109,24 @@ CAD sense, so the plugin works them out:
 Not yet: encrypted PDFs, pages after the first, text drawn as lines read as text, and angular
 dimensions.
 
+### Scans
+
+Scanned or flat-photographed drawings, as PNG or JPEG, open too. No AI: classic image processing.
+
+- The ink is split from the paper (Otsu's threshold), thinned to lines one pixel wide, traced,
+  and fitted: straight lines, and circles and arcs where the ink follows one. A circle split by
+  lines crossing it is one circle again. A tilted scan is straightened from its long lines.
+- **Line weights** sort geometry from annotation, as ISO 128 drawings are drawn: visible outlines
+  thick, everything else thin. When a scan has both weights, thin solid lines (dimensions,
+  leaders, text) are set aside and thin dashes become hidden and centre lines.
+- **Sizes**: the pixel size comes from the resolution in the file (or the one given when it is
+  opened), and the drawing's scale is given when it is opened (1:1 unless changed). A scan's
+  numbers are not read yet, so sizes come from the pixels, rounded to 0.5 mm (or more when the
+  scan is coarse) as drawings are dimensioned in round numbers. Check them against the drawing.
+
+Not yet: reading the numbers (without AI that means recognising a few known fonts), scans whose
+lines are all one weight, and photos taken at an angle.
+
 ### DXF
 
 It reads ASCII DXF files up to 32 MB, AutoCAD R12 to current. Blocks are read where they are
@@ -138,6 +156,9 @@ Sections, details and pictorial views are not used.
 7. Vector PDF: lines, arcs and circles, hidden and centre lines (also as AutoCAD-style separate
    dashes), dimensions rebuilt from their lines, arrowheads and numbers, and the scale worked out
    from them. **Done in 0.8.0.**
+
+8. Scans: PNG and JPEG drawings vectorised, straightened, sorted by line weight and read to the
+   nearest half millimetre. **Done in 0.9.0.**
 
 Next, still for DXF: dimensions to a slot's round end, linear dimensions at an angle, binary DXF,
 section views, and slots and steps open to an edge seen only as hidden lines. For PDF: angular
@@ -191,7 +212,9 @@ counterbore, and views and holes drawn as blocks inserted turned and mirrored. T
 the volume against the true part, worked out from its dimensions. `tools/make_test_pdfs.py`
 (needs `pip install ezdxf reportlab pikepdf`) prints six of them to PDF in `tests/drawings/pdf/`:
 1:1, 1:2, with no scale note, with AutoCAD-style dashes, on a page turned 90 degrees, and as
-PDF 1.5 with object streams.
+PDF 1.5 with object streams. `tools/make_test_scans.py` (needs poppler's `pdftoppm` and
+`pip install pillow`) renders four of those to scans in `tests/drawings/scan/`: PNG and JPEG,
+200 and 150 dpi, one at 1:2 and one turned 1.2 degrees with speckle.
 The tidy ones:
 
 | Drawing | What it is |

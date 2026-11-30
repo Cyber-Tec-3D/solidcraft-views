@@ -188,6 +188,9 @@ pub struct Entity {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Drawing {
     pub units: Units,
+    /// How far apart, in drawing units, things the drawing means to meet can be: 0 for exact
+    /// geometry (DXF, PDF), about a pixel and a half for a scan.
+    pub precision: f64,
     pub layers: HashMap<String, Layer>,
     pub entities: Vec<Entity>,
 }
@@ -371,7 +374,7 @@ pub fn read(bytes: &[u8]) -> Result<Drawing, ReadError> {
         reader.read(records, &place, 0, true);
     }
 
-    Ok(Drawing { units, layers, entities })
+    Ok(Drawing { units, precision: 0.0, layers, entities })
 }
 
 /// Where the entities being read go: an affine map onto the drawing (from the inserts they are

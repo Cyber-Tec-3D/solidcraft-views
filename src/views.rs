@@ -131,11 +131,16 @@ pub fn find(drawing: &Drawing, setting: Option<Projection>) -> Layout {
     if groups.len() > 1 {
         if let Some(b) = groups.iter().position(|g| {
             // It holds every group that matters: a note or a stray mark outside it (a scale note
-            // under the frame, a speck on a scan) does not stop a border being one.
+            // under the frame, a speck on a scan) does not stop a border being one; only
+            // something reaching across it does.
             g.outline.is_some_and(|o| {
                 let big = geom::width(o).max(geom::height(o));
+                let apart = |e: Extent| e[0][0] > o[1][0] || e[1][0] < o[0][0] || e[0][1] > o[1][1] || e[1][1] < o[0][1];
                 groups.iter().all(|h| {
-                    std::ptr::eq(g, h) || geom::contains(o, h.all, tol) || geom::width(h.all).max(geom::height(h.all)) < big * 0.03
+                    std::ptr::eq(g, h)
+                        || geom::contains(o, h.all, tol)
+                        || apart(h.all)
+                        || geom::width(h.all).max(geom::height(h.all)) < big * 0.03
                 })
             })
         }) {

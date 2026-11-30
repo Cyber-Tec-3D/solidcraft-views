@@ -340,7 +340,8 @@ pub fn scan_items(reply: &mut Value, file: &str, info: &crate::scan::Read) {
     }
     let ratio = if info.scale >= 1.0 { format!("1:{}", round(info.scale)) } else { format!("{}:1", round(1.0 / info.scale)) };
     add("info", "Scale", format!("Read at {ratio}, as chosen when it was opened."), "scan-scale");
-    add("info", "Sizes as drawn", "A scan's numbers are not read yet: sizes come from how it is drawn, to about a pixel. Check them against the drawing, and type the right values into Parameters.".into(), "scan-sizes");
+    let rounding = if info.rounded > 0.0 { format!("rounded to {} mm", round(info.rounded)) } else { "not rounded".to_string() };
+    add("info", "Sizes as drawn", format!("A scan's numbers are not read yet: sizes come from how it is drawn, {rounding}. Check them against the drawing, and type the right values into Parameters."), "scan-sizes");
 }
 
 /// At most 240 characters, which the import report allows per line.

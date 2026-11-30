@@ -1,0 +1,17 @@
+{
+  "entry": "drawing",
+  "description": "The block drawn at 1:2 and scanned to JPEG: read at the scale given, the pocket found from its hidden lines.",
+  "file": "drawings/scan/block-with-pocket.jpg",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 112000
+      }
+    },
+    "tolerance": 0.001
+  },
+  "params": {
+    "scale": "1:2"
+  }
+}

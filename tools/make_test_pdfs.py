@@ -1,7 +1,8 @@
 """Prints test drawings to vector PDF, as a CAD program's PDF output would, in tests/drawings/pdf/.
 
-Each PDF is one of the DXF test drawings, so the part it shows, and its volume, are known. The
-DXF's entities are drawn with reportlab: lines and polylines as paths, circles and arcs as Bézier
+Each PDF is one of the DXF test drawings, so the part it shows, and its volume, are known. Line
+weights are ISO 128's: visible outlines 0.5 mm, everything else 0.25 mm. The DXF's entities are
+drawn with reportlab: lines and polylines as paths, circles and arcs as Bézier
 curves, hidden and centre lines with dash patterns, dimensions and inserted blocks broken into
 the lines, filled arrowheads and text they are drawn with, and text as text. Variants:
 
@@ -58,7 +59,9 @@ class Printer:
         return (x - self.origin[0]) * self.k + 20 * PT, (y - self.origin[1]) * self.k + 20 * PT
 
     def style(self, kind):
-        self.c.setLineWidth(0.5 if kind != "CONTINUOUS" else 0.7)
+        # ISO 128 line weights: visible outlines thick (0.5 mm), everything else thin (0.25 mm):
+        # hidden and centre lines, and dimensions ("THIN").
+        self.c.setLineWidth((0.5 if kind == "CONTINUOUS" else 0.25) * PT)
         self.c.setDash(DASHES[kind] if kind in DASHES and not self.broken else [])
 
     def line(self, a, b, kind):
@@ -69,7 +72,7 @@ class Printer:
             length = math.hypot(x1 - x0, y1 - y0)
             pattern = [3, 1.5] if kind == "HIDDEN" else [12, 2, 2, 2]
             t, k = 0.0, 0
-            self.style("CONTINUOUS")
+            self.style("THIN")
             while t < length:
                 step = pattern[k % len(pattern)] * PT
                 if k % 2 == 0:
@@ -129,7 +132,7 @@ class Printer:
             self.text(at, text, e.dxf.get("char_height" if t == "MTEXT" else "height", 3))
         elif t in ("DIMENSION", "INSERT"):
             for v in e.virtual_entities():
-                self.entity(doc, v, None if t == "INSERT" else "CONTINUOUS")
+                self.entity(doc, v, None if t == "INSERT" else "THIN")
 
 
 def print_pdf(dxf, pdf, scale=1.0, notes=(), broken_dashes=False, rotate=False):
