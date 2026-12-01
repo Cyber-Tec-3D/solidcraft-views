@@ -122,7 +122,8 @@ pub fn find(drawing: &Drawing, setting: Option<Projection>) -> Layout {
         return empty;
     };
     let size = geom::width(all).max(geom::height(all));
-    let tol = (size * 1e-5).max(1e-9);
+    // Things that meet: exactly, for CAD geometry; within its precision, for a scan.
+    let tol = (size * 1e-5).max(1e-9).max(drawing.precision);
 
     let mut groups = touching_groups(&pieces, all, tol);
 

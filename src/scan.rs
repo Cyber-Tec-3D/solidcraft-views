@@ -70,30 +70,41 @@ pub fn read(bytes: &[u8], scale: f64, dpi: Option<f64>) -> Result<(Drawing, Read
     // Pixels to points on the paper; image y runs down, the drawing's up.
     let pt_per_px = 72.0 / dpi_value;
     let mut out: Vec<Entity> = Vec::new();
-    // Each chain's stroke width: twice the distance from its middle to the paper.
-    let mut widths: Vec<(f64, usize)> = Vec::new();
-    let mut entity_width: Vec<f64> = Vec::new();
-    for chain in chains {
-        if chain.points.len() < 3 {
-            continue;
-        }
-        let mut d: Vec<u16> = chain.points.iter().map(|&(x, y)| depth[y * w + x]).collect();
+    // Each chain's stroke width: twice the distance from its middle to the paper, at its thinner
+    // parts (30th percentile): an arrowhead on the end of a leader does not make the leader thick;
+    // an outline is the same width all along.
+    let mut chains: Vec<Chain> = chains.into_iter().filter(|c| c.points.len() >= 3).collect();
+    let width_of = |c: &Chain| {
+        let mut d: Vec<u16> = c.points.iter().map(|&(x, y)| depth[y * w + x]).collect();
         d.sort_unstable();
-        // The thinner parts' width (30th percentile): an arrowhead on the end of a leader does
-        // not make the leader thick; an outline is the same width all along.
-        let width = 2.0 * d[d.len() * 3 / 10] as f64 / 3.0;
-        widths.push((width, chain.points.len()));
-        let pts: Vec<Point> = chain.points.iter().map(|&(x, y)| [x as f64 * pt_per_px, (h - 1 - y) as f64 * pt_per_px]).collect();
-        for e in fit(&pts, chain.closed, pt_per_px) {
-            out.push(e);
-            entity_width.push(width);
-        }
-    }
-    drop(depth);
+        2.0 * d[d.len() * 3 / 10] as f64 / 3.0
+    };
+    let mut widths: Vec<(f64, usize)> = chains.iter().map(|c| (width_of(c), c.points.len())).collect();
     // ISO 128: visible outlines thick, everything else (dimensions, text, hidden and centre lines)
     // thin. When the drawing has two weights, thin lines are marked to set aside after their
     // dashes are joined.
     let weights = two_weights(&widths);
+    // A thin line touching an outline splits it there when it is traced (a radius dimension's
+    // leader on a fillet). Where exactly two thick lines end at a pixel, they are one line again,
+    // so a fillet is fitted whole.
+    if let Some(split) = weights {
+        rejoin_thick(&mut chains, &mut widths, split);
+    }
+    drop(depth);
+    // The outlines' stroke width, in pixels: a fillet is well over twice it.
+    let thick_px = {
+        let mut t: Vec<f64> = widths.iter().filter(|w| weights.is_none_or(|s| w.0 >= s) && w.1 >= 20).map(|w| w.0).collect();
+        t.sort_by(f64::total_cmp);
+        t.get(t.len() / 2).copied().unwrap_or(3.0).max(2.0)
+    };
+    let mut entity_width: Vec<f64> = Vec::new();
+    for (chain, &(width, _)) in chains.iter().zip(&widths) {
+        let pts: Vec<Point> = chain.points.iter().map(|&(x, y)| [x as f64 * pt_per_px, (h - 1 - y) as f64 * pt_per_px]).collect();
+        for e in fit(&pts, chain.closed, pt_per_px, 2.5 * thick_px * pt_per_px) {
+            out.push(e);
+            entity_width.push(width);
+        }
+    }
     if let Some(split) = weights {
         for (e, &wd) in out.iter_mut().zip(&entity_width) {
             if wd < split {
@@ -109,6 +120,7 @@ pub fn read(bytes: &[u8], scale: f64, dpi: Option<f64>) -> Result<(Drawing, Read
     square_up(&mut out, 1.5 * pt_per_px);
     join_straight(&mut out, 1.5 * pt_per_px);
     merge_arcs(&mut out, 2.0 * pt_per_px);
+    complete_circles(&mut out, 1.5 * pt_per_px);
     drop_scraps_on_circles(&mut out, 1.5 * pt_per_px);
     // Closed loops far smaller than lettering are letters (an O, a 0, the holes of an 8).
     let letter = 1.0 / pdf::MM_PER_PT;
@@ -166,6 +178,36 @@ pub fn round_views(drawing: &mut Drawing, layout: &crate::views::Layout, step: f
                 other => other,
             };
         }
+    }
+    // An arc's ends and the edge ends beside them meet exactly: each arc end takes the direction
+    // of the nearest edge end (within a step), and that edge end moves onto the arc. Without
+    // this, a fillet and its edges miss by a hair and the outline does not close.
+    let arcs: Vec<usize> = drawing.entities.iter().enumerate().filter(|(_, e)| matches!(e.shape, Shape::Arc { .. }) && e.layer == "0").map(|(i, _)| i).collect();
+    for i in arcs {
+        let Shape::Arc { centre, radius, start, end } = drawing.entities[i].shape else { continue };
+        let mut angles = [start, end];
+        for angle in angles.iter_mut() {
+            let p = [centre[0] + radius * angle.to_radians().cos(), centre[1] + radius * angle.to_radians().sin()];
+            let mut best: Option<(usize, bool, f64)> = None;
+            for (j, e) in drawing.entities.iter().enumerate() {
+                if let (Shape::Line { a, b }, "0") = (&e.shape, e.layer.as_str()) {
+                    for (is_a, q) in [(true, *a), (false, *b)] {
+                        let d = dist(p, q);
+                        if d <= step && best.is_none_or(|x| d < x.2) {
+                            best = Some((j, is_a, d));
+                        }
+                    }
+                }
+            }
+            if let Some((j, is_a, _)) = best {
+                let Shape::Line { a, b } = drawing.entities[j].shape else { continue };
+                let q = if is_a { a } else { b };
+                *angle = (q[1] - centre[1]).atan2(q[0] - centre[0]).to_degrees().rem_euclid(360.0);
+                let on = [centre[0] + radius * angle.to_radians().cos(), centre[1] + radius * angle.to_radians().sin()];
+                drawing.entities[j].shape = if is_a { Shape::Line { a: on, b } } else { Shape::Line { a, b: on } };
+            }
+        }
+        drawing.entities[i].shape = Shape::Arc { centre, radius, start: angles[0], end: angles[1] };
     }
     // A corner diagonal small enough to slip through before rounds to a step at 45 degrees: at
     // under one and a half steps it is a rounded corner, not a chamfer (a scan cannot tell a
@@ -487,7 +529,8 @@ fn fit_circle(pts: &[Point]) -> Option<(Point, f64, f64)> {
 }
 
 /// One chain as shapes: a circle, an arc, or straight lines.
-fn fit(pts: &[Point], closed: bool, px: f64) -> Vec<Entity> {
+/// `min_fillet`: the smallest fillet radius looked for inside a line (in the points' units).
+fn fit(pts: &[Point], closed: bool, px: f64, min_fillet: f64) -> Vec<Entity> {
     let entity = |shape| Entity { shape, layer: "0".into(), style: Style::Solid };
     let simple = douglas_peucker(pts, 1.0 * px);
     let curved = simple.len() > 3;
@@ -511,16 +554,203 @@ fn fit(pts: &[Point], closed: bool, px: f64) -> Vec<Entity> {
             }
         }
     }
-    let mut out = Vec::new();
-    let mut line_pts = simple;
-    if closed && line_pts.first() != line_pts.last() {
-        line_pts.push(line_pts[0]);
+    // Straight segments, with fillets found between them.
+    let idx = douglas_peucker_indices(pts, 1.0 * px);
+    let mut vertices: Vec<Point> = idx.iter().map(|&i| pts[i]).collect();
+    if closed && vertices.first() != vertices.last() {
+        vertices.push(vertices[0]);
     }
-    for w in line_pts.windows(2) {
-        if dist(w[0], w[1]) > 0.5 * px {
-            out.push(entity(Shape::Line { a: w[0], b: w[1] }));
+    let mut idx = idx;
+    if closed {
+        idx.push(idx[0]);
+    }
+    let fillets = find_fillets(pts, &idx, &vertices, px, min_fillet);
+    let mut out: Vec<Entity> = Vec::new();
+    let mut k = 0;
+    let mut start = vertices[0];
+    while k + 1 < vertices.len() {
+        if let Some(f) = fillets.iter().find(|f| f.first == k) {
+            // The edge before ends at the first tangent point; the arc; the edge after starts at
+            // the second.
+            if let Some(last) = out.last_mut() {
+                if let Shape::Line { a, .. } = last.shape {
+                    last.shape = Shape::Line { a, b: f.t1 };
+                }
+            }
+            out.push(entity(Shape::Arc { centre: f.centre, radius: f.radius, start: f.start, end: f.end }));
+            start = f.t2;
+            k = f.last + 1;
+            continue;
+        }
+        let end = vertices[k + 1];
+        if dist(start, end) > 0.5 * px {
+            out.push(entity(Shape::Line { a: start, b: end }));
+        }
+        start = end;
+        k += 1;
+    }
+    out
+}
+
+/// A fillet found inside a line: segments `first..=last` (of the simplified line) are the arc,
+/// from tangent point `t1` to `t2`.
+struct Fillet {
+    first: usize,
+    last: usize,
+    centre: Point,
+    radius: f64,
+    start: f64,
+    end: f64,
+    t1: Point,
+    t2: Point,
+}
+
+/// Fillets inside a simplified line: a short stretch (one or more segments) between two longer
+/// straight edges. Each edge's own pixels give its line; the fillet is the arc tangent to both,
+/// its centre on their bisector, and only its radius is fitted, to every pixel of the stretch.
+/// It is taken when it fits those pixels better than the straight chamfer between the same two
+/// edges would, and its radius is at least `min_r`.
+fn find_fillets(pts: &[Point], idx: &[usize], v: &[Point], px: f64, min_r: f64) -> Vec<Fillet> {
+    let segs = v.len().saturating_sub(1);
+    let len = |k: usize| dist(v[k], v[k + 1]);
+    let range = |k: usize| -> &[Point] {
+        let (a, b) = (idx[k], idx[k + 1]);
+        if a <= b { &pts[a..=b] } else { &pts[a..] }
+    };
+    let mut found: Vec<Fillet> = Vec::new();
+    let mut k = 1;
+    while k + 1 < segs {
+        // The stretch: segments k..=m, each short against the edges either side.
+        let mut m = k;
+        let mut best: Option<Fillet> = None;
+        while m + 1 < segs && m < k + 4 {
+            let stretch = dist(v[k], v[m + 1]);
+            // Each edge at least as long as the stretch, enough pixels to fit its line.
+            if len(k - 1) >= stretch.max(6.0 * px) && len(m + 1) >= stretch.max(6.0 * px) && stretch > 2.0 * px {
+                if let Some(f) = tangent_fillet(&range(k - 1), &range(m + 1), pts, idx[k], idx[m + 1], px, min_r) {
+                    best = Some(Fillet { first: k, last: m, ..f });
+                    break;
+                }
+            }
+            m += 1;
+        }
+        if let Some(f) = best {
+            k = f.last + 2;
+            found.push(f);
+        } else {
+            k += 1;
         }
     }
+    found
+}
+
+/// The least-squares line through points: a point on it and its unit direction.
+fn fit_line(p: &[Point]) -> Option<(Point, Point)> {
+    let n = p.len() as f64;
+    if p.len() < 2 {
+        return None;
+    }
+    let (mx, my) = (p.iter().map(|q| q[0]).sum::<f64>() / n, p.iter().map(|q| q[1]).sum::<f64>() / n);
+    let (mut sxx, mut syy, mut sxy) = (0.0, 0.0, 0.0);
+    for q in p {
+        let (dx, dy) = (q[0] - mx, q[1] - my);
+        sxx += dx * dx;
+        syy += dy * dy;
+        sxy += dx * dy;
+    }
+    let angle = 0.5 * (2.0 * sxy).atan2(sxx - syy);
+    Some(([mx, my], [angle.cos(), angle.sin()]))
+}
+
+/// The fillet tangent to the lines through `edge1` and `edge2` best fitting `pts[from..=to]`.
+fn tangent_fillet(edge1: &[Point], edge2: &[Point], pts: &[Point], from: usize, to: usize, px: f64, min_r: f64) -> Option<Fillet> {
+    let stretch: &[Point] = if from <= to { &pts[from..=to] } else { &pts[from..] };
+    if stretch.len() < 4 {
+        return None;
+    }
+    // Each edge's line from its own pixels, away from the stretch (its last fifth may already bend).
+    let trim = |e: &[Point], at_end: bool| -> Vec<Point> {
+        let cut = e.len() / 5;
+        if at_end { e[..e.len() - cut].to_vec() } else { e[cut..].to_vec() }
+    };
+    let (p1, d1) = fit_line(&trim(edge1, true))?;
+    let (p2, d2) = fit_line(&trim(edge2, false))?;
+    // Where they cross, and the ways from there back along each edge.
+    let cross = d1[0] * d2[1] - d1[1] * d2[0];
+    if cross.abs() < 0.17 {
+        return None; // within 10 degrees of parallel: no corner to round
+    }
+    let t = ((p2[0] - p1[0]) * d2[1] - (p2[1] - p1[1]) * d2[0]) / cross;
+    let c = [p1[0] + d1[0] * t, p1[1] + d1[1] * t];
+    let toward = |far: Point, d: Point| {
+        let s = (far[0] - c[0]) * d[0] + (far[1] - c[1]) * d[1];
+        if s >= 0.0 { d } else { [-d[0], -d[1]] }
+    };
+    let u1 = toward(edge1[0], d1);
+    let u2 = toward(edge2[edge2.len() - 1], d2);
+    let phi = (u1[0] * u2[0] + u1[1] * u2[1]).clamp(-1.0, 1.0).acos();
+    if !(0.35..=2.8).contains(&phi) {
+        return None;
+    }
+    let bis = { let b = [u1[0] + u2[0], u1[1] + u2[1]]; let l = b[0].hypot(b[1]); [b[0] / l, b[1] / l] };
+    let centre = |r: f64| { let d = r / (phi / 2.0).sin(); [c[0] + bis[0] * d, c[1] + bis[1] * d] };
+    let cost = |r: f64| stretch.iter().map(|p| (dist(*p, centre(r)) - r).powi(2)).sum::<f64>();
+    // The radius, by golden-section search up to the stretch's own reach.
+    let reach = stretch.iter().map(|p| dist(*p, c)).fold(0.0, f64::max) * 3.0;
+    let (mut lo, mut hi) = (min_r * 0.5, reach.max(min_r));
+    let g = 0.618_033_988_75;
+    for _ in 0..60 {
+        let (a, b) = (hi - g * (hi - lo), lo + g * (hi - lo));
+        if cost(a) < cost(b) { hi = b } else { lo = a }
+    }
+    let r = (lo + hi) / 2.0;
+    let rms = (cost(r) / stretch.len() as f64).sqrt();
+    // The chamfer: the straight line across from the stretch's first pixel to its last.
+    let (a, b) = (stretch[0], stretch[stretch.len() - 1]);
+    let chord = dist(a, b).max(1e-12);
+    let flat = (stretch.iter().map(|p| (((p[0] - a[0]) * (b[1] - a[1]) - (p[1] - a[1]) * (b[0] - a[0])) / chord).powi(2)).sum::<f64>() / stretch.len() as f64).sqrt();
+    if r < min_r || rms > 1.0 * px || rms > 0.6 * flat {
+        return None;
+    }
+    let tangent = r / (phi / 2.0).tan();
+    let (t1, t2) = ([c[0] + u1[0] * tangent, c[1] + u1[1] * tangent], [c[0] + u2[0] * tangent, c[1] + u2[1] * tangent]);
+    // The tangent points must lie on the edges' sides of the corner, within the edges.
+    let ctr = centre(r);
+    let ang = |p: Point| (p[1] - ctr[1]).atan2(p[0] - ctr[0]).to_degrees().rem_euclid(360.0);
+    // The way round that passes through the stretch's middle: counter-clockwise from start to end.
+    let mid = ang(stretch[stretch.len() / 2]);
+    let (a1, a2) = (ang(t1), ang(t2));
+    let through = |s: f64, e: f64| (mid - s).rem_euclid(360.0) <= (e - s).rem_euclid(360.0);
+    let (start, end) = if through(a1, a2) { (a1, a2) } else { (a2, a1) };
+    Some(Fillet { first: 0, last: 0, centre: ctr, radius: r, start, end, t1, t2 })
+}
+
+/// Douglas and Peucker's simplification as indices into `pts`.
+fn douglas_peucker_indices(pts: &[Point], tol: f64) -> Vec<usize> {
+    fn go(pts: &[Point], lo: usize, hi: usize, tol: f64, out: &mut Vec<usize>) {
+        let (a, b) = (pts[lo], pts[hi]);
+        let len = dist(a, b);
+        let (mut far, mut at) = (0.0, lo);
+        for i in lo + 1..hi {
+            let p = pts[i];
+            let d = if len < 1e-12 { dist(p, a) } else { ((p[0] - a[0]) * (b[1] - a[1]) - (p[1] - a[1]) * (b[0] - a[0])).abs() / len };
+            if d > far {
+                far = d;
+                at = i;
+            }
+        }
+        if far > tol && at > lo {
+            go(pts, lo, at, tol, out);
+            go(pts, at, hi, tol, out);
+        } else {
+            out.push(hi);
+        }
+    }
+    if pts.len() < 2 {
+        return (0..pts.len()).collect();
+    }
+    let mut out = vec![0];
+    go(pts, 0, pts.len() - 1, tol, &mut out);
     out
 }
 
@@ -767,9 +997,9 @@ fn merge_arcs(entities: &mut Vec<Entity>, tol: f64) {
         };
         let group: Vec<usize> = (k..arcs.len()).filter(|&m| !taken[m] && near(m)).collect();
         let sweep: f64 = group.iter().map(|&m| arcs[m].3).sum();
-        // Three quarters of the way round is a circle: a leader or centre line crossing it can
-        // leave a stretch too short to fit.
-        if sweep >= 270.0 {
+        // Two thirds of the way round is a circle: a leader and its arrowhead, or lines crossing
+        // it, can leave stretches too short to fit.
+        if sweep >= 240.0 {
             // One circle through points along all the arcs: truer than averaging their fits.
             let mut pts = Vec::new();
             for &m in &group {
@@ -797,6 +1027,82 @@ fn merge_arcs(entities: &mut Vec<Entity>, tol: f64) {
         entities.remove(i);
     }
     entities.extend(circles);
+}
+
+/// Joins thick chains that end at the same pixel, where exactly two thick chains end there
+/// (thin ones may end there too). Their width is the longer one's.
+fn rejoin_thick(chains: &mut Vec<Chain>, widths: &mut Vec<(f64, usize)>, split: f64) {
+    loop {
+        let mut ends: HashMap<(usize, usize), Vec<(usize, bool)>> = HashMap::new();
+        for (i, c) in chains.iter().enumerate() {
+            if c.closed || widths[i].0 < split {
+                continue;
+            }
+            ends.entry(c.points[0]).or_default().push((i, true));
+            ends.entry(*c.points.last().unwrap()).or_default().push((i, false));
+        }
+        let Some(&[(i, i_first), (j, j_first)]) = ends.values().find(|v| v.len() == 2 && v[0].0 != v[1].0).map(|v| v.as_slice()) else { break };
+        let mut a = std::mem::take(&mut chains[i].points);
+        let mut b = std::mem::take(&mut chains[j].points);
+        if i_first {
+            a.reverse();
+        }
+        if !j_first {
+            b.reverse();
+        }
+        a.extend(b.into_iter().skip(1));
+        // Back where it started (a circle cut into pieces by lines crossing it): a closed loop.
+        let closed = a.len() > 3 && a.first() == a.last();
+        if closed {
+            a.pop();
+        }
+        let n = a.len();
+        let wd = if widths[i].1 >= widths[j].1 { widths[i].0 } else { widths[j].0 };
+        chains[i].points = a;
+        chains[i].closed = closed;
+        widths[i] = (wd, n);
+        chains.remove(j);
+        widths.remove(j);
+    }
+}
+
+/// An arc whose circle the short lines lying on it go most of the rest of the way round (a hole
+/// crossed by a leader, half of it fitted as an arc and the rest as chords) is that circle: the arc's
+/// sweep and the lines' spans covering 330 degrees or more. The lines go.
+fn complete_circles(entities: &mut Vec<Entity>, tol: f64) {
+    loop {
+        let mut change: Option<(usize, Point, f64, Vec<usize>)> = None;
+        'arcs: for (i, e) in entities.iter().enumerate() {
+            let Shape::Arc { centre, radius, start, end } = e.shape else { continue };
+            if e.layer != "0" {
+                continue;
+            }
+            let close = tol.max(radius * 0.1);
+            let ang = |p: Point| (p[1] - centre[1]).atan2(p[0] - centre[0]).to_degrees().rem_euclid(360.0);
+            let mut covered = (end - start).rem_euclid(360.0);
+            let mut lines = Vec::new();
+            for (j, l) in entities.iter().enumerate() {
+                let Shape::Line { a, b } = l.shape else { continue };
+                if l.layer != e.layer || dist(a, b) > 1.2 * radius {
+                    continue;
+                }
+                if [a, b].iter().all(|p| (dist(*p, centre) - radius).abs() < close) {
+                    let span = (ang(b) - ang(a)).rem_euclid(360.0);
+                    covered += span.min(360.0 - span);
+                    lines.push(j);
+                }
+            }
+            if covered >= 330.0 && !lines.is_empty() {
+                change = Some((i, centre, radius, lines));
+                break 'arcs;
+            }
+        }
+        let Some((i, centre, radius, lines)) = change else { break };
+        entities[i].shape = Shape::Circle { centre, radius };
+        for &j in lines.iter().rev() {
+            entities.remove(j);
+        }
+    }
 }
 
 /// Short lines left lying on a circle (pieces of it between crossings that fitted as straight
@@ -1002,6 +1308,30 @@ mod tests {
         assert_eq!(es.len(), 2);
         let Shape::Circle { centre, radius } = es[1].shape else { panic!("{es:?}") };
         assert!(dist(centre, [10.0, 10.0]) < 0.05 && (radius - 5.0).abs() < 0.05);
+    }
+
+    #[test]
+    fn a_fillet_inside_a_line_is_a_tangent_arc_and_a_chamfer_stays_one() {
+        // An L in pixels: along the bottom, a quarter circle of radius 18 at the corner, up.
+        let mut pts: Vec<Point> = (0..=100).rev().map(|x| [18.0 + x as f64, 0.0]).collect();
+        for k in 1..28 {
+            let a = (270.0 - 90.0 * k as f64 / 28.0).to_radians();
+            pts.push([18.0 + 18.0 * a.cos(), 18.0 + 18.0 * a.sin()]);
+        }
+        pts.extend((0..=100).map(|y| [0.0, 18.0 + y as f64]));
+        let shapes = fit(&pts, false, 1.0, 6.0);
+        let arcs: Vec<&Entity> = shapes.iter().filter(|e| matches!(e.shape, Shape::Arc { .. })).collect();
+        assert_eq!(arcs.len(), 1, "{shapes:?}");
+        let Shape::Arc { centre, radius, .. } = arcs[0].shape else { panic!() };
+        assert!(dist(centre, [18.0, 18.0]) < 0.6 && (radius - 18.0).abs() < 0.6, "{centre:?} {radius}");
+        // The lines either side end where the arc begins, tangent: at (18, 0) and (0, 18).
+        let ends: Vec<Point> = shapes.iter().filter_map(|e| match e.shape { Shape::Line { a, b } => Some([a, b]), _ => None }).flatten().collect();
+        assert!(ends.iter().any(|p| dist(*p, [18.0, 0.0]) < 0.6) && ends.iter().any(|p| dist(*p, [0.0, 18.0]) < 0.6), "{ends:?}");
+        // A 45 degree chamfer of the same size stays straight lines.
+        let mut ch: Vec<Point> = (0..=100).rev().map(|x| [18.0 + x as f64, 0.0]).collect();
+        ch.extend((1..18).map(|k| [18.0 - k as f64, k as f64]));
+        ch.extend((0..=100).map(|y| [0.0, 18.0 + y as f64]));
+        assert!(fit(&ch, false, 1.0, 6.0).iter().all(|e| matches!(e.shape, Shape::Line { .. })));
     }
 
     #[test]

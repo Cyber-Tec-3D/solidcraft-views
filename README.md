@@ -127,8 +127,9 @@ Scanned or flat-photographed drawings, as PNG or JPEG, open too. No AI: classic 
 Not yet: reading the numbers (without AI that means recognising a few known fonts), scans whose
 lines are all one weight, and photos taken at an angle. A chamfer smaller than one and a half
 rounding steps (under about 0.75 mm) cannot be told from a corner the scan rounded, so it is
-squared off. Known: a small fillet in the middle of an edge (R3 at 150 dpi) can come out as
-two short slanted edges.
+squared off. Fillets are found inside traced lines: a short curved stretch between two
+straight edges is fitted as the arc tangent to both (only its radius is fitted, to every pixel of
+the stretch), and kept when it fits better than a chamfer would.
 
 ### DXF
 

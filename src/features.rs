@@ -313,6 +313,11 @@ fn sides(drawing: &Drawing, view: &View, d: usize, side: usize, range: [f64; 2],
         }
         for seg in straight(&entity.shape) {
             let (p, q) = (world(view, seg[0]), world(view, seg[1]));
+            // A scrap a few times the drawing's precision long (a dash fragment on a scan) is not
+            // a visible edge.
+            if entity.style == Style::Solid && (p[0] - q[0]).hypot(p[1] - q[1]) < 5.0 * drawing.precision {
+                continue;
+            }
             // Along the line of sight: its other coordinate stays put.
             if (p[side] - q[side]).abs() > tol || (p[d] - q[d]).abs() <= tol {
                 continue;

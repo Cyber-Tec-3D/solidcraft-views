@@ -1,6 +1,6 @@
 {
   "entry": "drawing",
-  "description": "A quick 150 dpi JPEG scan turned 1.2 degrees, with speckle: straightened and read. One 8 mm hole, crossed by its dimension's leader, is not found yet, so the volume is about 1% high.",
+  "description": "A quick 150 dpi JPEG scan turned 1.2 degrees, with speckle: straightened and read, its R3 fillet a tangent arc and all three holes cut, the one crossed by its leader too.",
   "file": "drawings/scan/mounting-bracket.jpg",
   "expect": {
     "model": {
@@ -9,6 +9,6 @@
         "volume_mm3": 28762.832
       }
     },
-    "tolerance": 0.015
+    "tolerance": 0.001
   }
 }
