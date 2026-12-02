@@ -57,8 +57,10 @@ pub struct Read {
     pub lean: f64,
     /// The thickness the top face was taken at, mm (0: none given, the outline is the foot's).
     pub thickness: f64,
-    /// The sheet's size as printed, against the sheet's own (1 at 100%).
+    /// The sheet's size as printed, against the sheet's own (1 at 100%), and where that came
+    /// from.
     pub print_scale: f64,
+    pub printed: Printed,
     /// How far the part was turned to square it up, degrees.
     pub turned: f64,
     /// Other blobs on the sheet, set aside.
@@ -77,26 +79,19 @@ pub struct Read {
 pub fn read(bytes: &[u8], thickness: f64, spacing: Option<f64>) -> Result<Option<(Drawing, Read)>, ReadError> {
     let (w, h, grey, _) = scan::decode(bytes)?;
     let Some(found) = find_markers(&grey, w, h) else { return Ok(None) };
-    let print_scale = spacing.filter(|s| *s > 0.0).map_or(1.0, |s| s / (CENTRES[1][0] - CENTRES[0][0]));
-    let centres = CENTRES.map(|c| [c[0] * print_scale, c[1] * print_scale]);
-    let side = SIDE * print_scale;
+    // 1. The squares' centres, corrected for perspective. The sheet's size as printed: from the
+    // marker spacing given, else from the paper's edges (A4 is 210 mm across, so if the paper
+    // measures wider against the squares, the printer shrank them to fit), else 100%.
+    let nominal = locate(&found, 1.0).ok_or_else(no_sheet)?;
+    let (print_scale, scale_from) = match spacing.filter(|s| *s > 0.0) {
+        Some(s) => (s / (CENTRES[1][0] - CENTRES[0][0]), Printed::Given),
+        None => match paper_width(&grey, w, h, &nominal) {
+            Some(pw) if (0.85..0.99).contains(&(A4_WIDTH / pw)) => (A4_WIDTH / pw, Printed::Paper),
+            _ => (1.0, Printed::Assumed),
+        },
+    };
     let area = AREA.map(|c| [c[0] * print_scale, c[1] * print_scale]);
-
-    // 1. The squares' centres, corrected for perspective.
-    let mut pts = found;
-    let mut hom = None;
-    for _ in 0..4 {
-        let Some(hm) = homography(&centres, &pts) else { return Ok(None) };
-        hom = Some(hm);
-        for i in 0..4 {
-            let c = centres[i];
-            let corners = [[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]].map(|[a, b]| apply(&hm, [c[0] + a * side / 2.0, c[1] + b * side / 2.0]));
-            let g = polygon_centroid(&corners);
-            let q = apply(&hm, c);
-            pts[i] = [found[i][0] - (g[0] - q[0]), found[i][1] - (g[1] - q[1])];
-        }
-    }
-    let Some(hom) = hom else { return Ok(None) };
+    let hom = locate(&found, print_scale).ok_or_else(no_sheet)?;
 
     // 2. The camera.
     let exif = exif_focal_35(bytes);
@@ -235,6 +230,7 @@ pub fn read(bytes: &[u8], thickness: f64, spacing: Option<f64>) -> Result<Option
             lean,
             thickness,
             print_scale,
+            printed: scale_from,
             turned,
             others,
             at_edge,
@@ -242,6 +238,82 @@ pub fn read(bytes: &[u8], thickness: f64, spacing: Option<f64>) -> Result<Option
             rounded: 0.0,
         },
     )))
+}
+
+/// The width of A4 paper, mm.
+const A4_WIDTH: f64 = 210.0;
+
+/// Where the sheet's size as printed came from.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Printed {
+    Given,
+    Paper,
+    Assumed,
+}
+
+fn no_sheet() -> ReadError {
+    ReadError::Malformed("the marker sheet's squares were found but do not make a sheet: photograph it from above with all four in view".into())
+}
+
+/// The homography from the sheet (printed at `scale`) to the photo, its squares' centres
+/// `found` corrected for perspective: a square's centroid in the photo is not its centre's
+/// picture when seen at an angle.
+fn locate(found: &[Point; 4], scale: f64) -> Option<[f64; 9]> {
+    let centres = CENTRES.map(|c| [c[0] * scale, c[1] * scale]);
+    let side = SIDE * scale;
+    let mut pts = *found;
+    let mut hom = None;
+    for _ in 0..4 {
+        let hm = homography(&centres, &pts)?;
+        hom = Some(hm);
+        for i in 0..4 {
+            let c = centres[i];
+            let corners = [[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]].map(|[a, b]| apply(&hm, [c[0] + a * side / 2.0, c[1] + b * side / 2.0]));
+            let g = polygon_centroid(&corners);
+            let q = apply(&hm, c);
+            pts[i] = [found[i][0] - (g[0] - q[0]), found[i][1] - (g[1] - q[1])];
+        }
+    }
+    hom
+}
+
+/// The paper's width against the sheet's own millimetres, from its left and right edges where
+/// they meet the table, along three lines clear of the squares, the part and the notes. None if
+/// an edge is out of the photo, or the lines disagree.
+fn paper_width(grey: &[u8], w: usize, h: usize, hom: &[f64; 9]) -> Option<f64> {
+    let at = |x: f64, y: f64| {
+        let p = apply(hom, [x, y]);
+        bilinear(grey, w, h, p[0], p[1])
+    };
+    // From `from` outward by `dir` until the brightness falls under 70% of the paper's.
+    let edge = |y: f64, from: f64, dir: f64| -> Option<f64> {
+        let mut paper: Vec<f32> = (0..20).map(|k| at(from - dir * k as f64 * 0.25, y)).filter(|v| v.is_finite()).collect();
+        if paper.len() < 10 {
+            return None;
+        }
+        paper.sort_by(f32::total_cmp);
+        let thr = 0.7 * paper[paper.len() / 2];
+        let mut prev = (from, at(from, y));
+        for k in 1..=500 {
+            let x = from + dir * k as f64 * 0.1;
+            let v = at(x, y);
+            if !v.is_finite() {
+                return None;
+            }
+            if v < thr {
+                let t = ((prev.1 - thr) / (prev.1 - v)).clamp(0.0, 1.0) as f64;
+                return Some(prev.0 + (x - prev.0) * t);
+            }
+            prev = (x, v);
+        }
+        None
+    };
+    let widths: Vec<f64> = [60.0, 148.5, 240.0]
+        .iter()
+        .map(|&y| Some(edge(y, A4_WIDTH - 8.0, 1.0)? - edge(y, 8.0, -1.0)?))
+        .collect::<Option<Vec<f64>>>()?;
+    let (lo, hi) = (widths.iter().cloned().fold(f64::MAX, f64::min), widths.iter().cloned().fold(0.0, f64::max));
+    (hi - lo < 1.0).then(|| widths.iter().sum::<f64>() / widths.len() as f64)
 }
 
 /// The four marker squares' centres in the photo, pixels, in the order of `CENTRES`.
@@ -264,26 +336,35 @@ fn find_markers(grey: &[u8], w: usize, h: usize) -> Option<[Point; 4]> {
             small[y * sw + x] = s as f32 / (d * d) as f32;
         }
     }
-    // Dark against what is around: under 55% of the mean over a window bigger than a square.
-    let mut integral = vec![0f64; (sw + 1) * (sh + 1)];
+    // Dark against the paper near it: under half the brightest there is within a few blocks (a
+    // square always has paper round it; a dark table beside the sheet does not pull the
+    // threshold down, as a mean would).
+    let bs = (sw.max(sh) / 60).max(4);
+    let (bw, bh) = (sw.div_ceil(bs), sh.div_ceil(bs));
+    let mut block = vec![0f32; bw * bh];
     for y in 0..sh {
-        let mut row = 0.0;
         for x in 0..sw {
-            row += small[y * sw + x] as f64;
-            integral[(y + 1) * (sw + 1) + x + 1] = integral[y * (sw + 1) + x + 1] + row;
+            let k = (y / bs) * bw + x / bs;
+            block[k] = block[k].max(small[y * sw + x]);
         }
     }
-    let r = sw.max(sh) / 8;
-    let mut dark = vec![false; sw * sh];
-    for y in 0..sh {
-        let (ya, yb) = (y.saturating_sub(r), (y + r + 1).min(sh));
-        for x in 0..sw {
-            let (xa, xb) = (x.saturating_sub(r), (x + r + 1).min(sw));
-            let sum = integral[yb * (sw + 1) + xb] - integral[ya * (sw + 1) + xb] - integral[yb * (sw + 1) + xa] + integral[ya * (sw + 1) + xa];
-            let mean = sum / ((yb - ya) * (xb - xa)) as f64;
-            dark[y * sw + x] = (small[y * sw + x] as f64) < 0.55 * mean;
+    let reach = 3isize;
+    let mut bright = vec![0f32; bw * bh];
+    for by in 0..bh as isize {
+        for bx in 0..bw as isize {
+            let mut m = 0f32;
+            for dy in -reach..=reach {
+                for dx in -reach..=reach {
+                    let (x, y) = (bx + dx, by + dy);
+                    if x >= 0 && y >= 0 && x < bw as isize && y < bh as isize {
+                        m = m.max(block[y as usize * bw + x as usize]);
+                    }
+                }
+            }
+            bright[by as usize * bw + bx as usize] = m;
         }
     }
+    let dark: Vec<bool> = (0..sw * sh).map(|i| small[i] < 0.5 * bright[(i / sw / bs) * bw + (i % sw) / bs]).collect();
     let (labels, sizes) = components(&dark, sw, sh, true);
     // Each blob's moments.
     let n = sizes.len();

@@ -13,6 +13,9 @@ across the sheet, the image is blurred a little, noise is added and it is saved 
   photo-bracket.jpg   an L-shaped plate (100 x 70 with a 45 x 35 corner cut out, two 8 mm
                       holes), 5 thick, the camera well off to one side, so a wall shows; no
                       EXIF, harsher light.
+  photo-shrunk.jpg    the L plate on a sheet printed "fit to page" (97%), on a dark speckled
+                      worktop: the paper measures wider than the squares say, which gives the
+                      print scale.
 
 Run from the repository root:  python tools/make_test_photos.py
 (needs pdftoppm from poppler, and pip install numpy pillow)
@@ -81,7 +84,7 @@ def look_at(cam, target):
     return np.stack([right, down, f])  # rows: camera x (right), y (down), z (forward)
 
 
-def render(loops, thickness, cam, target, size=(1800, 2400), light=(0.78, 1.0), seed=1):
+def render(loops, thickness, cam, target, size=(1800, 2400), light=(0.78, 1.0), seed=1, printed=1.0, table=None):
     tex = sheet_texture()
     mask = part_mask(loops)
     w, h = size
@@ -108,9 +111,23 @@ def render(loops, thickness, cam, target, size=(1800, 2400), light=(0.78, 1.0), 
         wall |= inside(*hit(z))[0]
     wall &= ~top
     x0, y0 = hit(0.0)
-    _, i, j, on_sheet = inside(x0, y0)
+    _, _, _, on_sheet = inside(x0, y0)
+    # What is printed, shrunk about the page's middle when printed "fit to page".
+    px_, py_ = (x0 - W_MM / 2) / printed + W_MM / 2, (y0 - H_MM / 2) / printed + H_MM / 2
+    i = np.clip(((H_MM - py_) * PX).astype(int), 0, H_MM * PX - 1)
+    j = np.clip((px_ * PX).astype(int), 0, W_MM * PX - 1)
+    printed_on = (px_ >= 0) & (px_ < W_MM) & (py_ >= 0) & (py_ < H_MM)
+    paper = np.where(printed_on, tex[i, j], 1.0)
     lit = light[0] + (light[1] - light[0]) * np.clip((x0 / W_MM + y0 / H_MM) / 2, 0, 1)
-    img = np.where(on_sheet, tex[i, j] * lit, 0.42 * lit)
+    if table is None:
+        under = 0.42 * lit
+    else:
+        # A dark worktop with light flecks.
+        rng_t = np.random.default_rng(7)
+        flecks = rng_t.random((64, 64))
+        fi = (np.floor(x0 / 6).astype(int) % 64, np.floor(y0 / 6).astype(int) % 64)
+        under = np.where(flecks[fi] > 0.85, 0.55, table) * lit
+    img = np.where(on_sheet, paper * lit, under)
     img = np.where(wall, 0.22, img)
     img = np.where(top, 0.36 + 0.06 * (x0 / W_MM), img)
     rng = np.random.default_rng(seed)
@@ -141,6 +158,8 @@ def main():
     img.save(OUT / "photo-plate.jpg", quality=90, exif=exif)
     img = render(place(bracket(), -25, 60, 130), 5.0, cam=(10, 185, 310), target=(100, 140, 0), light=(0.62, 1.0), seed=2)
     img.save(OUT / "photo-bracket.jpg", quality=85)
+    img = render(place(bracket(), 70, 140, 110), 5.0, cam=(110, 140, 330), target=(105, 150, 0), seed=3, printed=0.97, table=0.12)
+    img.save(OUT / "photo-shrunk.jpg", quality=88)
     for f in sorted(OUT.iterdir()):
         print(f"wrote tests/drawings/photo/{f.name} ({f.stat().st_size // 1024} KB)")
 

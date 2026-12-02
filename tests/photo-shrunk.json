@@ -1,0 +1,17 @@
+{
+  "entry": "drawing",
+  "description": "The L plate on a marker sheet printed \"fit to page\" (97%), on a dark speckled worktop, 5 mm given: the A4 paper measures wider than the squares say, which gives the print scale, and the part comes out its true size.",
+  "file": "drawings/photo/photo-shrunk.jpg",
+  "params": {
+    "thickness": 5
+  },
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 26622.345
+      }
+    },
+    "tolerance": 0.001
+  }
+}

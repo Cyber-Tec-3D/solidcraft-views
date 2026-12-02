@@ -66,8 +66,10 @@ squares, works out where the camera was (its lens from the photo's EXIF, or from
 perspective), maps the photo back onto the plane of the part's top face, evens out the light,
 and leaves out the walls the camera saw beside the part. Sizes are rounded to **Round sizes to**
 (0.5 mm), so check them against the part. Even light without hard shadows matters: a shadow is
-as dark as a part. If the sheet did not print at 100%, measure its bottom squares' centres apart
-and give that as **Marker spacing**. `tools/make_test_photos.py` renders the test photos with
+as dark as a part. If the printer shrank the sheet to fit, the plugin sees it (the A4 paper
+measures wider than the squares say) and corrects for it; or measure its bottom squares'
+centres apart and give that as **Marker spacing**. The squares are found against the paper
+beside them, so a dark worktop round the sheet is fine. `tools/make_test_photos.py` renders the test photos with
 true perspective.
 
 **When it guesses wrong.** The import report numbers the views as you read the sheet (the top

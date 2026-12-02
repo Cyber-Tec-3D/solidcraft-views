@@ -258,7 +258,7 @@ mod print_reports {
                 let given = match name.as_str() {
                     n if n.starts_with("field-sketch") => Some(10.0),
                     "gasket-plate.png" | "photo-plate.jpg" => Some(6.0),
-                    "photo-bracket.jpg" => Some(5.0),
+                    "photo-bracket.jpg" | "photo-shrunk.jpg" => Some(5.0),
                     _ => None,
                 };
                 let photo = if dir.ends_with("photo") { photo::read(&bytes, given.unwrap_or(0.0), None).unwrap() } else { None };

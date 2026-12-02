@@ -392,10 +392,11 @@ pub fn photo_items(reply: &mut Value, file: &str, info: &crate::photo::Read) {
         crate::photo::Focal::Assumed => "assumed (a usual phone lens): the photo was too square-on to tell",
     };
     add("info", "Photo", format!("A part on the marker sheet: {} x {} pixels, a {} mm (35 mm equivalent) lens, {focal}. The camera was {} mm above the sheet, leaning {}° from straight down.", info.width, info.height, round(info.focal_35), round(info.camera_height), round(info.lean)), "photo");
-    if info.print_scale != 1.0 {
-        add("info", "Marker sheet", format!("Printed at {}% (from the marker spacing given).", round(info.print_scale * 100.0)), "photo-print-scale");
-    } else {
-        add("info", "Marker sheet", "Taken as printed at 100%. If its 100 mm scale bar does not measure 100 mm, measure the bottom squares' centres apart and give it as Marker spacing.".into(), "photo-print-scale");
+    let pct = round(info.print_scale * 100.0);
+    match info.printed {
+        crate::photo::Printed::Given => add("info", "Marker sheet", format!("Printed at {pct}% (from the marker spacing given)."), "photo-print-scale"),
+        crate::photo::Printed::Paper => add("info", "Marker sheet", format!("Printed at {pct}%, not 100%: the A4 paper measures wider than the squares say, so the printer shrank them to fit. Sizes are corrected for it; print at actual size for the best accuracy."), "photo-print-scale"),
+        crate::photo::Printed::Assumed => add("info", "Marker sheet", "Taken as printed at 100%. If its 100 mm scale bar does not measure 100 mm, measure the bottom squares' centres apart and give it as Marker spacing.".into(), "photo-print-scale"),
     }
     if info.thickness > 0.0 {
         let walls = if info.wall_mm2 >= 1.0 { format!(" {} mm² of wall seen beside it was left out.", round(info.wall_mm2)) } else { String::new() };
