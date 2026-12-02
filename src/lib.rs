@@ -70,6 +70,25 @@ impl Guest for Importer {
             (d, None)
         };
         let mut drawing = drawing;
+        // Units chosen in the form: a DXF's own say-so, or its lack of one, is overridden. PDFs
+        // and scans are measured on the paper, so their units are not a choice.
+        let units = match options.get("units").and_then(Value::as_str).unwrap_or("auto") {
+            "auto" => None,
+            "mm" => Some(dxf::Units::Millimetres),
+            "cm" => Some(dxf::Units::Centimetres),
+            "m" => Some(dxf::Units::Metres),
+            "in" => Some(dxf::Units::Inches),
+            "ft" => Some(dxf::Units::Feet),
+            other => return Err(invalid("units", format!("`{other}` is not auto, mm, cm, m, in or ft"))),
+        };
+        let is_dxf = from_scan.is_none() && from_pdf.is_none();
+        let mut chosen_units = None;
+        if let Some(u) = units {
+            if is_dxf {
+                chosen_units = Some(drawing.units);
+                drawing.units = u;
+            }
+        }
         let mut layout = views::find(&drawing, setting);
         // A scan's sizes, rounded to the step the drawing is dimensioned in, and its views found
         // again from them.
@@ -82,6 +101,11 @@ impl Guest for Importer {
             if let Some(info) = from_scan.as_mut() {
                 info.rounded = step;
             }
+        }
+        // Which view is which, as the form says, by the numbers the import report shows.
+        let roles = options.get("views").and_then(Value::as_str).unwrap_or("").trim().to_string();
+        if !roles.is_empty() {
+            layout.assign(&roles).map_err(|e| invalid("views", e))?;
         }
         let scale = drawing.units.to_mm().unwrap_or(1.0);
         // A drawing of one view: a plate as thick as the form or a note on the drawing says.
@@ -127,6 +151,7 @@ impl Guest for Importer {
         if let Some(info) = from_scan {
             report::scan_items(&mut reply, &file.name, &info);
         }
+        report::choice_items(&mut reply, &file.name, &drawing, units.filter(|_| !is_dxf), chosen_units);
         Ok(reply.to_string())
     }
 }

@@ -154,11 +154,17 @@ impl Report {
         let summary = if let (true, Some((t, from))) = (built.solid, &thickness) {
             format!("Made the part from its one view as a plate {t} thick ({from}){done_text}.")
         } else if built.solid {
-            format!("Made the part from its {} views{done_text} ({}, {how}).", list(&names), layout.projection.name())
+            if layout.roles_given {
+                format!("Made the part from its {} views{done_text} (views as chosen).", list(&names))
+            } else {
+                format!("Made the part from its {} views{done_text} ({}, {how}).", list(&names), layout.projection.name())
+            }
         } else if problem.is_some() {
             "Could not make a solid from the views, so they are in the design as sketches.".to_string()
         } else if !names.is_empty() {
             format!("Only the {} view could be used, so it is in the design as a sketch.", list(&names))
+        } else if !layout.views.is_empty() {
+            format!("Found {} but could not tell which is which. Name them in Views when you open the drawing, by the numbers below.", plural(layout.views.len(), "view"))
         } else {
             "No views found: the drawing has no lines, circles, arcs or polylines.".to_string()
         };
@@ -177,11 +183,17 @@ impl Report {
             item("degraded", "Views disagree", file.into(), format!("The plan and side views show different depths: {} and {}.", self.size(&[plan]), self.size(&[side])), "depth-mismatch");
         }
         if drawing.units == Units::Unknown {
-            item("degraded", "Units assumed", file.into(), "The drawing does not say its units, so they were read as millimetres.".into(), "units-assumed");
+            item("degraded", "Units assumed", file.into(), "The drawing does not say its units, so they were read as millimetres. If it is drawn in other units, choose them in Units when you open it.".into(), "units-assumed");
         }
+        let numbers = layout.numbers();
         for (k, v) in layout.views.iter().enumerate().filter(|(_, v)| v.role == Role::Other) {
             let size = self.size(&[geom::width(v.extent), geom::height(v.extent)]);
-            item("dropped", "Views not used", format!("view {} ({size})", k + 1), "It does not line up with the front view. Sections, details and pictorial views are not used yet.".into(), "view-not-used");
+            let why = if layout.roles_given {
+                "Not named in the import form's Views."
+            } else {
+                "It does not line up with the front view. Sections, details and pictorial views are not used yet. If it is a front, top or side view, name it in Views when you open the drawing."
+            };
+            item("dropped", "Views not used", format!("view {} ({size})", numbers[k]), why.into(), "view-not-used");
         }
         // Kinds of entity that are only ever annotation or construction aids are set aside
         // quietly; anything else not read might have been part of the part.
@@ -203,7 +215,9 @@ impl Report {
         for v in layout.views.iter().filter(|v| v.role != Role::Other) {
             let hidden = v.entities.iter().filter(|&&i| drawing.entities[i].style == Style::Hidden).count();
             let extra = if hidden > 0 { format!(", {}", plural(hidden, "hidden line")) } else { String::new() };
-            item("info", "Views found", format!("{} view", v.role.name()), format!("{}{extra}", self.size(&[geom::width(v.extent), geom::height(v.extent)])), "view");
+            let k = layout.views.iter().position(|w| std::ptr::eq(w, v)).unwrap_or(0);
+            let how = if layout.roles_given { " (as chosen)" } else { "" };
+            item("info", "Views found", format!("view {}: {} view{how}", numbers[k], v.role.name()), format!("{}{extra}", self.size(&[geom::width(v.extent), geom::height(v.extent)])), "view");
         }
         let [x, y, z] = layout.part_size();
         if let (Some(x), Some(y), Some(z)) = (x, y, z) {
@@ -216,6 +230,7 @@ impl Report {
             item("info", "Thickness", file.into(), format!("{t} ({from}): the one view is the plate's top face, extruded this thick. The parameter `thickness` changes it."), "thickness");
         }
         let projection = match layout.source {
+            _ if layout.roles_given => "Not needed: the views were named when the drawing was opened.".to_string(),
             Source::Assumed if layout.views.len() > 1 => "Nothing on the drawing says, so first-angle was assumed. Choose the projection when you open it if that is wrong.".to_string(),
             _ => format!("{} ({how}).", capital(layout.projection.name())),
         };
@@ -330,6 +345,23 @@ pub fn pdf_items(reply: &mut Value, file: &str, info: &crate::pdf::Read) {
     }
     if info.pages > 1 {
         add("dropped", "Pages not read", format!("Only the first of its {} pages was read.", info.pages), "pdf-pages");
+    }
+}
+
+/// What the import form's choices changed: units chosen for a DXF (and what the file said), or
+/// units chosen for a drawing that has none to choose.
+pub fn choice_items(reply: &mut Value, file: &str, drawing: &Drawing, ignored: Option<Units>, replaced: Option<Units>) {
+    let mut add = |severity: &str, title: &str, message: String, code: &str| {
+        if let Some(items) = reply["items"].as_array_mut() {
+            items.push(json!({"severity": severity, "title": title, "subject": file, "message": short(&message), "code": code}));
+        }
+    };
+    if let Some(was) = replaced {
+        let said = if was == Units::Unknown { "does not say its units".to_string() } else { format!("says {}", was.name()) };
+        add("info", "Units", format!("Read in {}, as chosen (the file {said}).", drawing.units.name()), "units-chosen");
+    }
+    if ignored.is_some() {
+        add("info", "Units not used", "PDFs and scans are measured on the paper, so the units chosen were not used; the scale sets their size.".into(), "units-ignored");
     }
 }
 

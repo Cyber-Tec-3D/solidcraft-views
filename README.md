@@ -19,7 +19,7 @@ for the whole idea.
 
 ## What it does now
 
-Version 0.10.0 opens a DXF, vector PDF or scanned drawing as a part, driven by the drawing's dimensions. Open it with **File › Open** or drag it onto
+Version 0.11.0 opens a DXF, vector PDF or scanned drawing as a part, driven by the drawing's dimensions. Open it with **File › Open** or drag it onto
 SolidCraft (or use **Plugins › Model from Views › Drawing views** if SolidCraft's own DXF reader
 takes File › Open), choose the projection if the drawing doesn't make it clear, and it opens as a
 new design with:
@@ -52,6 +52,13 @@ thick, with every hole and shape inside it cut through. The thickness comes from
 "THICKNESS: 6", "T=6", "PL6", "1/4\" THK". It is a parameter of its own, `thickness`, which the
 extrude and the through cuts follow. (A scan's text is not read yet, so give a scan's thickness
 in the form.)
+
+**When it guesses wrong.** The import report numbers the views as you read the sheet (the top
+row first, left to right). If the plugin gets a view wrong, or cannot tell which is which (views
+of a sketch that do not line up), open the drawing again and name them in **Views**: "1 top, 2
+front", "2 front, 1 plan, 3 right". Views not named are not used. **Units** overrides what a DXF
+says its units are, or gives units to one that says nothing (AutoCAD R12 files cannot). PDFs and
+scans are measured on the paper, so for them it is the **scale** that sets the size.
 
 The part's lowest corner sits on the origin. The import report says what it did: the views it
 found and their sizes, the projection and where it came from, the part's size, and what it has not
