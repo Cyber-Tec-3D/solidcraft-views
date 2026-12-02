@@ -1,0 +1,22 @@
+{
+  "entry": "drawing",
+  "description": "A real phone photo (shared by the project owner for testing): a sanding disc on the marker sheet, printed at 100%, on a dark speckled granite worktop, in dim yellow light, no EXIF. 1 mm given. It reads as a disc 121 mm across with eight 10 mm holes. Kept as a regression test: before 0.13.0 the squares were not found against the dark worktop. Its true diameter is still to be measured (sold as 125 mm), so this checks what is read now, not that it is right.",
+  "file": "drawings/photo/real-sanding-disc.jpg",
+  "params": {
+    "thickness": 1
+  },
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 10870.696
+      }
+    },
+    "reply": {
+      "loss_report": {
+        "summary": "Made the part from its one view as a plate 1 mm thick (as given) and cut 8 holes."
+      }
+    },
+    "tolerance": 0.001
+  }
+}
