@@ -64,6 +64,10 @@ CHANGES = [
     # deep (d3, on the top view), the hole through whatever the size.
     ("real/sketch-views", "d2", "40", 80 * 50 * 40 - math.pi * 36 * 40, [80, 50, 40]),
     ("real/sketch-views", "d3", "60", 80 * 60 * 30 - math.pi * 36 * 30, [80, 60, 30]),
+    # A round boss on a plate: 28 to the boss's top (d3). The boss stays round and on the plate.
+    # (The plate's thickness is dimensioned on the front and the right view separately, d2 and
+    # d4, so changing one alone makes the views disagree.)
+    ("real/boss-plate", "d3", "40", 100 * 60 * 8 + math.pi * 225 * 32 - math.pi * 36 * 40, [100, 60, 40]),
 ]
 
 

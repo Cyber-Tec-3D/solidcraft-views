@@ -115,11 +115,12 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
             // The loop's own region, and the regions of the loops inside it, so a loop with
             // another inside cuts the whole shape.
             let curves: Vec<Vec<String>> = std::iter::once(outer).chain(cut.inner.iter().map(|e| of(e)).filter(|c| !c.is_empty())).collect();
-            let what = match cut.kind {
+            let what = match &cut.kind {
                 Kind::Hole { .. } => "Hole",
                 Kind::Pocket { .. } => "Pocket",
                 Kind::Cutout { .. } => "Cutout",
                 Kind::Countersink { .. } => "Countersink",
+                Kind::AroundBosses { .. } => "Round bosses",
             };
             let n = counts.entry(what).or_insert(0);
             *n += 1;
@@ -279,11 +280,20 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
         let mut start = number(e.start);
         if e.through.is_none() {
             if let Some((ax, full)) = e.along {
+                let named_ends = (e.start > 1e-6).then(|| size_named(e.start, ax).zip(size_named(e.start + e.distance, ax))).flatten();
+                let mut start_named = false;
                 if let Some(name) = size_named(e.distance, ax) {
                     distance = name;
                     *linked += 1;
+                } else if let Some((from, to)) = named_ends {
+                    // No dimension of its own length, but both its ends are dimensioned (a boss
+                    // from the plate's top face to the boss's top): it runs between them.
+                    start = from.clone();
+                    distance = format!("{to} - {from}");
+                    start_named = true;
+                    *linked += 2;
                 }
-                if e.start > 1e-6 && (e.start + e.distance - full).abs() < 1e-6 {
+                if !start_named && e.start > 1e-6 && (e.start + e.distance - full).abs() < 1e-6 {
                     if let Some(whole) = size_named(full, ax) {
                         start = format!("{whole} - {distance}");
                         *linked += 1;
