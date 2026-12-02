@@ -1,6 +1,6 @@
 {
   "entry": "drawing",
-  "description": "A real phone photo (shared by the project owner for testing): a sanding disc on the marker sheet, printed at 100%, on a dark speckled granite worktop, in dim yellow light, no EXIF. 1 mm given. It reads as a disc 121 mm across with eight 10 mm holes. Kept as a regression test: before 0.13.0 the squares were not found against the dark worktop. Its true diameter is still to be measured (sold as 125 mm), so this checks what is read now, not that it is right.",
+  "description": "A real phone photo (shared by the project owner for testing): a sanding disc on the marker sheet, on a dark speckled granite worktop, in dim yellow light, no EXIF. 1 mm given. It reads as a disc 121 mm across with eight 10 mm holes. Measured by tape: 123 mm across, and the sheet's scale bar 100 mm (printed at 100%), so the photo reads about 1.6% small (the tape is good to about 1 mm). Kept as a regression test: before 0.13.0 the squares were not found against the dark worktop. When a check against a precise reference (gauge blocks) settles the true size, expect that here.",
   "file": "drawings/photo/real-sanding-disc.jpg",
   "params": {
     "thickness": 1
