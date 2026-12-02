@@ -158,7 +158,7 @@ pub fn step(asked: f64, precision: f64) -> f64 {
 }
 
 /// Rounds each view's sizes to `step` mm, measured from the view's lowest corner: points to the
-/// nearest step, and circles' and arcs' diameters to the nearest step. A scan reads sizes to
+/// nearest step, circles' diameters and arcs' radii to the nearest step. A scan reads sizes to
 /// about a pixel; drawings are dimensioned in round numbers, so 4.92 is 5.
 pub fn round_views(drawing: &mut Drawing, layout: &crate::views::Layout, step: f64) {
     if step <= 0.0 {
@@ -174,7 +174,8 @@ pub fn round_views(drawing: &mut Drawing, layout: &crate::views::Layout, step: f
             e.shape = match std::mem::replace(&mut e.shape, Shape::Other(String::new())) {
                 Shape::Line { a, b } => Shape::Line { a: p(a), b: p(b) },
                 Shape::Circle { centre, radius } => Shape::Circle { centre: p(centre), radius: r(radius) },
-                Shape::Arc { centre, radius, start, end } => Shape::Arc { centre: p(centre), radius: r(radius), start, end },
+                // Arcs are fillets and rounded ends, dimensioned by radius: R8, not a diameter.
+                Shape::Arc { centre, radius, start, end } => Shape::Arc { centre: p(centre), radius: (radius / step).round().max(1.0) * step, start, end },
                 other => other,
             };
         }
@@ -216,7 +217,7 @@ pub fn round_views(drawing: &mut Drawing, layout: &crate::views::Layout, step: f
 }
 
 /// Grey pixels (0 black to 255 white), with the resolution the file gives, if any.
-fn decode(bytes: &[u8]) -> Result<(usize, usize, Vec<u8>, Option<f64>), ReadError> {
+pub(crate) fn decode(bytes: &[u8]) -> Result<(usize, usize, Vec<u8>, Option<f64>), ReadError> {
     if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
         let mut d = jpeg_decoder::Decoder::new(bytes);
         let px = d.decode().map_err(|e| ReadError::Malformed(format!("the JPEG does not decode: {e}")))?;
@@ -593,7 +594,7 @@ fn fit_circle(pts: &[Point]) -> Option<(Point, f64, f64)> {
 
 /// One chain as shapes: a circle, an arc, or straight lines.
 /// `min_fillet`: the smallest fillet radius looked for inside a line (in the points' units).
-fn fit(pts: &[Point], closed: bool, px: f64, min_fillet: f64) -> Vec<Entity> {
+pub(crate) fn fit(pts: &[Point], closed: bool, px: f64, min_fillet: f64) -> Vec<Entity> {
     let entity = |shape| Entity { shape, layer: "0".into(), style: Style::Solid };
     let simple = douglas_peucker(pts, 1.0 * px);
     let curved = simple.len() > 3;
@@ -848,7 +849,7 @@ fn douglas_peucker(pts: &[Point], tol: f64) -> Vec<Point> {
 
 /// Finds the scan's tilt from its long lines (their angle off the nearest of level and upright,
 /// weighted by length) and turns everything back by it. Returns the tilt in degrees.
-fn straighten(entities: &mut [Entity]) -> f64 {
+pub(crate) fn straighten(entities: &mut [Entity]) -> f64 {
     let mut samples: Vec<(f64, f64)> = entities
         .iter()
         .filter_map(|e| match e.shape {
@@ -892,7 +893,7 @@ fn straighten(entities: &mut [Entity]) -> f64 {
 
 /// Lines within a degree of level or upright are made so, and the ends of lines that meet (within
 /// `tol`) are joined at one point, so outlines close and corners are square.
-fn square_up(entities: &mut [Entity], tol: f64) {
+pub(crate) fn square_up(entities: &mut [Entity], tol: f64) {
     // Every line end, gathered into groups of ends that meet.
     let mut ends: Vec<Point> = Vec::new();
     let mut of: Vec<(usize, usize)> = Vec::new(); // (entity, 0 for a / 1 for b) per end
@@ -990,7 +991,7 @@ fn square_up(entities: &mut [Entity], tol: f64) {
 /// that meet at more than 45 degrees goes, and the two are extended to where they cross.
 /// `geometry_only` keeps to the part's visible edges (layer 0, solid): after a scan is read, its
 /// annotation is set aside, and hidden and centre lines are not corners to square.
-fn square_corners(entities: &mut Vec<Entity>, short: f64, geometry_only: bool) {
+pub(crate) fn square_corners(entities: &mut Vec<Entity>, short: f64, geometry_only: bool) {
     let tol = short * 0.5;
     loop {
         let lines: Vec<(usize, Point, Point)> = entities.iter().enumerate().filter_map(|(i, e)| match e.shape {
@@ -1073,7 +1074,7 @@ fn square_corners(entities: &mut Vec<Entity>, short: f64, geometry_only: bool) {
 /// Arcs a crossing line split a circle into (a hole's centre lines cross it four times) are one
 /// circle again: arcs on one layer with centres and radii within `tol` (or a tenth of the radius), going 270
 /// degrees or more round between them, become the circle through them.
-fn merge_arcs(entities: &mut Vec<Entity>, tol: f64) {
+pub(crate) fn merge_arcs(entities: &mut Vec<Entity>, tol: f64) {
     let arcs: Vec<(usize, Point, f64, f64)> = entities
         .iter()
         .enumerate()
@@ -1169,7 +1170,7 @@ fn rejoin_thick(chains: &mut Vec<Chain>, widths: &mut Vec<(f64, usize)>, split: 
 /// An arc whose circle the short lines lying on it go most of the rest of the way round (a hole
 /// crossed by a leader, half of it fitted as an arc and the rest as chords) is that circle: the arc's
 /// sweep and the lines' spans covering 330 degrees or more. The lines go.
-fn complete_circles(entities: &mut Vec<Entity>, tol: f64) {
+pub(crate) fn complete_circles(entities: &mut Vec<Entity>, tol: f64) {
     loop {
         let mut change: Option<(usize, Point, f64, Vec<usize>)> = None;
         'arcs: for (i, e) in entities.iter().enumerate() {
@@ -1208,7 +1209,7 @@ fn complete_circles(entities: &mut Vec<Entity>, tol: f64) {
 /// Short lines left lying on a circle (pieces of it between crossings that fitted as straight
 /// lines) go once the circle is whole: both ends within `tol` (or a tenth of the radius) of it,
 /// on the circle's layer, and shorter than its radius.
-fn drop_scraps_on_circles(entities: &mut Vec<Entity>, tol: f64) {
+pub(crate) fn drop_scraps_on_circles(entities: &mut Vec<Entity>, tol: f64) {
     let circles: Vec<(Point, f64, String)> = entities.iter().filter_map(|e| match e.shape {
         Shape::Circle { centre, radius } => Some((centre, radius, e.layer.clone())),
         _ => None,
@@ -1269,7 +1270,7 @@ fn arrowheads_with_leaders(entities: &mut [Entity], short: f64, tol: f64) {
 /// and running on in the same direction, become one. Thinning can shift the two halves of a line
 /// where it crosses others, so their ends need not meet. A dimension's tick, crossed by its
 /// dimension line, is one tick again; a line crossed by another is one line.
-fn join_straight(entities: &mut Vec<Entity>, tol: f64) {
+pub(crate) fn join_straight(entities: &mut Vec<Entity>, tol: f64) {
     let gap = tol * 3.5;
     loop {
         let lines: Vec<(usize, Point, Point)> = entities

@@ -1,0 +1,22 @@
+{
+  "entry": "drawing",
+  "description": "The gasket plate photographed on the marker sheet (rendered, with true perspective: turned 12 degrees, the camera leaning, its lens in the EXIF), 6 mm given: the top face's outline to scale, its corners R8, its holes and window.",
+  "file": "drawings/photo/photo-plate.jpg",
+  "params": {
+    "thickness": 6
+  },
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 50585.416
+      }
+    },
+    "reply": {
+      "loss_report": {
+        "summary": "Made the part from its one view as a plate 6 mm thick (as given) and cut 4 holes and 1 pocket."
+      }
+    },
+    "tolerance": 0.001
+  }
+}

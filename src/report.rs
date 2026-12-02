@@ -378,6 +378,45 @@ pub fn choice_items(reply: &mut Value, file: &str, drawing: &Drawing, ignored: O
     }
 }
 
+/// What a photo of a part on the marker sheet adds to the import report: how the camera was
+/// worked out, the thickness used, and what to check.
+pub fn photo_items(reply: &mut Value, file: &str, info: &crate::photo::Read) {
+    let mut add = |severity: &str, title: &str, message: String, code: &str| {
+        if let Some(items) = reply["items"].as_array_mut() {
+            items.push(json!({"severity": severity, "title": title, "subject": file, "message": short(&message), "code": code}));
+        }
+    };
+    let focal = match info.focal_from {
+        crate::photo::Focal::Exif => "as the photo's EXIF says",
+        crate::photo::Focal::Perspective => "worked out from the sheet's perspective",
+        crate::photo::Focal::Assumed => "assumed (a usual phone lens): the photo was too square-on to tell",
+    };
+    add("info", "Photo", format!("A part on the marker sheet: {} x {} pixels, a {} mm (35 mm equivalent) lens, {focal}. The camera was {} mm above the sheet, leaning {}° from straight down.", info.width, info.height, round(info.focal_35), round(info.camera_height), round(info.lean)), "photo");
+    if info.print_scale != 1.0 {
+        add("info", "Marker sheet", format!("Printed at {}% (from the marker spacing given).", round(info.print_scale * 100.0)), "photo-print-scale");
+    } else {
+        add("info", "Marker sheet", "Taken as printed at 100%. If its 100 mm scale bar does not measure 100 mm, measure the bottom squares' centres apart and give it as Marker spacing.".into(), "photo-print-scale");
+    }
+    if info.thickness > 0.0 {
+        let walls = if info.wall_mm2 >= 1.0 { format!(" {} mm² of wall seen beside it was left out.", round(info.wall_mm2)) } else { String::new() };
+        add("info", "Top face", format!("The outline is the part's top face, {} mm above the sheet.{walls}", round(info.thickness)), "photo-top-face");
+    } else {
+        add("degraded", "Thickness not given", "Without the part's thickness, the outline is what the camera saw, walls and all, so it is a little big. Give the thickness when you open the photo.".into(), "photo-no-thickness");
+    }
+    if info.turned.abs() >= 0.05 {
+        add("info", "Turned square", format!("The part lay turned {}° on the sheet; its outline was turned square to the axes.", round(info.turned)), "photo-turned");
+    }
+    if info.rounded > 0.0 {
+        add("info", "Sizes rounded", format!("Sizes measured from the photo, rounded to {} mm. Check them against the part, and type the right values into Parameters.", round(info.rounded)), "photo-rounded");
+    }
+    if info.others > 0 {
+        add("dropped", "Other things on the sheet", format!("{} besides the part (the biggest) were left out.", if info.others == 1 { "1 other thing".to_string() } else { format!("{} other things", info.others) }), "photo-others");
+    }
+    if info.at_edge {
+        add("degraded", "Part at the edge", "The part reaches the edge of the area between the corner ticks, so some of it may be cut off. Lay it inside the ticks.".into(), "photo-at-edge");
+    }
+}
+
 /// What a scan adds to the import report: its resolution and where that came from, how far it was
 /// straightened, the scale it was read at, and that its numbers are not read yet.
 pub fn scan_items(reply: &mut Value, file: &str, info: &crate::scan::Read) {

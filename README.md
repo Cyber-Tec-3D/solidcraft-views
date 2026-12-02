@@ -19,7 +19,7 @@ for the whole idea.
 
 ## What it does now
 
-Version 0.12.0 opens a DXF, vector PDF or scanned drawing as a part, driven by the drawing's dimensions. Open it with **File › Open** or drag it onto
+Version 0.13.0 opens a DXF, vector PDF or scanned drawing as a part, driven by the drawing's dimensions. Open it with **File › Open** or drag it onto
 SolidCraft (or use **Plugins › Model from Views › Drawing views** if SolidCraft's own DXF reader
 takes File › Open), choose the projection if the drawing doesn't make it clear, and it opens as a
 new design with:
@@ -57,6 +57,18 @@ thick, with every hole and shape inside it cut through. The thickness comes from
 "THICKNESS: 6", "T=6", "PL6", "1/4\" THK". It is a parameter of its own, `thickness`, which the
 extrude and the through cuts follow. (A scan's text is not read yet, so give a scan's thickness
 in the form.)
+
+**Photos of parts.** Print `docs/marker-sheet-a4.pdf` at 100% (its scale bar should measure
+100 mm), lay a flat part on it between the corner ticks, and photograph it from above with all
+four black squares in view. Open the photo with the part's **Thickness** and it opens as a plate:
+the top face's outline to scale, with its holes and windows through. The plugin finds the four
+squares, works out where the camera was (its lens from the photo's EXIF, or from the sheet's
+perspective), maps the photo back onto the plane of the part's top face, evens out the light,
+and leaves out the walls the camera saw beside the part. Sizes are rounded to **Round sizes to**
+(0.5 mm), so check them against the part. Even light without hard shadows matters: a shadow is
+as dark as a part. If the sheet did not print at 100%, measure its bottom squares' centres apart
+and give that as **Marker spacing**. `tools/make_test_photos.py` renders the test photos with
+true perspective.
 
 **When it guesses wrong.** The import report numbers the views as you read the sheet (the top
 row first, left to right). If the plugin gets a view wrong, or cannot tell which is which (views

@@ -1,0 +1,22 @@
+{
+  "entry": "drawing",
+  "description": "An L-shaped plate photographed on the marker sheet from well off to one side, so a wall shows; no EXIF, so the lens is worked out from the sheet's perspective. 5 mm given.",
+  "file": "drawings/photo/photo-bracket.jpg",
+  "params": {
+    "thickness": 5
+  },
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 26622.345
+      }
+    },
+    "reply": {
+      "loss_report": {
+        "summary": "Made the part from its one view as a plate 5 mm thick (as given) and cut 2 holes."
+      }
+    },
+    "tolerance": 0.001
+  }
+}
