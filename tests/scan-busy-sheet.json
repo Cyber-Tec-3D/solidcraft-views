@@ -1,0 +1,10 @@
+{
+  "entry": "drawing",
+  "description": "The mounting bracket on a busy sheet: a hatched panel, a shaded block and a page of notes around it, thousands of traced lines. It must open within the plugin's fuel. KNOWN: the clutter stops the bracket being read, so no body yet (see the issue 'Scans: clutter around the views stops them being read'); when fixed, expect body_count 1 and volume 28762.832.",
+  "file": "drawings/scan/busy-sheet.png",
+  "expect": {
+    "model": {
+      "body_count": 0
+    }
+  }
+}

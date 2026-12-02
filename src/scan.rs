@@ -377,7 +377,71 @@ fn two_weights(widths: &[(f64, usize)]) -> Option<f64> {
 }
 
 /// Zhang and Suen's thinning: peels ink from its edges until each stroke is one pixel wide.
+///
+/// Each of its two sub-passes only looks again at pixels whose neighbourhood changed since that
+/// sub-pass last looked at them, which gives exactly the same result as looking at every ink pixel
+/// each time, without rescanning a solid area (shading, a filled shape) once per layer peeled.
 fn thin(img: &mut [bool], w: usize, h: usize) {
+    for i in 0..w * h {
+        let (x, y) = (i % w, i / w);
+        if img[i] && (x == 0 || y == 0 || x == w - 1 || y == h - 1) {
+            img[i] = false;
+        }
+    }
+    let ink: Vec<usize> = (0..w * h).filter(|&i| img[i]).collect();
+    // To look at, for each sub-pass, and a flag saying a pixel is already in that list.
+    let mut todo: [Vec<usize>; 2] = [ink.clone(), ink];
+    let mut queued: [Vec<bool>; 2] = [img.to_vec(), img.to_vec()];
+    let mut pass = 0usize;
+    let mut quiet = 0; // sub-passes in a row that removed nothing
+    while quiet < 2 {
+        let list = std::mem::take(&mut todo[pass]);
+        let mut remove = Vec::new();
+        for &i in &list {
+            queued[pass][i] = false;
+            if !img[i] {
+                continue;
+            }
+            // P2..P9, clockwise from north.
+            let p = [img[i - w], img[i - w + 1], img[i + 1], img[i + w + 1], img[i + w], img[i + w - 1], img[i - 1], img[i - w - 1]];
+            let b = p.iter().filter(|&&v| v).count();
+            if !(2..=6).contains(&b) {
+                continue;
+            }
+            let a = (0..8).filter(|&k| !p[k] && p[(k + 1) % 8]).count();
+            if a != 1 {
+                continue;
+            }
+            let ok = if pass == 0 { !(p[0] && p[2] && p[4]) && !(p[2] && p[4] && p[6]) } else { !(p[0] && p[2] && p[6]) && !(p[0] && p[4] && p[6]) };
+            if ok {
+                remove.push(i);
+            }
+        }
+        for &i in &remove {
+            img[i] = false;
+        }
+        // Their neighbours have changed: both sub-passes look at them again.
+        for &i in &remove {
+            for n in [i - w - 1, i - w, i - w + 1, i - 1, i + 1, i + w - 1, i + w, i + w + 1] {
+                if img[n] {
+                    for s in 0..2 {
+                        if !queued[s][n] {
+                            queued[s][n] = true;
+                            todo[s].push(n);
+                        }
+                    }
+                }
+            }
+        }
+        quiet = if remove.is_empty() { quiet + 1 } else { 0 };
+        pass = 1 - pass;
+    }
+}
+
+/// The plain form of `thin`, looking at every ink pixel each sub-pass: the reference its tests
+/// compare against.
+#[cfg(test)]
+fn thin_reference(img: &mut [bool], w: usize, h: usize) {
     let mut ink: Vec<usize> = (0..w * h).filter(|&i| img[i] && i % w > 0 && i % w < w - 1 && i / w > 0 && i / w < h - 1).collect();
     for i in 0..w * h {
         let (x, y) = (i % w, i / w);
@@ -393,7 +457,6 @@ fn thin(img: &mut [bool], w: usize, h: usize) {
                 if !img[i] {
                     continue;
                 }
-                // P2..P9, clockwise from north.
                 let p = [img[i - w], img[i - w + 1], img[i + 1], img[i + w + 1], img[i + w], img[i + w - 1], img[i - 1], img[i - w - 1]];
                 let b = p.iter().filter(|&&v| v).count();
                 if !(2..=6).contains(&b) {
@@ -934,15 +997,41 @@ fn square_corners(entities: &mut Vec<Entity>, short: f64, geometry_only: bool) {
             Shape::Line { a, b } if !geometry_only || (e.layer == "0" && e.style == Style::Solid) => Some((i, a, b)),
             _ => None,
         }).collect();
-        let mut done = None;
-        'look: for &(k, p, q) in &lines {
-            if dist(p, q) >= short {
+        // Every corner this pass finds, each line in one at most; then the next pass, until none.
+        let mut used = vec![false; entities.len()];
+        let mut fixes: Vec<(usize, usize, Point, usize, Point, Point)> = Vec::new();
+        // Line ends by grid cell, so the lines at a point are found without looking at them all.
+        let cell = tol.max(1e-9);
+        let key = |p: Point| ((p[0] / cell).floor() as i64, (p[1] / cell).floor() as i64);
+        let mut grid: HashMap<(i64, i64), Vec<usize>> = HashMap::new();
+        for (n, &(_, a, b)) in lines.iter().enumerate() {
+            grid.entry(key(a)).or_default().push(n);
+            if key(b) != key(a) {
+                grid.entry(key(b)).or_default().push(n);
+            }
+        }
+        for &(k, p, q) in &lines {
+            if dist(p, q) >= short || used[k] {
                 continue;
             }
-            // The lines at each end of this short one.
-            let at = |end: Point| lines.iter().find(|&&(j, a, b)| j != k && (dist(a, end) < tol || dist(b, end) < tol)).copied();
+            // The lines at each end of this short one: the first in `lines` order, as before.
+            let at = |end: Point| {
+                let (gx, gy) = key(end);
+                let mut best: Option<usize> = None;
+                for dx in -1..=1 {
+                    for dy in -1..=1 {
+                        for &n in grid.get(&(gx + dx, gy + dy)).map(|v| v.as_slice()).unwrap_or(&[]) {
+                            let (j, a, b) = lines[n];
+                            if j != k && (dist(a, end) < tol || dist(b, end) < tol) && best.is_none_or(|m| n < m) {
+                                best = Some(n);
+                            }
+                        }
+                    }
+                }
+                best.map(|n| lines[n])
+            };
             let (Some((i, a1, b1)), Some((j, a2, b2))) = (at(p), at(q)) else { continue };
-            if i == j || dist(a1, b1) < short || dist(a2, b2) < short {
+            if i == j || used[i] || used[j] || dist(a1, b1) < short || dist(a2, b2) < short {
                 continue;
             }
             let (u, v) = ([b1[0] - a1[0], b1[1] - a1[1]], [b2[0] - a2[0], b2[1] - a2[1]]);
@@ -955,18 +1044,29 @@ fn square_corners(entities: &mut Vec<Entity>, short: f64, geometry_only: bool) {
             let t = ((a2[0] - a1[0]) * v[1] - (a2[1] - a1[1]) * v[0]) / cross;
             let x = [a1[0] + u[0] * t, a1[1] + u[1] * t];
             if dist(x, p) > short * 2.0 {
-                continue 'look;
+                continue;
             }
-            done = Some((k, i, p, j, q, x));
+            used[k] = true;
+            used[i] = true;
+            used[j] = true;
+            fixes.push((k, i, p, j, q, x));
+        }
+        if fixes.is_empty() {
             break;
         }
-        let Some((k, i, p, j, q, x)) = done else { break };
-        for (idx, end) in [(i, p), (j, q)] {
-            if let Shape::Line { a, b } = &mut entities[idx].shape {
-                if dist(*a, end) < dist(*b, end) { *a = x } else { *b = x }
+        let mut gone = Vec::with_capacity(fixes.len());
+        for (k, i, p, j, q, x) in fixes {
+            for (idx, end) in [(i, p), (j, q)] {
+                if let Shape::Line { a, b } = &mut entities[idx].shape {
+                    if dist(*a, end) < dist(*b, end) { *a = x } else { *b = x }
+                }
             }
+            gone.push(k);
         }
-        entities.remove(k);
+        gone.sort_unstable();
+        for k in gone.into_iter().rev() {
+            entities.remove(k);
+        }
     }
 }
 
@@ -1192,15 +1292,21 @@ fn join_straight(entities: &mut Vec<Entity>, tol: f64) {
             let l = dist(a, b).max(1e-12);
             ((p[0] - a[0]) * (b[1] - a[1]) - (p[1] - a[1]) * (b[0] - a[0])).abs() / l
         };
-        let mut merge: Option<(usize, usize, Point, Point)> = None;
-        'outer: for &(i, a, b) in &lines {
-            for (end_i, far_i) in [(a, b), (b, a)] {
+        // Every merge this pass finds, each line in one at most; then the next pass, until none.
+        // (One merge and a fresh scan each time took quadratic time on busy drawings.)
+        let mut used = vec![false; entities.len()];
+        let mut merges: Vec<(usize, usize, Point, Point)> = Vec::new();
+        for &(i, a, b) in &lines {
+            if used[i] {
+                continue;
+            }
+            'ends: for (end_i, far_i) in [(a, b), (b, a)] {
                 let (gx, gy) = ((end_i[0] / cell).floor() as i64, (end_i[1] / cell).floor() as i64);
                 for dx in -1..=1 {
                     for dy in -1..=1 {
                         for &(j, end_j, far_j) in grid.get(&(gx + dx, gy + dy)).map(|v| v.as_slice()).unwrap_or(&[]) {
                             // Thick to thick and thin to thin: a thin line is not part of a thick one.
-                            if j == i || dist(end_i, end_j) > gap || layer_of(i) != layer_of(j) {
+                            if j == i || used[j] || dist(end_i, end_j) > gap || layer_of(i) != layer_of(j) {
                                 continue;
                             }
                             let (u, v) = ([far_i[0] - end_i[0], far_i[1] - end_i[1]], [far_j[0] - end_j[0], far_j[1] - end_j[1]]);
@@ -1209,17 +1315,28 @@ fn join_straight(entities: &mut Vec<Entity>, tol: f64) {
                             let allowed = 3.0f64.to_radians().max((tol * 1.5 / lu.min(lv)).atan()).min(15.0f64.to_radians());
                             // Opposite ways from the joint, and each end in line with the other line.
                             if cos < -allowed.cos() && off(end_j, end_i, far_i) < tol * 1.5 && off(end_i, end_j, far_j) < tol * 1.5 {
-                                merge = Some((i, j, far_i, far_j));
-                                break 'outer;
+                                used[i] = true;
+                                used[j] = true;
+                                merges.push((i, j, far_i, far_j));
+                                break 'ends;
                             }
                         }
                     }
                 }
             }
         }
-        let Some((i, j, a, b)) = merge else { break };
-        entities[i].shape = Shape::Line { a, b };
-        entities.remove(j);
+        if merges.is_empty() {
+            break;
+        }
+        let mut gone: Vec<usize> = Vec::with_capacity(merges.len());
+        for (i, j, a, b) in merges {
+            entities[i].shape = Shape::Line { a, b };
+            gone.push(j);
+        }
+        gone.sort_unstable();
+        for j in gone.into_iter().rev() {
+            entities.remove(j);
+        }
     }
 }
 
@@ -1332,6 +1449,21 @@ mod tests {
         ch.extend((1..18).map(|k| [18.0 - k as f64, k as f64]));
         ch.extend((0..=100).map(|y| [0.0, 18.0 + y as f64]));
         assert!(fit(&ch, false, 1.0, 6.0).iter().all(|e| matches!(e.shape, Shape::Line { .. })));
+    }
+
+    #[test]
+    fn thinning_only_what_changed_matches_thinning_everything() {
+        // Every test scan, thinned both ways: pixel for pixel the same.
+        let dir = format!("{}/tests/drawings/scan", env!("CARGO_MANIFEST_DIR"));
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let bytes = std::fs::read(entry.unwrap().path()).unwrap();
+            let (w, h, grey, _) = decode(&bytes).unwrap();
+            let ink = threshold(&grey);
+            let (mut fast, mut plain) = (ink.clone(), ink);
+            thin(&mut fast, w, h);
+            thin_reference(&mut plain, w, h);
+            assert!(fast == plain);
+        }
     }
 
     #[test]
