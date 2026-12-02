@@ -1,0 +1,22 @@
+{
+  "entry": "drawing",
+  "description": "A one-view sketch with no thickness on it, given 10 mm in the import form: made as a plate 10 thick with its two holes through.",
+  "file": "drawings/real/field-sketch.dxf",
+  "params": {
+    "thickness": 10
+  },
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 48994.690
+      }
+    },
+    "reply": {
+      "loss_report": {
+        "summary": "Made the part from its one view as a plate 10 mm thick (as given), cut 2 holes and placed 2 dimensions."
+      }
+    },
+    "tolerance": 1e-06
+  }
+}

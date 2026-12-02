@@ -1,0 +1,14 @@
+{
+  "entry": "drawing",
+  "description": "The one-view plate printed to PDF: its thickness read from the \"6 MM PLATE\" note in the PDF's text.",
+  "file": "drawings/pdf/gasket-plate.pdf",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 50585.416
+      }
+    },
+    "tolerance": 1e-06
+  }
+}

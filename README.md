@@ -19,7 +19,7 @@ for the whole idea.
 
 ## What it does now
 
-Version 0.9.0 opens a DXF, vector PDF or scanned drawing as a part, driven by the drawing's dimensions. Open it with **File › Open** or drag it onto
+Version 0.10.0 opens a DXF, vector PDF or scanned drawing as a part, driven by the drawing's dimensions. Open it with **File › Open** or drag it onto
 SolidCraft (or use **Plugins › Model from Views › Drawing views** if SolidCraft's own DXF reader
 takes File › Open), choose the projection if the drawing doesn't make it clear, and it opens as a
 new design with:
@@ -43,6 +43,15 @@ new design with:
   changes the part everywhere it shows: make the plate 120 wide or 10 thick, the cover plate's
   corners R15, the block taller with its pocket staying at the top, or the countersink 120°,
   and the solid follows.
+
+**One view and a thickness.** Plates, gaskets, brackets cut from sheet and quick field sketches
+are often drawn as one view with the thickness in a note. When the drawing has one view and a
+thickness, the view is taken as the plate's top face (on the Top plane, XY) and extruded that
+thick, with every hole and shape inside it cut through. The thickness comes from **Thickness
+(mm)** in the import form, or else from a note on the drawing: "6 MM PLATE", "THK 6", "6 THK",
+"THICKNESS: 6", "T=6", "PL6", "1/4\" THK". It is a parameter of its own, `thickness`, which the
+extrude and the through cuts follow. (A scan's text is not read yet, so give a scan's thickness
+in the form.)
 
 The part's lowest corner sits on the origin. The import report says what it did: the views it
 found and their sizes, the projection and where it came from, the part's size, and what it has not
@@ -75,7 +84,8 @@ placed; the report lists any dimension it could not place, and why.
 How it finds the views: entities that touch are one group, so a view's outline, hidden lines and
 centre lines hang together. The group around everything else is the border when it is on a
 border layer, is a standard sheet size (A4 to A0, ANSI A to E, or a border drawn inside one) or
-has dimensions inside it; it goes, with the title block drawn against it. A group inside another
+has dimensions inside it (unless a dimension measures the outline itself, as on a plate drawn in
+one view); it goes, with the title block drawn against it. A group inside another
 group's outline, such as holes in a plate's top view, joins it. Views that line up across or down
 the sheet are projections of each other, and the one lined up both ways is the front.
 

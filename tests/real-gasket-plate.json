@@ -1,0 +1,19 @@
+{
+  "entry": "drawing",
+  "description": "A plate drawn as one view with \"6 MM PLATE\" written under it: made 6 thick from the note, its four holes and its window cut through, and its outline (dimensioned, with a dimension inside it) not taken for a border.",
+  "file": "drawings/real/gasket-plate.dxf",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 50585.416
+      }
+    },
+    "reply": {
+      "loss_report": {
+        "summary": "Made the part from its one view as a plate 6 mm thick (from the note on the drawing), cut 4 holes and 1 pocket and placed 6 dimensions."
+      }
+    },
+    "tolerance": 1e-06
+  }
+}

@@ -147,7 +147,13 @@ impl Report {
             1 => format!(" and {}", done[0]),
             _ => format!(", {}", list(&done.iter().map(String::as_str).collect::<Vec<_>>())),
         };
-        let summary = if built.solid {
+        let thickness = layout.thickness.filter(|_| layout.flat()).map(|(t, source)| {
+            let from = if source == Source::Setting { "as given" } else { "from the note on the drawing" };
+            (self.size(&[t]), from)
+        });
+        let summary = if let (true, Some((t, from))) = (built.solid, &thickness) {
+            format!("Made the part from its one view as a plate {t} thick ({from}){done_text}.")
+        } else if built.solid {
             format!("Made the part from its {} views{done_text} ({}, {how}).", list(&names), layout.projection.name())
         } else if problem.is_some() {
             "Could not make a solid from the views, so they are in the design as sketches.".to_string()
@@ -202,6 +208,12 @@ impl Report {
         let [x, y, z] = layout.part_size();
         if let (Some(x), Some(y), Some(z)) = (x, y, z) {
             item("info", "Part size", file.into(), format!("About {} (width x depth x height), as drawn.", self.size(&[x, y, z])), "part-size");
+        }
+        if !built.solid && problem.is_none() && layout.views.len() == 1 && layout.thickness.is_none() {
+            item("info", "One view", file.into(), "If the part is a plate, give its thickness when you open the drawing (or write one on it, such as \"6 MM PLATE\") and it is made as a solid.".into(), "one-view");
+        }
+        if let (true, Some((t, from))) = (built.solid, &thickness) {
+            item("info", "Thickness", file.into(), format!("{t} ({from}): the one view is the plate's top face, extruded this thick. The parameter `thickness` changes it."), "thickness");
         }
         let projection = match layout.source {
             Source::Assumed if layout.views.len() > 1 => "Nothing on the drawing says, so first-angle was assumed. Choose the projection when you open it if that is wrong.".to_string(),

@@ -366,6 +366,41 @@ def blocks_and_curves():
     return doc
 
 
+def gasket_plate():
+    """A plate drawn as one view, as plates and gaskets often are, its thickness in a note: 120 x 80
+    with R8 corners, four 10 mm holes 15 in from the sides, a 40 x 20 window in the middle, and
+    "6 MM PLATE" under it. Volume: the rounded plate less the holes and the window, 6 thick."""
+    doc, msp = setup(layers=[("OBJECT", "CONTINUOUS", 7), ("CENTER", "CENTER", 3)])
+    rounded_lines(msp, 0, 0, 120, 80, 8, "OBJECT")
+    for x in (15, 105):
+        for y in (15, 65):
+            msp.add_circle((x, y), 5, dxfattribs={"layer": "OBJECT"})
+            line(msp, (x - 8, y), (x + 8, y), "CENTER")
+            line(msp, (x, y - 8), (x, y + 8), "CENTER")
+    box_lines(msp, 40, 30, 80, 50, "OBJECT")
+    dim(msp, (0, -12), (0, 8), (120, 8), layer="0")
+    dim(msp, (-12, 0), (8, 0), (8, 80), angle=90, layer="0")
+    dim(msp, (0, 92), (0, 72), (15, 65), layer="0")
+    dim(msp, (40, 58), (40, 50), (80, 50), layer="0")
+    diameter(msp, (105, 65), 5, text="4X %%c10", layer="0")
+    msp.add_radius_dim(center=(112, 8), radius=8, angle=-45, dxfattribs={"layer": "0"}).render()
+    msp.add_text("6 MM PLATE", height=3.5, dxfattribs={"layer": "0", "insert": (35, -25)})
+    return doc
+
+
+def field_sketch():
+    """A quick sketch of a bracket plate with no thickness on it, the thickness given in the
+    import form: 100 x 50, two 8 mm holes 12 in from the ends, the outline as one polyline. With
+    10 mm given: 100 * 50 * 10 less the holes."""
+    doc, msp = setup()
+    msp.add_lwpolyline([(0, 0), (100, 0), (100, 50), (0, 50)], close=True)
+    for x in (12, 88):
+        msp.add_circle((x, 25), 4)
+    dim(msp, (0, -10), (0, 0), (100, 0), layer="0")
+    dim(msp, (-10, 0), (0, 0), (0, 50), angle=90, layer="0")
+    return doc
+
+
 DRAWINGS = {
     "mounting-bracket": mounting_bracket,
     "flange-plate-inch": flange_plate_inch,
@@ -374,6 +409,8 @@ DRAWINGS = {
     "exploded-dimensions": exploded_dimensions,
     "cover-plate": cover_plate,
     "blocks-and-curves": blocks_and_curves,
+    "gasket-plate": gasket_plate,
+    "field-sketch": field_sketch,
 }
 
 

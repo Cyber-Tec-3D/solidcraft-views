@@ -98,7 +98,8 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
         steps.push(Step { role, plane: plane(role), sketch, placement });
     }
 
-    let solid = extrudes.len() >= 2;
+    // Two views make a solid between them; one view does with a thickness.
+    let solid = extrudes.len() >= 2 || (extrudes.len() == 1 && layout.flat());
     let mut made = 0;
     if solid {
         let mut counts: HashMap<&str, u32> = HashMap::new();
@@ -146,6 +147,11 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
     // parameter, the view it is on, and where it runs along that axis (mm from the part's
     // lowest side).
     let mut sizes: Vec<(Axis, f64, String, Role, [f64; 2])> = Vec::new();
+    // A plate's thickness is a parameter of its own, which its extrude and through cuts follow.
+    let thickness = layout.thickness.filter(|_| solid && layout.flat()).map(|(t, _)| t * scale);
+    if let Some(t) = thickness {
+        sizes.push((Axis::Z, t, "thickness".into(), Role::Other, [0.0, t]));
+    }
     // Angle dimensions placed: the angle in degrees and its parameter.
     let mut angles: Vec<(f64, String)> = Vec::new();
     for (i, entity) in drawing.entities.iter().enumerate() {
@@ -245,6 +251,9 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
     // Write the features: each view's sketch, then the extrudes that make the solid, then the
     // cuts, all from the views' sketches.
     let mut params = Vec::new();
+    if let Some(t) = thickness {
+        params.push(json!({"expr": number(t), "model": true, "name": "thickness", "unit": "mm"}));
+    }
     let mut features = Vec::new();
     let mut sketch_ids = Vec::new();
     let mut next_id = 1u32;

@@ -13,7 +13,7 @@
 
 use std::collections::HashMap;
 
-use crate::dxf::{DimensionKind, Drawing, Shape, Style};
+use crate::dxf::{DimensionKind, Drawing, Point, Shape, Style};
 use crate::geom::{self, Extent, Segment};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -88,6 +88,9 @@ pub struct Layout {
     /// Entities set aside as annotation: on a dimension or text layer, or in a group with no
     /// closed outline, such as a dimension exploded into plain lines.
     pub annotation: usize,
+    /// The part's thickness (drawing units) when the drawing has one view, as a plate's does:
+    /// from the import form or a note such as "6 MM PLATE". The view is then its top view.
+    pub thickness: Option<(f64, Source)>,
 }
 
 /// One group of touching entities.
@@ -117,7 +120,7 @@ pub fn find(drawing: &Drawing, setting: Option<Projection>) -> Layout {
             (!segs.is_empty()).then_some((i, segs, axis))
         })
         .collect();
-    let empty = Layout { views: Vec::new(), border: Vec::new(), projection: Projection::First, source: Source::Assumed, loose: 0, annotation: 0 };
+    let empty = Layout { views: Vec::new(), border: Vec::new(), projection: Projection::First, source: Source::Assumed, loose: 0, annotation: 0, thickness: None };
     let Some(all) = pieces.iter().filter_map(|(_, s, _)| geom::extent_of(s)).reduce(geom::union) else {
         return empty;
     };
@@ -214,7 +217,7 @@ pub fn find(drawing: &Drawing, setting: Option<Projection>) -> Layout {
             None => (Projection::First, Source::Assumed),
         },
     };
-    let mut layout = Layout { views, border, projection, source, loose, annotation };
+    let mut layout = Layout { views, border, projection, source, loose, annotation, thickness: None };
     name_views(&mut layout, tol);
     layout
 }
@@ -342,13 +345,24 @@ fn is_border(drawing: &Drawing, group: &Group) -> bool {
         let layer = drawing.entities[i].layer.to_ascii_uppercase();
         ["BORDER", "FRAME", "TITLE", "SHEET"].iter().any(|w| layer.contains(w))
     });
-    // A dimension line inside it: views have their dimensions beside them, not inside.
-    let dimensioned = drawing.entities.iter().any(|e| match &e.shape {
-        Shape::Dimension { kind: DimensionKind::Linear | DimensionKind::Aligned, at: Some(p), .. } => {
-            geom::contains_point(outline, *p)
+    // A dimension line inside it: views have their dimensions beside them, not inside. Unless a
+    // dimension measures the outline itself: then it is a part (a plate drawn in one view, its
+    // window dimensioned inside it), not a border.
+    let tol = 1e-4 * geom::width(outline).max(geom::height(outline));
+    let on_edge = |p: Point| {
+        let near = |a: f64, b: f64| (a - b).abs() <= tol;
+        near(p[0], outline[0][0]) || near(p[0], outline[1][0]) || near(p[1], outline[0][1]) || near(p[1], outline[1][1])
+    };
+    let mut dimensioned = false;
+    for e in &drawing.entities {
+        if let Shape::Dimension { kind: DimensionKind::Linear | DimensionKind::Aligned, at, from, to, .. } = &e.shape {
+            if [from, to].iter().any(|p| p.is_some_and(on_edge)) {
+                dimensioned = false;
+                break;
+            }
+            dimensioned |= at.is_some_and(|p| geom::contains_point(outline, p));
         }
-        _ => false,
-    });
+    }
     let scale = drawing.units.to_mm().unwrap_or(1.0);
     let sheet = sheet_size(geom::width(outline) * scale, geom::height(outline) * scale);
     named || dimensioned || sheet
@@ -384,6 +398,95 @@ fn note(drawing: &Drawing) -> Option<Projection> {
         (false, true) => Some(Projection::Third),
         _ => None,
     }
+}
+
+/// A plate's thickness written on the drawing, in drawing units: "THK 6", "6 THK", "6 MM THICK",
+/// "THICKNESS: 6", "T=6", "6 MM PLATE", "PLATE 6", "PL6". A number with "MM" or "IN" after it is
+/// converted from that unit.
+pub fn thickness_note(drawing: &Drawing) -> Option<f64> {
+    let to_mm = drawing.units.to_mm().unwrap_or(1.0);
+    drawing.entities.iter().find_map(|e| match &e.shape {
+        Shape::Text { text, .. } => thickness_in(text).map(|(v, mm)| match mm {
+            Some(mm) => v * mm / to_mm,
+            None => v,
+        }),
+        _ => None,
+    })
+}
+
+/// The thickness a note gives, and the millimetres per unit it names, if it names one.
+fn thickness_in(text: &str) -> Option<(f64, Option<f64>)> {
+    // Words: runs of letters, numbers (with a decimal point or comma) and "=" or ":", so "6MM",
+    // "PL6" and "T=6" split as they read.
+    let t = text.to_ascii_uppercase();
+    let mut words: Vec<String> = Vec::new();
+    let mut kind = 0u8;
+    for c in t.chars() {
+        let k = if c.is_ascii_digit() || ((c == '.' || c == ',' || c == '/') && kind == 2) {
+            2
+        } else if c.is_ascii_alphabetic() {
+            1
+        } else if c == '=' || c == ':' {
+            3
+        } else if c == '"' {
+            4
+        } else {
+            0
+        };
+        if k != 0 && (k != kind || k >= 3) {
+            words.push(String::new());
+        }
+        if k != 0 {
+            words.last_mut().unwrap().push(c);
+        }
+        kind = k;
+    }
+    let number = |w: &str| {
+        let w = w.replace(',', ".");
+        let w = w.trim_end_matches(['.', '/']);
+        match w.split_once('/') {
+            Some((a, b)) => a.parse::<f64>().ok().zip(b.parse::<f64>().ok()).filter(|(_, b)| *b > 0.0).map(|(a, b)| a / b),
+            None => w.parse::<f64>().ok(),
+        }
+        .filter(|v| *v > 0.0)
+    };
+    let unit = |w: Option<&String>| match w.map(String::as_str) {
+        Some("MM") => Some(Some(1.0)),
+        Some("IN" | "INCH" | "INCHES" | "\"") => Some(Some(25.4)),
+        _ => None,
+    };
+    for (i, w) in words.iter().enumerate() {
+        let after_only = matches!(w.as_str(), "T" | "PL");
+        let keyword = matches!(w.as_str(), "THK" | "THICK" | "THICKNESS" | "PLATE" | "T" | "PL");
+        if !keyword {
+            continue;
+        }
+        // After it: "THK 6", "THICKNESS: 6 MM", "T=6", "PL6". "T" needs its "=".
+        let mut j = i + 1;
+        let had_sign = words.get(j).is_some_and(|w| w == "=" || w == ":");
+        if had_sign {
+            j += 1;
+        }
+        if w != "T" || had_sign {
+            if let Some(v) = words.get(j).and_then(|w| number(w)) {
+                return Some((v, unit(words.get(j + 1)).flatten()));
+            }
+        }
+        if after_only {
+            continue;
+        }
+        // Before it: "6 THK", "6 MM PLATE".
+        if i >= 1 {
+            let (u, k) = match unit(words.get(i - 1)) {
+                Some(u) => (u, i.checked_sub(2)),
+                None => (None, Some(i - 1)),
+            };
+            if let Some(v) = k.and_then(|k| number(&words[k])) {
+                return Some((v, u));
+            }
+        }
+    }
+    None
 }
 
 fn area(e: Extent) -> f64 {
@@ -508,7 +611,30 @@ impl Layout {
         let x = front.or(plan).map(|v| geom::width(v.extent));
         let y = plan.map(|v| geom::height(v.extent)).or(side.map(|v| geom::width(v.extent)));
         let z = front.or(side).map(|v| geom::height(v.extent));
-        [x, y, z]
+        let t = self.thickness.map(|(t, _)| t);
+        [x.or(t), y.or(t), z.or(t)]
+    }
+
+    /// A drawing of one view and a thickness: a plate, drawn as its top view and extruded that
+    /// thick. `thickness` (drawing units) comes from the import form (`Source::Setting`) or else
+    /// from a note on the drawing. With more than one view, or none, it is not needed.
+    pub fn set_thickness(&mut self, drawing: &Drawing, setting: Option<f64>) {
+        if self.views.len() != 1 {
+            return;
+        }
+        let thickness = match setting {
+            Some(t) => Some((t, Source::Setting)),
+            None => thickness_note(drawing).map(|t| (t, Source::Note)),
+        };
+        if let Some(t) = thickness.filter(|(t, _)| *t > 0.0) {
+            self.thickness = Some(t);
+            self.views[0].role = Role::Top;
+        }
+    }
+
+    /// One view and a thickness: see `set_thickness`.
+    pub fn flat(&self) -> bool {
+        self.thickness.is_some() && self.views.len() == 1
     }
 
     /// Where the views disagree: the depth seen in the plan and in the side view.
@@ -524,6 +650,22 @@ impl Layout {
 mod tests {
     use super::*;
     use crate::dxf;
+
+    #[test]
+    fn thickness_notes() {
+        let t = |s: &str| thickness_in(s);
+        assert_eq!(t("6 MM PLATE"), Some((6.0, Some(1.0))));
+        assert_eq!(t("MATERIAL: MILD STEEL, THK 8"), Some((8.0, None)));
+        assert_eq!(t("THICKNESS: 2.5 MM"), Some((2.5, Some(1.0))));
+        assert_eq!(t("T=10"), Some((10.0, None)));
+        assert_eq!(t("PL6"), Some((6.0, None)));
+        assert_eq!(t("1/4\" THK"), Some((0.25, Some(25.4))));
+        assert_eq!(t("0.25 IN THICK"), Some((0.25, Some(25.4))));
+        assert_eq!(t("12mm thk aluminium"), Some((12.0, Some(1.0))));
+        assert_eq!(t("FINISH ZINC PLATE"), None);
+        assert_eq!(t("T 6"), None);
+        assert_eq!(t("4 HOLES DIA 8"), None);
+    }
 
     fn layout(name: &str, setting: Option<Projection>) -> Layout {
         let path = format!("{}/tests/drawings/{name}", env!("CARGO_MANIFEST_DIR"));

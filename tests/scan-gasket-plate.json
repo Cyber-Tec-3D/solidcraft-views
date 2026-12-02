@@ -1,0 +1,13 @@
+{
+  "entry": "drawing",
+  "description": "KNOWN FAILURE (issue 12): the gasket plate scanned. Where its dimensions' extension lines and the R8 leader touch the round corners, the outline breaks up and parts of it are lost, so no solid is made. When fixed, expect body_count 1 and volume 50585.416 (tolerance 1e-3).",
+  "file": "drawings/scan/gasket-plate.png",
+  "params": {
+    "thickness": 6
+  },
+  "expect": {
+    "model": {
+      "body_count": 0
+    }
+  }
+}
