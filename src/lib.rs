@@ -260,6 +260,7 @@ mod print_reports {
                     "gasket-plate.png" | "photo-plate.jpg" => Some(6.0),
                     "photo-bracket.jpg" | "photo-shrunk.jpg" => Some(5.0),
                     "real-sanding-disc.jpg" => Some(1.0),
+                    "real-coins.jpg" => Some(1.85),
                     _ => None,
                 };
                 let photo = if dir.ends_with("photo") { photo::read(&bytes, given.unwrap_or(0.0), None).unwrap() } else { None };

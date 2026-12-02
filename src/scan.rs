@@ -565,7 +565,7 @@ fn trace(img: &[bool], w: usize, h: usize) -> Vec<Chain> {
 
 /// The circle that best fits the points (Kåsa's least squares), with the points' RMS distance
 /// from it.
-fn fit_circle(pts: &[Point]) -> Option<(Point, f64, f64)> {
+pub(crate) fn fit_circle(pts: &[Point]) -> Option<(Point, f64, f64)> {
     let n = pts.len() as f64;
     let (mx, my) = (pts.iter().map(|p| p[0]).sum::<f64>() / n, pts.iter().map(|p| p[1]).sum::<f64>() / n);
     let (mut suu, mut svv, mut suv, mut suuu, mut svvv, mut suvv, mut svuu) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);

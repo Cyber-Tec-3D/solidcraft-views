@@ -413,8 +413,18 @@ pub fn photo_items(reply: &mut Value, file: &str, info: &crate::photo::Read) {
     if info.others > 0 {
         add("dropped", "Other things on the sheet", format!("{} besides the part (the biggest) were left out.", if info.others == 1 { "1 other thing".to_string() } else { format!("{} other things", info.others) }), "photo-others");
     }
+    // Everything on the sheet, measured where it lay: for checking the photo against things of
+    // known size.
+    for (k, t) in info.things.iter().enumerate() {
+        let what = if k == 0 { "the part".to_string() } else { format!("thing {}", k + 1) };
+        let shape = match t.round {
+            Some((d, rms)) => format!("round, {} mm across (edge within {} mm of a circle)", round(d), round(rms)),
+            None => format!("{} x {} mm", round(t.size[0]), round(t.size[1])),
+        };
+        add("info", "Measured on the sheet", format!("{what}: {shape}, its middle {} mm across and {} mm up the sheet.", round(t.centre[0]), round(t.centre[1])), "photo-measured");
+    }
     if info.at_edge {
-        add("degraded", "Part at the edge", "The part reaches the edge of the area between the corner ticks, so some of it may be cut off. Lay it inside the ticks.".into(), "photo-at-edge");
+        add("degraded", "Part at the edge", "The part touches the sheet's edge or something printed on it (a square, a corner tick, the notes), where the photo is not read, so some of it may be cut off. Lay it clear of them.".into(), "photo-at-edge");
     }
 }
 

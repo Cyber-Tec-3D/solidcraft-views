@@ -29,8 +29,21 @@ use crate::scan;
 pub const CENTRES: [Point; 4] = [[25.0, 25.0], [185.0, 25.0], [185.0, 272.0], [25.0, 272.0]];
 /// The squares' side, mm.
 const SIDE: f64 = 20.0;
-/// The area the part goes in, mm: lower left and upper right corners.
-const AREA: [Point; 2] = [[12.0, 40.0], [198.0, 257.0]];
+/// The area looked at, mm: lower left and upper right corners: the sheet, short of its edges.
+const AREA: [Point; 2] = [[8.0, 8.0], [202.0, 289.0]];
+/// What is printed on the sheet, left out of the area looked at: the squares (with a margin),
+/// the notes and scale bar between the bottom squares, and the corner ticks.
+const PRINTED: [[Point; 2]; 9] = [
+    [[13.0, 13.0], [37.0, 37.0]],
+    [[173.0, 13.0], [197.0, 37.0]],
+    [[173.0, 260.0], [197.0, 284.0]],
+    [[13.0, 260.0], [37.0, 284.0]],
+    [[40.0, 8.0], [170.0, 39.0]],
+    [[9.0, 37.0], [17.0, 45.0]],
+    [[193.0, 37.0], [201.0, 45.0]],
+    [[193.0, 252.0], [201.0, 260.0]],
+    [[9.0, 252.0], [17.0, 260.0]],
+];
 /// The mapped image's pixel size, mm.
 const STEP: f64 = 0.2;
 /// A phone's main camera, as a 35 mm equivalent focal length: when nothing better is known.
@@ -65,12 +78,25 @@ pub struct Read {
     pub turned: f64,
     /// Other blobs on the sheet, set aside.
     pub others: usize,
+    /// Everything on the sheet, the part first: measured, for checking against known sizes
+    /// (coins, gauge blocks) and for photographing several small parts at once.
+    pub things: Vec<Thing>,
     /// The part reaches the edge of the area, so some of it may be cut off.
     pub at_edge: bool,
     /// How much of what looked like part was its walls, set aside, mm².
     pub wall_mm2: f64,
     /// The step sizes were rounded to, mm (0 for none).
     pub rounded: f64,
+}
+
+/// Something on the sheet, measured: where its middle is on the sheet (mm, from the sheet's
+/// lower left corner), its width and height along the sheet, and, if it is round, its diameter
+/// and how far its edge strays from a circle (rms, mm).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Thing {
+    pub centre: Point,
+    pub size: [f64; 2],
+    pub round: Option<(f64, f64)>,
 }
 
 /// Reads a photo of a part on the marker sheet. None when the photo has no marker sheet in it.
@@ -110,7 +136,8 @@ pub fn read(bytes: &[u8], thickness: f64, spacing: Option<f64>) -> Result<Option
         for i in 0..nx {
             let p = at(i, j);
             let [u, v] = cam.project([p[0], p[1], z]);
-            val[j * nx + i] = bilinear(&grey, w, h, u, v);
+            let printed = PRINTED.iter().any(|b| p[0] >= b[0][0] * print_scale && p[0] <= b[1][0] * print_scale && p[1] >= b[0][1] * print_scale && p[1] <= b[1][1] * print_scale);
+            val[j * nx + i] = if printed { f32::NAN } else { bilinear(&grey, w, h, u, v) };
         }
     }
     drop(grey);
@@ -164,8 +191,18 @@ pub fn read(bytes: &[u8], thickness: f64, spacing: Option<f64>) -> Result<Option
     };
     let px_area = STEP * STEP;
     let others = sizes.iter().enumerate().filter(|&(k, &n)| k != biggest && n as f64 * px_area > 25.0).count();
+    // Everything bigger than 25 mm², measured by its outer edge: the part first, then the rest
+    // by size.
+    let mut order: Vec<usize> = (0..sizes.len()).filter(|&k| sizes[k] as f64 * px_area > 25.0).collect();
+    order.sort_by_key(|&k| (k != biggest, std::cmp::Reverse(sizes[k])));
+    let things: Vec<Thing> = order.iter().filter_map(|&k| measure(&labels, k as u32 + 1, &norm, thr, nx, ny, [x0, y1])).collect();
     let mut mask: Vec<bool> = labels.iter().map(|&l| l == biggest as u32 + 1).collect();
-    let at_edge = (0..nx).any(|i| mask[i] || mask[(ny - 1) * nx + i]) || (0..ny).any(|j| mask[j * nx] || mask[j * nx + nx - 1]);
+    // At the edge: touching the area's edge, or what is printed on the sheet (left out, so the
+    // part may be cut there).
+    let at_edge = (0..nx * ny).any(|k| {
+        let (i, j) = (k % nx, k / nx);
+        mask[k] && (i == 0 || j == 0 || i == nx - 1 || j == ny - 1 || !val[k - 1].is_finite() || !val[k + 1].is_finite() || !val[k - nx].is_finite() || !val[k + nx].is_finite())
+    });
     let inverse: Vec<bool> = mask.iter().map(|m| !m).collect();
     let (holes, hole_sizes) = components(&inverse, nx, ny, false);
     let mut touches = vec![false; hole_sizes.len()];
@@ -233,11 +270,49 @@ pub fn read(bytes: &[u8], thickness: f64, spacing: Option<f64>) -> Result<Option
             printed: scale_from,
             turned,
             others,
+            things,
             at_edge,
             wall_mm2: wall as f64 * px_area,
             rounded: 0.0,
         },
     )))
+}
+
+/// One blob's outer edge, measured (see `Thing`): its edge traced as the part's is, within
+/// the box around it.
+fn measure(labels: &[u32], label: u32, norm: &[f32], thr: f32, nx: usize, ny: usize, origin: Point) -> Option<Thing> {
+    let (mut i0, mut i1, mut j0, mut j1) = (usize::MAX, 0, usize::MAX, 0);
+    for j in 0..ny {
+        for i in 0..nx {
+            if labels[j * nx + i] == label {
+                i0 = i0.min(i);
+                i1 = i1.max(i);
+                j0 = j0.min(j);
+                j1 = j1.max(j);
+            }
+        }
+    }
+    if i0 > i1 {
+        return None;
+    }
+    // The box, a pixel bigger all round.
+    let (i0, j0) = (i0.saturating_sub(1), j0.saturating_sub(1));
+    let (i1, j1) = ((i1 + 1).min(nx - 1), (j1 + 1).min(ny - 1));
+    let (bw, bh) = (i1 - i0 + 1, j1 - j0 + 1);
+    let mut mask = vec![false; bw * bh];
+    let mut val = vec![f32::NAN; bw * bh];
+    for j in 0..bh {
+        for i in 0..bw {
+            let k = (j0 + j) * nx + i0 + i;
+            mask[j * bw + i] = labels[k] == label;
+            val[j * bw + i] = norm[k];
+        }
+    }
+    let outer = contours(&mask, &val, thr, bw, bh).into_iter().max_by_key(|l| l.len())?;
+    let pts: Vec<Point> = outer.iter().map(|&[i, j]| [origin[0] + (i0 as f64 + i + 0.5) * STEP, origin[1] - (j0 as f64 + j + 0.5) * STEP]).collect();
+    let (lo, hi) = pts.iter().fold(([f64::MAX; 2], [f64::MIN; 2]), |(lo, hi), p| ([lo[0].min(p[0]), lo[1].min(p[1])], [hi[0].max(p[0]), hi[1].max(p[1])]));
+    let round = scan::fit_circle(&pts).filter(|&(_, r, rms)| rms < 0.03 * r).map(|(_, r, rms)| (2.0 * r, rms));
+    Some(Thing { centre: [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0], size: [hi[0] - lo[0], hi[1] - lo[1]], round })
 }
 
 /// The width of A4 paper, mm.
@@ -285,28 +360,41 @@ fn paper_width(grey: &[u8], w: usize, h: usize, hom: &[f64; 9]) -> Option<f64> {
         let p = apply(hom, [x, y]);
         bilinear(grey, w, h, p[0], p[1])
     };
-    // From `from` outward by `dir` until the brightness falls under 70% of the paper's.
+    // From `from` outward by `dir`: first where the brightness falls under 70% of the paper's,
+    // then, with the table's brightness just beyond, where it is half way between the two (the
+    // edge itself, however blurred).
     let edge = |y: f64, from: f64, dir: f64| -> Option<f64> {
-        let mut paper: Vec<f32> = (0..20).map(|k| at(from - dir * k as f64 * 0.25, y)).filter(|v| v.is_finite()).collect();
-        if paper.len() < 10 {
-            return None;
-        }
-        paper.sort_by(f32::total_cmp);
-        let thr = 0.7 * paper[paper.len() / 2];
-        let mut prev = (from, at(from, y));
-        for k in 1..=500 {
-            let x = from + dir * k as f64 * 0.1;
-            let v = at(x, y);
-            if !v.is_finite() {
+        let median = |mut v: Vec<f32>| -> Option<f32> {
+            v.retain(|x| x.is_finite());
+            if v.len() < 10 {
                 return None;
             }
-            if v < thr {
-                let t = ((prev.1 - thr) / (prev.1 - v)).clamp(0.0, 1.0) as f64;
-                return Some(prev.0 + (x - prev.0) * t);
+            v.sort_by(f32::total_cmp);
+            Some(v[v.len() / 2])
+        };
+        let paper = median((0..20).map(|k| at(from - dir * k as f64 * 0.25, y)).collect())?;
+        let cross = |thr: f32| -> Option<f64> {
+            let mut prev = (from, at(from, y));
+            for k in 1..=500 {
+                let x = from + dir * k as f64 * 0.1;
+                let v = at(x, y);
+                if !v.is_finite() {
+                    return None;
+                }
+                if v < thr {
+                    let t = ((prev.1 - thr) / (prev.1 - v)).clamp(0.0, 1.0) as f64;
+                    return Some(prev.0 + (x - prev.0) * t);
+                }
+                prev = (x, v);
             }
-            prev = (x, v);
+            None
+        };
+        let rough = cross(0.7 * paper)?;
+        let table = median((0..20).map(|k| at(rough + dir * (3.0 + k as f64 * 0.25), y)).collect())?;
+        if table > 0.6 * paper {
+            return Some(rough);
         }
-        None
+        cross((paper + table) / 2.0)
     };
     let widths: Vec<f64> = [60.0, 148.5, 240.0]
         .iter()
@@ -393,7 +481,7 @@ fn find_markers(grey: &[u8], w: usize, h: usize) -> Option<[Point; 4]> {
         }
     }
     let total = (sw * sh) as f64;
-    let mut cands: Vec<(Point, f64, [usize; 4])> = Vec::new();
+    let mut cands: Vec<(Point, f64, [usize; 4], u32)> = Vec::new();
     for k in 0..n {
         let s = m[k];
         let cnt = s[0];
@@ -419,7 +507,7 @@ fn find_markers(grey: &[u8], w: usize, h: usize) -> Option<[Point; 4]> {
         if !(0.85..=1.15).contains(&fill) || box_fill < 0.45 {
             continue;
         }
-        cands.push(([cx, cy], cnt, b));
+        cands.push(([cx, cy], cnt, b, k as u32 + 1));
     }
     cands.sort_by(|a, b| b.1.total_cmp(&a.1));
     cands.truncate(30);
@@ -449,7 +537,7 @@ fn find_markers(grey: &[u8], w: usize, h: usize) -> Option<[Point; 4]> {
     // At full resolution: each square's centre, weighted by how dark each pixel is between the
     // paper's and the square's brightness.
     let refined = set.map(|i| {
-        let (p, cnt, _) = cands[i];
+        let (p, cnt, _, label) = cands[i];
         let side = cnt.sqrt() * d as f64;
         let half = 1.1 * side;
         let (cx, cy) = ((p[0] + 0.5) * d as f64, (p[1] + 0.5) * d as f64);
@@ -465,9 +553,17 @@ fn find_markers(grey: &[u8], w: usize, h: usize) -> Option<[Point; 4]> {
         if white - black < 20.0 {
             return [cx, cy];
         }
+        // Something else dark in the window (a part or a coin laid near the square)? Then only
+        // the square itself and its edge count.
+        let crowded = (ya / d..=(yb / d).min(sh - 1)).any(|yy| (xa / d..=(xb / d).min(sw - 1)).any(|xx| labels[yy * sw + xx] != 0 && labels[yy * sw + xx] != label));
         let (mut sw_, mut sx, mut sy) = (0.0, 0.0, 0.0);
         for y in ya..=yb {
             for x in xa..=xb {
+                let (sx_, sy_) = ((x / d).min(sw - 1), (y / d).min(sh - 1));
+                let ours = || (sy_.saturating_sub(1)..=(sy_ + 1).min(sh - 1)).any(|yy| (sx_.saturating_sub(1)..=(sx_ + 1).min(sw - 1)).any(|xx| labels[yy * sw + xx] == label));
+                if crowded && !ours() {
+                    continue;
+                }
                 let v = grey[y * w + x] as f64;
                 let wt = ((white - v) / (white - black)).clamp(0.0, 1.0);
                 // Ignore the faint: only clearly dark pixels and the edge's grey count.
@@ -617,11 +713,25 @@ fn camera(hm: &[f64; 9], w: usize, h: usize, exif_35: Option<f64>) -> Camera {
     }
     let fits = |f: f64| (0.3 * diag..=3.0 * diag).contains(&f);
     let persp: Vec<f64> = estimates.into_iter().filter(|f2| *f2 > 0.0).map(f64::sqrt).filter(|f| fits(*f)).collect();
-    let (f, from) = match exif_35 {
-        Some(f35) if fits(f35 / 43.27 * diag) => (f35 / 43.27 * diag, Focal::Exif),
-        _ if persp.len() == 2 && (persp[0] / persp[1] - 1.0).abs() < 0.25 => ((persp[0] * persp[1]).sqrt(), Focal::Perspective),
-        _ => (USUAL_FOCAL_35 / 43.27 * diag, Focal::Assumed),
+    let usual = USUAL_FOCAL_35 / 43.27 * diag;
+    let cam = match exif_35 {
+        Some(f35) if fits(f35 / 43.27 * diag) => pose(&col, c, f35 / 43.27 * diag, Focal::Exif),
+        _ if persp.len() == 2 && (persp[0] / persp[1] - 1.0).abs() < 0.25 => {
+            // Worked out from the perspective, it is only good when there is plenty of it: a
+            // photo taken nearly straight down says little about the lens.
+            let cam = pose(&col, c, (persp[0] * persp[1]).sqrt(), Focal::Perspective);
+            if cam.lean >= MIN_LEAN { cam } else { pose(&col, c, usual, Focal::Assumed) }
+        }
+        _ => pose(&col, c, usual, Focal::Assumed),
     };
+    cam
+}
+
+/// A photo leaning less than this from straight down (degrees) does not say its focal length.
+const MIN_LEAN: f64 = 12.0;
+
+/// The camera's pose from the homography's columns, for a focal length `f`.
+fn pose(col: &dyn Fn(usize) -> [f64; 3], c: Point, f: f64, from: Focal) -> Camera {
     let kinv = |v: [f64; 3]| [v[0] / f, v[1] / f, v[2]];
     let (a, b, t) = (kinv(col(0)), kinv(col(1)), kinv(col(2)));
     let mut lambda = 2.0 / (norm3(a) + norm3(b));
@@ -1000,11 +1110,11 @@ mod tests {
 
     #[test]
     fn the_camera_comes_back_from_its_homography() {
-        // A camera 300 mm over (80, 120) on the sheet, leaning: project the corners, then find it
-        // again from them.
+        // A camera 300 mm over (40, 90) on the sheet, leaning about 16 degrees: project the
+        // corners, then find it again from them.
         let (w, h) = (1800usize, 2400usize);
         let f = 26.0 / 43.27 * (w as f64).hypot(h as f64);
-        let cam_pos = [80.0, 120.0, 300.0];
+        let cam_pos = [40.0, 90.0, 300.0];
         let target = [105.0, 150.0, 0.0];
         let fwd = {
             let d = [target[0] - cam_pos[0], target[1] - cam_pos[1], target[2] - cam_pos[2]];
