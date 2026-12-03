@@ -183,6 +183,8 @@ def main():
     print_pdf(d / "real" / "countersunk-block.dxf", OUT / "countersunk-block.pdf", notes=["SCALE 1:1"], rotate=True)
     print_pdf(d / "real" / "cover-plate.dxf", OUT / "cover-plate.pdf", notes=["SCALE 1:1"])
     compress(OUT / "cover-plate.pdf")
+    print_pdf(d / "real" / "gasket-plate.dxf", OUT / "gasket-plate.pdf", notes=["SCALE 1:1"])
+    print_pdf(d / "real" / "field-sketch.dxf", OUT / "field-sketch.pdf")
     for f in sorted(OUT.glob("*.pdf")):
         print(f"wrote tests/drawings/pdf/{f.name}")
 

@@ -1,0 +1,17 @@
+{
+  "entry": "drawing",
+  "description": "The field sketch scanned at 150 dpi, turned a little, 10 mm given in the import form: a plate 10 thick with its two holes through.",
+  "file": "drawings/scan/field-sketch.jpg",
+  "params": {
+    "thickness": 10
+  },
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 48994.69
+      }
+    },
+    "tolerance": 0.001
+  }
+}

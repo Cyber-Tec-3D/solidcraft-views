@@ -140,7 +140,8 @@ pub fn find(drawing: &Drawing, layout: &Layout) -> Found {
                     }
                 }
                 Some([d[0].max(0.0), d[1].min(depth_size)])
-            } else if !standing && matches!(kind, Kind::Hole { .. }) && depth_size > 0.0 {
+            } else if !standing && (matches!(kind, Kind::Hole { .. }) || layout.flat()) && depth_size > 0.0 {
+                // A hole, or any shape inside a plate's one view, goes through.
                 Some([0.0, depth_size])
             } else {
                 None

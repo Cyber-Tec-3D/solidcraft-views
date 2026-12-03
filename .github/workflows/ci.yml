@@ -14,7 +14,7 @@ permissions:
 
 env:
   # The SolidCraft release whose solidcraft-cli checks and tests the plugin.
-  SOLIDCRAFT_VERSION: "0.51.2"
+  SOLIDCRAFT_VERSION: "0.52.0"
 
 jobs:
   build:

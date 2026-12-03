@@ -1,0 +1,17 @@
+{
+  "entry": "drawing",
+  "description": "The field sketch printed to PDF, 10 mm given in the import form. One of its holes is printed as Bezier curves that end where they start but add up to a little under 360 degrees: read as a circle.",
+  "file": "drawings/pdf/field-sketch.pdf",
+  "params": {
+    "thickness": 10
+  },
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 48994.69
+      }
+    },
+    "tolerance": 1e-06
+  }
+}

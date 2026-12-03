@@ -12,6 +12,10 @@ are known. Variants:
                             hatched panel, a shaded block and a page of notes, as textbook
                             sheets have. Thousands of traced lines: it checks the reader stays
                             within its fuel, and the bracket is still read
+  field-sketch.jpg          150 dpi JPEG of a plate sketched in one view, turned 0.8 degrees; its
+                            thickness is given in the import form
+  gasket-plate.png          200 dpi PNG of a plate drawn in one view, with round corners that
+                            its dimensions' extension lines touch
 
 Run from the repository root after tools/make_test_pdfs.py:  python tools/make_test_scans.py
 (needs pdftoppm from poppler, and pip install pillow)
@@ -81,6 +85,8 @@ def main():
     render(PDFS / "block-with-pocket.pdf", 200).save(OUT / "block-with-pocket.jpg", quality=85, dpi=(200, 200))
     roughen(render(PDFS / "mounting-bracket.pdf", 150), 1.2).save(OUT / "mounting-bracket.jpg", quality=75, dpi=(150, 150))
     busy(render(PDFS / "mounting-bracket.pdf", 200)).save(OUT / "busy-sheet.png", dpi=(200, 200))
+    render(PDFS / "gasket-plate.pdf", 200).save(OUT / "gasket-plate.png", dpi=(200, 200))
+    roughen(render(PDFS / "field-sketch.pdf", 150), 0.8, seed=3).save(OUT / "field-sketch.jpg", quality=80, dpi=(150, 150))
     for f in sorted(OUT.iterdir()):
         print(f"wrote tests/drawings/scan/{f.name} ({f.stat().st_size // 1024} KB)")
 

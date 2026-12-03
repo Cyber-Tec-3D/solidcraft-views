@@ -84,6 +84,9 @@ impl Guest for Importer {
             }
         }
         let scale = drawing.units.to_mm().unwrap_or(1.0);
+        // A drawing of one view: a plate as thick as the form or a note on the drawing says.
+        let thickness = options.get("thickness").and_then(Value::as_f64).filter(|t| *t > 0.0).map(|t| t / scale);
+        layout.set_thickness(&drawing, thickness);
         let stem = file.name.rsplit_once('.').map_or(file.name.as_str(), |(s, _)| s);
 
         // Build the solid with its holes and pockets and check it opens and makes one body. If
@@ -218,6 +221,14 @@ mod print_reports {
                     scan::round_views(&mut drawing, &layout, step);
                     layout = views::find(&drawing, None);
                 }
+                // Thicknesses the import form would give, where the drawing does not say (a scan's
+                // text is not read).
+                let given = match name.as_str() {
+                    n if n.starts_with("field-sketch") => Some(10.0),
+                    "gasket-plate.png" => Some(6.0),
+                    _ => None,
+                };
+                layout.set_thickness(&drawing, given);
                 let found = features::find(&drawing, &layout);
                 let scale = drawing.units.to_mm().unwrap_or(1.0);
                 let stem = name.split('.').next().unwrap();

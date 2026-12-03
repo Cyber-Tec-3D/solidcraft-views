@@ -570,7 +570,11 @@ impl Run<'_> {
                             _ => break,
                         }
                     }
-                    if sweep.abs() >= 360.0 - 1e-3 {
+                    // All the way round: the sweep adds up to 360 degrees, or the run ends where
+                    // it began (a PDF's rounded coordinates can leave the sweep a little short).
+                    let Seg::Curve(.., end_pt) = segs[j - 1] else { unreachable!() };
+                    let closed = sweep.abs() > 180.0 && dist(end_pt, start_pt) < 1e-3 * radius.max(1.0);
+                    if sweep.abs() >= 360.0 - 1e-3 || closed {
                         push(Shape::Circle { centre, radius });
                     } else {
                         let a0 = (start_pt[1] - centre[1]).atan2(start_pt[0] - centre[0]).to_degrees();

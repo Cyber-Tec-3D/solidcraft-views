@@ -1,7 +1,7 @@
 {
   "id": "solidcraft-views",
   "name": "Model from Views",
-  "version": "0.9.4",
+  "version": "0.10.0",
   "description": "Opens a DXF, vector PDF or scanned drawing as a part driven by its dimensions: finds the views, builds the solid they show and cuts its holes and pockets.",
   "min_host_version": "0.52.0",
   "updates": {
@@ -60,6 +60,13 @@
               "default": 0.5,
               "minimum": 0,
               "description": "For a scan: sizes read from it are rounded to this step, as drawings are dimensioned in round numbers. 0 keeps them as read."
+            },
+            "thickness": {
+              "type": "number",
+              "title": "Thickness (mm)",
+              "default": 0,
+              "minimum": 0,
+              "description": "For a drawing with one view, such as a plate or a field sketch: how thick the part is. 0 reads a note such as \"6 MM PLATE\" or \"THK 6\", if the drawing has one."
             }
           }
         }
