@@ -5,7 +5,7 @@
 //! A DXF file is a list of pairs: a group code on one line, its value on the next. Code 0 starts
 //! a new record (a section, a table entry or an entity); the codes after it are its fields.
 
-use std::collections::HashMap;
+use crate::map::HashMap;
 
 /// A point in the drawing's plane, in drawing units.
 pub type Point = [f64; 2];
@@ -268,7 +268,7 @@ impl Record<'_> {
 
 /// Splits the groups into sections, each a list of records, by section name.
 fn sections<'a>(groups: &'a [Group<'a>]) -> HashMap<String, Vec<Record<'a>>> {
-    let mut out: HashMap<String, Vec<Record<'a>>> = HashMap::new();
+    let mut out: HashMap<String, Vec<Record<'a>>> = HashMap::default();
     let mut current: Option<String> = None;
     let mut i = 0;
     while i < groups.len() {
@@ -334,7 +334,7 @@ pub fn read(bytes: &[u8]) -> Result<Drawing, ReadError> {
         }
     }
 
-    let mut layers = HashMap::new();
+    let mut layers = HashMap::default();
     if let Some(tables) = sections.get("TABLES") {
         for record in tables.iter().filter(|r| r.kind == "LAYER") {
             let Some(name) = record.text(2) else { continue };
@@ -348,7 +348,7 @@ pub fn read(bytes: &[u8]) -> Result<Drawing, ReadError> {
     }
 
     // Blocks by name: their base point and their entities, for INSERT to place.
-    let mut blocks: HashMap<String, (Point, &[Record])> = HashMap::new();
+    let mut blocks: HashMap<String, (Point, &[Record])> = HashMap::default();
     if let Some(records) = sections.get("BLOCKS") {
         let mut i = 0;
         while i < records.len() {

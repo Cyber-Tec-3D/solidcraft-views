@@ -13,6 +13,13 @@ mod design;
 mod dxf;
 mod features;
 mod geom;
+/// Maps that iterate in the same order on every run: the readers' results never depend on a
+/// random hash seed (std's HashMap is seeded randomly on most targets, not in the sandbox).
+mod map {
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::BuildHasherDefault;
+    pub type HashMap<K, V> = std::collections::HashMap<K, V, BuildHasherDefault<DefaultHasher>>;
+}
 mod pdf;
 mod photo;
 mod report;

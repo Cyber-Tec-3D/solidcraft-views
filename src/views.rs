@@ -11,7 +11,7 @@
 //!    drawing ("THIRD ANGLE PROJECTION"), or where the top view sits; otherwise first-angle,
 //!    the ISO default, is assumed and said so.
 
-use std::collections::HashMap;
+use crate::map::HashMap;
 
 use crate::dxf::{DimensionKind, Drawing, Point, Shape, Style};
 use crate::geom::{self, Extent, Segment};
@@ -170,7 +170,7 @@ pub fn find(drawing: &Drawing, setting: Option<Projection>) -> Layout {
         }
     }
     let mut views: Vec<View> = Vec::new();
-    let mut index_of_root: HashMap<usize, usize> = HashMap::new();
+    let mut index_of_root: HashMap<usize, usize> = HashMap::default();
     let mut loose = 0;
     for i in 0..groups.len() {
         let r = root[i];
@@ -233,7 +233,7 @@ fn annotation_layer(name: &str) -> bool {
 /// Whether the visible edges among `entities` close up somewhere: some run of them makes a loop.
 fn has_loop(drawing: &Drawing, entities: &[usize], tol: f64) -> bool {
     let key = |p: [f64; 2]| ((p[0] / tol).round() as i64, (p[1] / tol).round() as i64);
-    let mut ends: HashMap<(i64, i64), usize> = HashMap::new();
+    let mut ends: HashMap<(i64, i64), usize> = HashMap::default();
     for &i in entities {
         let e = &drawing.entities[i];
         if matches!(e.style, Style::Centre | Style::Phantom) {
@@ -295,7 +295,7 @@ fn touching_groups(pieces: &[(usize, Vec<Segment>, bool)], all: Extent, tol: f64
     let cell = (geom::width(all).max(geom::height(all)) / cells as f64).max(tol);
     let col = |x: f64| (((x - all[0][0]) / cell).floor().max(0.0) as usize).min(cells - 1);
     let row = |y: f64| (((y - all[0][1]) / cell).floor().max(0.0) as usize).min(cells - 1);
-    let mut grid: HashMap<(usize, usize), Vec<(usize, usize)>> = HashMap::new();
+    let mut grid: HashMap<(usize, usize), Vec<(usize, usize)>> = HashMap::default();
     for (p, (_, segs, _)) in pieces.iter().enumerate() {
         for (s, seg) in segs.iter().enumerate() {
             let e = geom::extent_of(&[*seg]).unwrap();
@@ -320,7 +320,7 @@ fn touching_groups(pieces: &[(usize, Vec<Segment>, bool)], all: Extent, tol: f64
         }
     }
 
-    let mut by_root: HashMap<usize, Vec<usize>> = HashMap::new();
+    let mut by_root: HashMap<usize, Vec<usize>> = HashMap::default();
     for p in 0..n {
         let r = find(&mut parent, p);
         by_root.entry(r).or_default().push(p);

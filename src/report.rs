@@ -252,7 +252,7 @@ impl Report {
             item("info", "Border set aside", file.into(), "The border and title block are not part of the part.".into(), "border");
         }
         if built.cuts > 0 {
-            let mut counts: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+            let mut counts: crate::map::HashMap<&str, usize> = crate::map::HashMap::default();
             for c in &found.cuts {
                 if let Kind::AroundBosses { diameters } = &c.kind {
                     for d in diameters {
@@ -439,6 +439,8 @@ pub fn scan_items(reply: &mut Value, file: &str, info: &crate::scan::Read) {
     let halved = if info.halved { ", halved to read it" } else { "" };
     if info.dpi_from_file {
         add("info", "Resolution", format!("{} x {} pixels at {} dpi, as the file says{halved}.", info.width, info.height, round(info.dpi)), "scan-dpi");
+    } else if let Some(page) = info.page {
+        add("info", "Resolution worked out", format!("The file does not say its resolution. It is the shape of a whole {page} page, and {page} gives its outlines the usual weight, so {} dpi{halved}. If the page was cropped or is another size, give the scan's resolution when you open it.", round(info.dpi)), "scan-dpi-page");
     } else {
         add("degraded", "Resolution assumed", format!("The file does not say its resolution, so {} dpi was used{halved}. If that is wrong, the part is the wrong size: give the scan's resolution when you open it.", round(info.dpi)), "scan-dpi-assumed");
     }

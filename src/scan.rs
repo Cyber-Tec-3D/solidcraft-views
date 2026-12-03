@@ -17,7 +17,7 @@
 //! one given; the drawing's scale is given when it is opened (no numbers are read from a scan
 //! yet).
 
-use std::collections::HashMap;
+use crate::map::HashMap;
 
 use crate::dxf::{Drawing, Entity, Layer, Point, ReadError, Shape, Style, Units};
 use crate::pdf;
@@ -35,6 +35,8 @@ pub struct Read {
     /// Dots per inch, and whether the file said so.
     pub dpi: f64,
     pub dpi_from_file: bool,
+    /// The standard page the image fills, when its resolution was worked out from that.
+    pub page: Option<&'static str>,
     /// How far the scan was turned, in degrees, before it was straightened.
     pub tilt: f64,
     pub scale: f64,
@@ -52,6 +54,7 @@ pub fn read(bytes: &[u8], scale: f64, dpi: Option<f64>) -> Result<(Drawing, Read
     let (mut w, mut h, mut grey, file_dpi) = decode(bytes)?;
     let mut dpi_value = file_dpi.or(dpi).unwrap_or(300.0);
     let dpi_from_file = file_dpi.is_some();
+    let dpi_known = file_dpi.is_some() || dpi.is_some();
     // Halve images over 8 million pixels: lines stay several pixels wide at any usual resolution.
     let mut halved = false;
     while w * h > 8_000_000 {
@@ -60,30 +63,47 @@ pub fn read(bytes: &[u8], scale: f64, dpi: Option<f64>) -> Result<(Drawing, Read
         halved = true;
     }
     let ink = threshold(&grey);
-    drop(grey);
+    let (black, white) = levels(&grey, &ink);
     let depth = distance(&ink, w, h);
     let mut skel = ink;
     thin(&mut skel, w, h);
     let chains = trace(&skel, w, h);
     drop(skel);
 
-    // Pixels to points on the paper; image y runs down, the drawing's up.
-    let pt_per_px = 72.0 / dpi_value;
     let mut out: Vec<Entity> = Vec::new();
     // Each chain's stroke width: twice the distance from its middle to the paper, at its thinner
     // parts (30th percentile): an arrowhead on the end of a leader does not make the leader thick;
     // an outline is the same width all along.
     let mut chains: Vec<Chain> = chains.into_iter().filter(|c| c.points.len() >= 3).collect();
+    // The width is measured across the stroke in the grey image, to a fraction of a pixel: at a
+    // low resolution a thick line is two pixels and a thin one is one, which the ink alone cannot
+    // tell apart (both are one pixel from the paper).
     let width_of = |c: &Chain| {
-        let mut d: Vec<u16> = c.points.iter().map(|&(x, y)| depth[y * w + x]).collect();
-        d.sort_unstable();
-        2.0 * d[d.len() * 3 / 10] as f64 / 3.0
+        let mut d: Vec<f64> = stroke_widths(&c.points, &grey, w, h, black, white);
+        if d.is_empty() {
+            let mut d: Vec<u16> = c.points.iter().map(|&(x, y)| depth[y * w + x]).collect();
+            d.sort_unstable();
+            return 2.0 * d[d.len() * 3 / 10] as f64 / 3.0;
+        }
+        d.sort_by(f64::total_cmp);
+        d[d.len() * 3 / 10]
     };
     let mut widths: Vec<(f64, usize)> = chains.iter().map(|c| (width_of(c), c.points.len())).collect();
     // ISO 128: visible outlines thick, everything else (dimensions, text, hidden and centre lines)
     // thin. When the drawing has two weights, thin lines are marked to set aside after their
     // dashes are joined.
     let weights = two_weights(&widths);
+    // A thick outline that runs on into a thin line without a break (an extension line leaving
+    // a fillet along its tangent) is traced as one chain: split it where the width changes, so
+    // the outline's part is not taken as thin with the rest.
+    if let Some(split) = weights {
+        let mut split_chains = Vec::with_capacity(chains.len());
+        for c in chains {
+            split_chains.extend(split_by_weight(c, &grey, w, h, black, white, split));
+        }
+        chains = split_chains;
+        widths = chains.iter().map(|c| (width_of(c), c.points.len())).collect();
+    }
     // A thin line touching an outline splits it there when it is traced (a radius dimension's
     // leader on a fillet). Where exactly two thick lines end at a pixel, they are one line again,
     // so a fillet is fitted whole.
@@ -91,12 +111,24 @@ pub fn read(bytes: &[u8], scale: f64, dpi: Option<f64>) -> Result<(Drawing, Read
         rejoin_thick(&mut chains, &mut widths, split);
     }
     drop(depth);
+    drop(grey);
     // The outlines' stroke width, in pixels: a fillet is well over twice it.
     let thick_px = {
         let mut t: Vec<f64> = widths.iter().filter(|w| weights.is_none_or(|s| w.0 >= s) && w.1 >= 20).map(|w| w.0).collect();
         t.sort_by(f64::total_cmp);
         t.get(t.len() / 2).copied().unwrap_or(3.0).max(2.0)
     };
+    // With no resolution in the file or given, the page's shape and its lines' weight say it: a
+    // whole page of a standard size, whichever size gives its outlines ISO 128's usual weight.
+    let mut page = None;
+    if !dpi_known {
+        if let Some((d, name)) = page_dpi(w, h, thick_px) {
+            dpi_value = d;
+            page = Some(name);
+        }
+    }
+    // Pixels to points on the paper; image y runs down, the drawing's up.
+    let pt_per_px = 72.0 / dpi_value;
     let mut entity_width: Vec<f64> = Vec::new();
     for (chain, &(width, _)) in chains.iter().zip(&widths) {
         let pts: Vec<Point> = chain.points.iter().map(|&(x, y)| [x as f64 * pt_per_px, (h - 1 - y) as f64 * pt_per_px]).collect();
@@ -121,7 +153,12 @@ pub fn read(bytes: &[u8], scale: f64, dpi: Option<f64>) -> Result<(Drawing, Read
     join_straight(&mut out, 1.5 * pt_per_px);
     merge_arcs(&mut out, 2.0 * pt_per_px);
     complete_circles(&mut out, 1.5 * pt_per_px);
+    circles_from_polygons(&mut out, 1.5 * pt_per_px, pt_per_px);
+    if weights.is_some() {
+        leader_stubs_on_circles(&mut out, 3.0 / pdf::MM_PER_PT, 4.0 * pt_per_px);
+    }
     drop_scraps_on_circles(&mut out, 1.5 * pt_per_px);
+    level_dashes(&mut out, 3.0 / pdf::MM_PER_PT, pt_per_px);
     // Closed loops far smaller than lettering are letters (an O, a 0, the holes of an 8).
     let letter = 1.0 / pdf::MM_PER_PT;
     for e in out.iter_mut() {
@@ -139,12 +176,12 @@ pub fn read(bytes: &[u8], scale: f64, dpi: Option<f64>) -> Result<(Drawing, Read
     for e in entities.iter_mut().filter(|e| e.layer == THIN) {
         e.layer = if e.style == Style::Solid { THIN_ANNOTATION.into() } else { "0".into() };
     }
-    let mut layers: HashMap<String, Layer> = HashMap::new();
+    let mut layers: HashMap<String, Layer> = HashMap::default();
     for e in &entities {
         layers.entry(e.layer.clone()).or_insert(Layer { linetype: "CONTINUOUS".into(), shown: true });
     }
     let precision = fuzz * pdf::MM_PER_PT * scale;
-    Ok((Drawing { units: Units::Millimetres, precision, layers, entities }, Read { width: w, height: h, dpi: dpi_value, dpi_from_file, tilt, scale, halved, rounded: 0.0 }))
+    Ok((Drawing { units: Units::Millimetres, precision, layers, entities }, Read { width: w, height: h, dpi: dpi_value, dpi_from_file, page, tilt, scale, halved, rounded: 0.0 }))
 }
 
 /// The step to round a scan's sizes to: the one asked for, but at least twice the scan's precision
@@ -308,6 +345,67 @@ fn threshold(grey: &[u8]) -> Vec<bool> {
     grey.iter().map(|&g| (g as usize) <= level).collect()
 }
 
+/// The ink's and the paper's grey levels: the middle of each side of the threshold.
+fn levels(grey: &[u8], ink: &[bool]) -> (f64, f64) {
+    let mut hist = [[0u64; 256]; 2];
+    for (&g, &i) in grey.iter().zip(ink) {
+        hist[i as usize][g as usize] += 1;
+    }
+    let median = |h: &[u64; 256]| {
+        let total: u64 = h.iter().sum();
+        let mut acc = 0;
+        h.iter().position(|&c| {
+            acc += c;
+            acc * 2 >= total
+        }).unwrap_or(0) as f64
+    };
+    (median(&hist[1]), median(&hist[0]))
+}
+
+/// A traced stroke's width at points along it, in pixels: how much ink there is across it,
+/// summed along the normal (each sample's darkness between the paper's and the ink's levels),
+/// out to where it meets paper on each side. Every other point, away from the ends.
+fn stroke_widths(points: &[(usize, usize)], grey: &[u8], w: usize, h: usize, black: f64, white: f64) -> Vec<f64> {
+    if points.len() < 7 || white - black < 20.0 {
+        return Vec::new();
+    }
+    let dark = |x: f64, y: f64| -> f64 {
+        if x < 0.0 || y < 0.0 || x >= (w - 1) as f64 || y >= (h - 1) as f64 {
+            return 0.0;
+        }
+        let (xi, yi) = (x as usize, y as usize);
+        let (fx, fy) = (x - xi as f64, y - yi as f64);
+        let g = |a: usize, b: usize| grey[b * w + a] as f64;
+        let v = (g(xi, yi) * (1.0 - fx) + g(xi + 1, yi) * fx) * (1.0 - fy) + (g(xi, yi + 1) * (1.0 - fx) + g(xi + 1, yi + 1) * fx) * fy;
+        ((white - v) / (white - black)).clamp(0.0, 1.0)
+    };
+    let mut out = Vec::new();
+    for i in (3..points.len() - 3).step_by(2) {
+        let (a, b) = (points[i - 3], points[i + 3]);
+        let (tx, ty) = (b.0 as f64 - a.0 as f64, b.1 as f64 - a.1 as f64);
+        let len = tx.hypot(ty);
+        if len < 1e-9 {
+            continue;
+        }
+        let (nx, ny) = (-ty / len, tx / len);
+        let (cx, cy) = (points[i].0 as f64, points[i].1 as f64);
+        let mut sum = dark(cx, cy) * 0.25;
+        for side in [-1.0, 1.0] {
+            let mut t = 0.25;
+            while t <= 6.0 {
+                let v = dark(cx + side * t * nx, cy + side * t * ny);
+                if v < 0.05 {
+                    break;
+                }
+                sum += v * 0.25;
+                t += 0.25;
+            }
+        }
+        out.push(sum);
+    }
+    out
+}
+
 /// Each ink pixel's distance to the paper, in thirds of a pixel (the 3-4 chamfer distance).
 fn distance(ink: &[bool], w: usize, h: usize) -> Vec<u16> {
     let big = u16::MAX / 2;
@@ -345,6 +443,246 @@ fn distance(ink: &[bool], w: usize, h: usize) -> Vec<u16> {
         }
     }
     d
+}
+
+/// A chain cut where its stroke changes between thin and thick (`split` between them), each
+/// side holding for at least 6 samples (12 pixels).
+fn split_by_weight(c: Chain, grey: &[u8], w: usize, h: usize, black: f64, white: f64, split: f64) -> Vec<Chain> {
+    let samples = stroke_widths(&c.points, grey, w, h, black, white);
+    if samples.len() < 12 {
+        return vec![c];
+    }
+    // Runs of samples on one side of the split; a short run is noise and joins its neighbour.
+    let mut runs: Vec<(bool, usize, usize)> = Vec::new(); // (thick, first sample, past the last)
+    for (k, &wd) in samples.iter().enumerate() {
+        let thick = wd >= split;
+        match runs.last_mut() {
+            Some(r) if r.0 == thick => r.2 = k + 1,
+            _ => runs.push((thick, k, k + 1)),
+        }
+    }
+    let mut merged: Vec<(bool, usize, usize)> = Vec::new();
+    for r in runs {
+        match merged.last_mut() {
+            Some(m) if r.2 - r.1 < 6 || m.0 == r.0 => m.2 = r.2,
+            _ if r.2 - r.1 < 6 => merged.push((r.0, r.1, r.2)),
+            _ => merged.push(r),
+        }
+    }
+    // Merge again: a short first run takes its neighbour's side.
+    let mut runs: Vec<(bool, usize, usize)> = Vec::new();
+    for r in merged {
+        match runs.last_mut() {
+            Some(m) if m.0 == r.0 || m.2 - m.1 < 6 => {
+                m.0 = if m.2 - m.1 < 6 { r.0 } else { m.0 };
+                m.2 = r.2;
+            }
+            _ => runs.push(r),
+        }
+    }
+    if runs.len() < 2 {
+        return vec![c];
+    }
+    // Sample k is at point 3 + 2k; cut half way between runs, the cut point in both pieces.
+    let mut cuts: Vec<usize> = runs.windows(2).map(|p| 3 + p[0].2 + p[1].1).collect();
+    cuts.dedup();
+    let mut out = Vec::new();
+    let mut from = 0;
+    for cut in cuts.into_iter().chain(std::iter::once(c.points.len() - 1)) {
+        if cut > from {
+            out.push(Chain { points: c.points[from..=cut].to_vec(), closed: false });
+        }
+        from = cut;
+    }
+    out
+}
+
+/// A short thick line pointing at a circle's centre from its edge, its other end free: the tip of
+/// a diameter's leader, whose arrowhead thickened it. It goes with the leader (thin).
+fn leader_stubs_on_circles(entities: &mut [Entity], short: f64, tol: f64) {
+    let circles: Vec<(Point, f64)> = entities.iter().filter(|e| e.layer == "0").filter_map(|e| match e.shape {
+        Shape::Circle { centre, radius } => Some((centre, radius)),
+        _ => None,
+    }).collect();
+    let thick_ends: Vec<Point> = entities.iter().filter(|e| e.layer == "0").filter_map(|e| match e.shape {
+        Shape::Line { a, b } => Some([a, b]),
+        _ => None,
+    }).flatten().collect();
+    for e in entities.iter_mut().filter(|e| e.layer == "0") {
+        let Shape::Line { a, b } = e.shape else { continue };
+        let len = dist(a, b);
+        if len >= short || len < 1e-9 {
+            continue;
+        }
+        let free = |p: Point| thick_ends.iter().filter(|q| dist(**q, p) < tol).count() <= 1;
+        let stub = circles.iter().any(|&(c, r)| {
+            [(a, b), (b, a)].iter().any(|&(on, off)| {
+                let radial = {
+                    let (u, v) = ([off[0] - on[0], off[1] - on[1]], [on[0] - c[0], on[1] - c[1]]);
+                    let lv = v[0].hypot(v[1]);
+                    lv > 1e-9 && ((u[0] * v[1] - u[1] * v[0]) / (len * lv)).abs() < 30f64.to_radians().sin()
+                };
+                (dist(on, c) - r).abs() < tol && dist(off, c) > r && radial && free(off)
+            })
+        });
+        if stub {
+            e.layer = THIN.into();
+        }
+    }
+}
+
+/// A closed ring of eight or more short lines whose corners all lie on a circle is that circle:
+/// a hole whose outline was traced in pieces (where centre lines and leaders cross it) and
+/// fitted piece by piece as lines. `tol`: how near ends must be to meet; `px`: a pixel.
+fn circles_from_polygons(entities: &mut Vec<Entity>, tol: f64, px: f64) {
+    let lines: Vec<usize> = (0..entities.len()).filter(|&i| matches!(entities[i].shape, Shape::Line { .. })).collect();
+    let ends = |i: usize| match entities[i].shape {
+        Shape::Line { a, b } => [a, b],
+        _ => [[f64::NAN; 2]; 2],
+    };
+    // Each line end's partners: the other lines with an end within `tol`.
+    let mut grid: HashMap<(i64, i64), Vec<(usize, usize)>> = HashMap::default();
+    let cell = |p: Point| ((p[0] / tol).floor() as i64, (p[1] / tol).floor() as i64);
+    for &i in &lines {
+        for (k, p) in ends(i).iter().enumerate() {
+            grid.entry(cell(*p)).or_default().push((i, k));
+        }
+    }
+    let partners = |i: usize, k: usize| -> Vec<(usize, usize)> {
+        let p = ends(i)[k];
+        let (cx, cy) = cell(p);
+        let mut out = Vec::new();
+        for dx in -1..=1 {
+            for dy in -1..=1 {
+                for &(j, m) in grid.get(&(cx + dx, cy + dy)).into_iter().flatten() {
+                    if j != i && dist(ends(j)[m], p) <= tol {
+                        out.push((j, m));
+                    }
+                }
+            }
+        }
+        out
+    };
+    let mut used = vec![false; entities.len()];
+    let mut replace: Vec<(Vec<usize>, Point, f64)> = Vec::new();
+    for &start in &lines {
+        if used[start] {
+            continue;
+        }
+        // Walk on from the start's second end while each end meets exactly one other line.
+        let mut ring = vec![start];
+        let (mut cur, mut end) = (start, 1usize);
+        let closed = loop {
+            let next = partners(cur, end);
+            if next.len() != 1 {
+                break false;
+            }
+            let (j, m) = next[0];
+            if j == start {
+                break m == 0;
+            }
+            if ring.contains(&j) || ring.len() > 200 {
+                break false;
+            }
+            ring.push(j);
+            cur = j;
+            end = 1 - m;
+        };
+        if !closed || ring.len() < 8 {
+            continue;
+        }
+        let pts: Vec<Point> = ring.iter().flat_map(|&i| ends(i)).collect();
+        let longest = ring.iter().map(|&i| dist(ends(i)[0], ends(i)[1])).fold(0.0, f64::max);
+        if let Some((c, r, rms)) = fit_circle(&pts) {
+            // Corners on the circle, and no side long enough to be a straight edge of its own.
+            if r > 4.0 * px && rms < (1.5 * px).max(0.03 * r) && longest < r {
+                for &i in &ring {
+                    used[i] = true;
+                }
+                replace.push((ring, c, r));
+            }
+        }
+    }
+    if replace.is_empty() {
+        return;
+    }
+    let circles: Vec<Entity> = replace
+        .iter()
+        .map(|(ring, c, r)| Entity { shape: Shape::Circle { centre: *c, radius: *r }, layer: entities[ring[0]].layer.clone(), style: Style::Solid })
+        .collect();
+    let mut k = 0;
+    entities.retain(|_| {
+        k += 1;
+        !used[k - 1]
+    });
+    entities.extend(circles);
+}
+
+/// Short thin lines within 12 degrees of level or upright are made so, about their middles:
+/// the dashes of hidden and centre lines. A dash is only a few pixels long, so a pixel's jitter
+/// at its ends tilts it by several degrees, and dashes at different tilts are not joined into one
+/// line. Lines shorter than a pixel (scraps left at a dash's end) go.
+fn level_dashes(entities: &mut Vec<Entity>, longest: f64, px: f64) {
+    entities.retain(|e| !(e.layer == THIN && matches!(e.shape, Shape::Line { a, b } if dist(a, b) < px)));
+    for e in entities.iter_mut().filter(|e| e.layer == THIN) {
+        let Shape::Line { a, b } = &mut e.shape else { continue };
+        let len = dist(*a, *b);
+        if len > longest {
+            continue;
+        }
+        let angle = (b[1] - a[1]).atan2(b[0] - a[0]).to_degrees().rem_euclid(180.0);
+        let off = |target: f64| (angle - target).abs().min((angle - target - 180.0).abs());
+        if off(0.0) <= 12.0 {
+            let y = (a[1] + b[1]) / 2.0;
+            a[1] = y;
+            b[1] = y;
+        } else if off(90.0) <= 12.0 {
+            let x = (a[0] + b[0]) / 2.0;
+            a[0] = x;
+            b[0] = x;
+        }
+    }
+}
+
+/// Standard paper sizes, long side and short side, mm.
+const PAGES: [(&str, f64, f64); 9] = [
+    ("A4", 297.0, 210.0),
+    ("A3", 420.0, 297.0),
+    ("A2", 594.0, 420.0),
+    ("A1", 841.0, 594.0),
+    ("A0", 1189.0, 841.0),
+    ("Letter", 279.4, 215.9),
+    ("Tabloid", 431.8, 279.4),
+    ("ANSI C", 558.8, 431.8),
+    ("ANSI D", 863.6, 558.8),
+];
+
+/// The resolution of an image that is a whole standard page: its shape picks the family (A4 to
+/// A0 all have the same shape, as do Letter and ANSI C, and Tabloid and ANSI D), and of those,
+/// the size that makes its outlines (`thick_px` wide) nearest ISO 128's 0.5 mm, the outline
+/// weight of the usual line group, with a little against each size bigger than A3 (scans are
+/// mostly A4 and A3). None when the image is not a page's shape (to 1%).
+fn page_dpi(w: usize, h: usize, thick_px: f64) -> Option<(f64, &'static str)> {
+    let (long, short) = (w.max(h) as f64, w.min(h) as f64);
+    let aspect = long / short;
+    PAGES
+        .iter()
+        .enumerate()
+        .filter(|(_, (_, l, s))| (aspect / (l / s) - 1.0).abs() < 0.01)
+        .map(|(k, &(name, l, _))| {
+            let dpi = long / (l / 25.4);
+            let thick_mm = thick_px / dpi * 25.4;
+            // A4, A3, Letter and Tabloid are the usual sizes; each step bigger counts against.
+            let bigger = match k {
+                0..=1 | 5..=6 => 0.0,
+                2 | 7 => 1.0,
+                3 | 8 => 2.0,
+                _ => 3.0,
+            };
+            ((thick_mm / 0.5).ln().abs() + 0.1 * bigger, dpi, name)
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, dpi, name)| (dpi, name))
 }
 
 /// The width between a drawing's thin and thick lines, when it has both: Otsu's split of the
@@ -511,12 +849,12 @@ fn trace(img: &[bool], w: usize, h: usize) -> Vec<Chain> {
         out
     };
     let pixels: Vec<usize> = (0..w * h).filter(|&i| img[i]).collect();
-    let mut degree: HashMap<usize, usize> = HashMap::with_capacity(pixels.len());
+    let mut degree: HashMap<usize, usize> = HashMap::with_capacity_and_hasher(pixels.len(), Default::default());
     for &i in &pixels {
         degree.insert(i, neighbours(i).len());
     }
     let is_node = |i: usize| degree.get(&i).is_some_and(|&d| d != 2);
-    let mut used: HashMap<(usize, usize), bool> = HashMap::new();
+    let mut used: HashMap<(usize, usize), bool> = HashMap::default();
     let key = |a: usize, b: usize| (a.min(b), a.max(b));
     let mut chains = Vec::new();
     let px = |i: usize| (i % w, i / w);
@@ -915,7 +1253,7 @@ pub(crate) fn square_up(entities: &mut [Entity], tol: f64) {
         i
     }
     let cell = tol.max(1e-9);
-    let mut grid: HashMap<(i64, i64), Vec<usize>> = HashMap::new();
+    let mut grid: HashMap<(i64, i64), Vec<usize>> = HashMap::default();
     for (k, p) in ends.iter().enumerate() {
         grid.entry(((p[0] / cell).floor() as i64, (p[1] / cell).floor() as i64)).or_default().push(k);
     }
@@ -935,7 +1273,7 @@ pub(crate) fn square_up(entities: &mut [Entity], tol: f64) {
     // Each group's ends meet at their mean; then a level line's ends share a y, an upright one's
     // an x (over all the lines meeting them, so a rectangle's sides line up).
     let point_of: Vec<usize> = (0..n).map(|k| root(&mut parent, k)).collect();
-    let mut pos: HashMap<usize, (Point, usize)> = HashMap::new();
+    let mut pos: HashMap<usize, (Point, usize)> = HashMap::default();
     for k in 0..n {
         let e = pos.entry(point_of[k]).or_insert(([0.0, 0.0], 0));
         e.0[0] += ends[k][0];
@@ -961,7 +1299,7 @@ pub(crate) fn square_up(entities: &mut [Entity], tol: f64) {
                 p2[x] = y;
             }
         }
-        let mut sums: HashMap<usize, (f64, usize)> = HashMap::new();
+        let mut sums: HashMap<usize, (f64, usize)> = HashMap::default();
         for (k, &r) in ids.iter().enumerate() {
             let g = root(&mut p2, k);
             let e = sums.entry(g).or_insert((0.0, 0));
@@ -1004,7 +1342,7 @@ pub(crate) fn square_corners(entities: &mut Vec<Entity>, short: f64, geometry_on
         // Line ends by grid cell, so the lines at a point are found without looking at them all.
         let cell = tol.max(1e-9);
         let key = |p: Point| ((p[0] / cell).floor() as i64, (p[1] / cell).floor() as i64);
-        let mut grid: HashMap<(i64, i64), Vec<usize>> = HashMap::new();
+        let mut grid: HashMap<(i64, i64), Vec<usize>> = HashMap::default();
         for (n, &(_, a, b)) in lines.iter().enumerate() {
             grid.entry(key(a)).or_default().push(n);
             if key(b) != key(a) {
@@ -1134,7 +1472,7 @@ pub(crate) fn merge_arcs(entities: &mut Vec<Entity>, tol: f64) {
 /// (thin ones may end there too). Their width is the longer one's.
 fn rejoin_thick(chains: &mut Vec<Chain>, widths: &mut Vec<(f64, usize)>, split: f64) {
     loop {
-        let mut ends: HashMap<(usize, usize), Vec<(usize, bool)>> = HashMap::new();
+        let mut ends: HashMap<(usize, usize), Vec<(usize, bool)>> = HashMap::default();
         for (i, c) in chains.iter().enumerate() {
             if c.closed || widths[i].0 < split {
                 continue;
@@ -1283,7 +1621,7 @@ pub(crate) fn join_straight(entities: &mut Vec<Entity>, tol: f64) {
             .collect();
         let layer_of = |i: usize| entities[i].layer.clone();
         let cell = gap.max(1e-9);
-        let mut grid: HashMap<(i64, i64), Vec<(usize, Point, Point)>> = HashMap::new();
+        let mut grid: HashMap<(i64, i64), Vec<(usize, Point, Point)>> = HashMap::default();
         for &(i, a, b) in &lines {
             for (end, far) in [(a, b), (b, a)] {
                 grid.entry(((end[0] / cell).floor() as i64, (end[1] / cell).floor() as i64)).or_default().push((i, end, far));

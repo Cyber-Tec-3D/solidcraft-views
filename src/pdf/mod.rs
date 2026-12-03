@@ -12,7 +12,7 @@
 
 mod objects;
 
-use std::collections::HashMap;
+use crate::map::HashMap;
 
 use crate::dxf::{Drawing, Entity, Layer, Point, ReadError, Shape, Style, Units};
 use objects::{Dict, File, Lexer, Obj};
@@ -76,11 +76,11 @@ pub fn read(bytes: &[u8]) -> Result<(Drawing, Read), ReadError> {
     let resources = file.key(page, "Resources").and_then(Obj::dict).cloned().unwrap_or_default();
     let content = contents(&file, page);
 
-    let mut run = Run { file: &file, out: Vec::new(), fills: 0, arrows: Vec::new(), fonts: HashMap::new() };
+    let mut run = Run { file: &file, out: Vec::new(), fills: 0, arrows: Vec::new(), fonts: HashMap::default() };
     let state = Gfx { ctm: base, dash: Vec::new(), width: 1.0 };
     run.content(&content, &resources, state, 0);
     let (entities, scale, source, disagree) = assemble(run.out, &run.arrows, run.fills, 0.0, None, None);
-    let mut layers: HashMap<String, Layer> = HashMap::new();
+    let mut layers: HashMap<String, Layer> = HashMap::default();
     for e in &entities {
         layers.entry(e.layer.clone()).or_insert(Layer { linetype: "CONTINUOUS".into(), shown: true });
     }
@@ -746,7 +746,7 @@ fn text_string(s: &[u8]) -> String {
 
 /// A ToUnicode CMap's bfchar and bfrange entries.
 fn to_unicode(cmap: &[u8]) -> HashMap<u32, String> {
-    let mut out = HashMap::new();
+    let mut out = HashMap::default();
     let mut lx = Lexer::new(cmap);
     let hex_num = |s: &[u8]| s.iter().fold(0u32, |a, &b| a << 8 | b as u32);
     let utf16 = |s: &[u8]| {
@@ -1167,7 +1167,7 @@ fn join_dashes(entities: Vec<Entity>, fuzz: f64, only: Option<&str>) -> (Vec<Ent
         }
         middle || (at_a && at_b)
     };
-    let mut groups: HashMap<(i64, i64), Vec<usize>> = HashMap::new();
+    let mut groups: HashMap<(i64, i64), Vec<usize>> = HashMap::default();
     for (i, e) in entities.iter().enumerate() {
         let Shape::Line { a, b } = e.shape else { continue };
         let len = dist(a, b);
@@ -1350,8 +1350,8 @@ mod tests {
             Seg::Curve([40.0, 50.0], [40.0, 50.0 - k], [50.0 - k, 40.0], [50.0, 40.0]),
             Seg::Curve([50.0, 40.0], [50.0 + k, 40.0], [60.0, 50.0 - k], [60.0, 50.0]),
         ];
-        let file = File { objects: HashMap::new(), root: None };
-        let mut run = Run { file: &file, out: Vec::new(), fills: 0, arrows: Vec::new(), fonts: HashMap::new() };
+        let file = File { objects: HashMap::default(), root: None };
+        let mut run = Run { file: &file, out: Vec::new(), fills: 0, arrows: Vec::new(), fonts: HashMap::default() };
         run.stroke(&segs, Style::Solid, "0");
         assert_eq!(run.out.len(), 1);
         let Shape::Circle { centre, radius } = run.out[0].shape else { panic!("{:?}", run.out[0].shape) };

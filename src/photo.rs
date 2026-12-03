@@ -20,7 +20,7 @@
 //!    threshold, and fitted with lines, arcs and circles as a scan's are. The outline is turned
 //!    square to the axes.
 
-use std::collections::HashMap;
+use crate::map::HashMap;
 
 use crate::dxf::{Drawing, Entity, Layer, Point, ReadError, Shape, Style, Units};
 use crate::scan;
@@ -252,7 +252,7 @@ pub fn read(bytes: &[u8], thickness: f64, spacing: Option<f64>) -> Result<Option
         e.layer = "0".into();
         e.style = Style::Solid;
     }
-    let mut layers = HashMap::new();
+    let mut layers = HashMap::default();
     layers.insert("0".to_string(), Layer { linetype: "CONTINUOUS".into(), shown: true });
     let drawing = Drawing { units: Units::Millimetres, precision: STEP, layers, entities: out };
     let lean = cam.lean;
@@ -925,8 +925,8 @@ fn contours(mask: &[bool], norm: &[f32], thr: f32, nx: usize, ny: usize) -> Vec<
         let t = t as f64;
         [p.0 as f64 + t * (q.0 as f64 - p.0 as f64) - 1.0, p.1 as f64 + t * (q.1 as f64 - p.1 as f64) - 1.0]
     };
-    let mut links: HashMap<usize, Vec<usize>> = HashMap::new();
-    let mut points: HashMap<usize, [f64; 2]> = HashMap::new();
+    let mut links: HashMap<usize, Vec<usize>> = HashMap::default();
+    let mut points: HashMap<usize, [f64; 2]> = HashMap::default();
     for y in 0..lh - 1 {
         for x in 0..lw - 1 {
             // Corners: top left, top right, bottom right, bottom left.
@@ -962,7 +962,7 @@ fn contours(mask: &[bool], norm: &[f32], thr: f32, nx: usize, ny: usize) -> Vec<
             }
         }
     }
-    let mut seen: HashMap<usize, bool> = HashMap::new();
+    let mut seen: HashMap<usize, bool> = HashMap::default();
     let mut loops = Vec::new();
     let mut keys: Vec<usize> = links.keys().copied().collect();
     keys.sort_unstable();

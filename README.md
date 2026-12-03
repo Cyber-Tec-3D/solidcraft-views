@@ -19,7 +19,7 @@ for the whole idea.
 
 ## What it does now
 
-Version 0.14.0 opens a DXF, vector PDF or scanned drawing as a part, driven by the drawing's dimensions. Open it with **File › Open** or drag it onto
+Version 0.15.0 opens a DXF, vector PDF or scanned drawing as a part, driven by the drawing's dimensions. Open it with **File › Open** or drag it onto
 SolidCraft (or use **Plugins › Model from Views › Drawing views** if SolidCraft's own DXF reader
 takes File › Open), choose the projection if the drawing doesn't make it clear, and it opens as a
 new design with:
@@ -157,10 +157,16 @@ Scanned or flat-photographed drawings, as PNG or JPEG, open too. No AI: classic 
   and fitted: straight lines, and circles and arcs where the ink follows one. A circle split by
   lines crossing it is one circle again. A tilted scan is straightened from its long lines.
 - **Line weights** sort geometry from annotation, as ISO 128 drawings are drawn: visible outlines
-  thick, everything else thin. When a scan has both weights, thin solid lines (dimensions,
-  leaders, text) are set aside and thin dashes become hidden and centre lines.
-- **Sizes**: the pixel size comes from the resolution in the file (or the one given when it is
-  opened), and the drawing's scale is given when it is opened (1:1 unless changed). A scan's
+  thick, everything else thin. A stroke's width is measured across it in the grey image, to a
+  fraction of a pixel, so even at 90 dpi (where a thick line is two pixels and a thin one one)
+  the two are told apart. When a scan has both weights, thin solid lines (dimensions, leaders,
+  text) are set aside and thin dashes become hidden and centre lines. A line that runs on from
+  thick into thin without a break (an extension line leaving an edge) is cut where it changes.
+- **Sizes**: the pixel size comes from the resolution in the file, or the one given when it is
+  opened. When neither says (web images and screenshots), an image the shape of a whole standard
+  page is taken as that page, the size (A4, A3, ...) that gives its outlines ISO 128's usual
+  0.5 mm, and the report says so. The drawing's scale is given when it is opened (1:1 unless
+  changed). A scan's
   numbers are not read yet, so sizes come from the pixels, rounded to 0.5 mm (or more when the
   scan is coarse) as drawings are dimensioned in round numbers. Check them against the drawing.
 

@@ -1,0 +1,14 @@
+{
+  "entry": "drawing",
+  "description": "The plate scanned at 100 dpi, the resolution not in the file (as web images and screenshots come): worked out from the page, an A3 sheet by its shape and its lines' weight, so the part is its true size.",
+  "file": "drawings/scan/plate-no-dpi.png",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 34793.628
+      }
+    },
+    "tolerance": 0.001
+  }
+}
