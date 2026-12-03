@@ -155,6 +155,9 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
     }
     // Angle dimensions placed: the angle in degrees and its parameter.
     let mut angles: Vec<(f64, String)> = Vec::new();
+    // Diameters and radii placed: the view, the circle's centre and radius on its sketch, and
+    // the parameter as a diameter (an expression for a radius).
+    let mut rounds: Vec<(Role, Point, f64, String)> = Vec::new();
     for (i, entity) in drawing.entities.iter().enumerate() {
         let Shape::Dimension { kind, value, text, from, to, angle, lines, .. } = &entity.shape else { continue };
         if *kind == DimensionKind::Angular {
@@ -201,7 +204,18 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
             }
             let (a, b) = (step.placement.place(*from), step.placement.place(*to));
             let param = format!("d{}", next_param + 1);
-            match step.sketch.dimension(*kind, a, b, *angle, value, &param) {
+            let before = step.sketch.dimensions.len();
+            let result = step.sketch.dimension(*kind, a, b, *angle, value, &param);
+            if matches!(result, Ok(None)) && step.sketch.dimensions.len() > before && matches!(kind, DimensionKind::Diameter | DimensionKind::Radius) {
+                let d = |p: Point, q: Point| ((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2)).sqrt();
+                let (centre, radius, as_diameter) = if *kind == DimensionKind::Diameter {
+                    ([(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0], d(a, b) / 2.0, param.clone())
+                } else {
+                    (a, d(a, b), format!("2 * {param}"))
+                };
+                rounds.push((step.role, centre, radius, as_diameter));
+            }
+            match result {
                 Ok(Some((ax, lo, hi))) => {
                     next_param += 1;
                     if let Some((shown, _)) = axes(step.role) {
@@ -224,27 +238,75 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
         if done { placed.push(i) } else { unplaced.push((i, why)) }
     }
 
-    // A dimension of the part's whole width, depth or height on one view goes on the other views
-    // that show that size too, as the expression naming it, so changing it changes them all.
+    // A dimension on one view goes on the other views that show the same span (the same two
+    // levels along the same axis), as the expression naming it, so changing it changes them all.
+    // Where another view has its own dimension of that span, that one becomes the expression.
     let full = [x, y, z].map(|v| v.map(|v| v * scale));
     let mut linked_sizes = 0;
+    let mut derived: Vec<String> = Vec::new();
     for (axis, value, param, role, span) in sizes.clone() {
-        let Some(size) = full[along_index(axis)] else { continue };
-        if span[0].abs() > 1e-3 || (span[1] - size).abs() > 1e-3 {
+        if derived.contains(&param) {
             continue;
         }
+        let whole = full[along_index(axis)].is_some_and(|size| span[0].abs() <= 1e-3 && (span[1] - size).abs() <= 1e-3);
         for step in steps.iter_mut().filter(|st| st.role != role) {
             let Some((shown, _)) = axes(step.role) else { continue };
             let Some(ax) = shown.iter().position(|&a| a == axis) else { continue };
             let s = sign(step.role, axis);
             let (lo, hi) = ((s * span[0]).min(s * span[1]), (s * span[0]).max(s * span[1]));
+            if let Some(own) = step.sketch.tie(ax, lo, hi, &param) {
+                derived.push(own);
+                linked_sizes += 1;
+                continue;
+            }
             if step.sketch.spanned(ax, lo, hi) {
+                continue;
+            }
+            // A span other than the whole part's only where the other view has an edge at each
+            // end: the same feature seen from the side.
+            if !whole && !step.sketch.edges_at(ax, lo, hi) {
                 continue;
             }
             let name = format!("d{}", next_param + 1);
             if step.sketch.link(ax, lo, hi, value, &name, &param) {
                 next_param += 1;
                 linked_sizes += 1;
+            }
+        }
+    }
+    // A circle's diameter drives the lines at its sides in the other views (a boss's or a hole's
+    // sides), and keeps them either side of its centre.
+    for (role, centre, radius, diameter) in rounds {
+        let Some((shown, _)) = axes(role) else { continue };
+        for (k, &axis) in shown.iter().enumerate() {
+            let s = sign(role, axis);
+            let (a, b) = (s * (centre[k] - radius), s * (centre[k] + radius));
+            let (near, far) = (a.min(b), a.max(b));
+            let middle = (near + far) / 2.0;
+            for step in steps.iter_mut().filter(|st| st.role != role) {
+                let Some((other, _)) = axes(step.role) else { continue };
+                let Some(ax) = other.iter().position(|&o| o == axis) else { continue };
+                let s2 = sign(step.role, axis);
+                let (lo, hi) = ((s2 * near).min(s2 * far), (s2 * near).max(s2 * far));
+                if !step.sketch.edges_at(ax, lo, hi) || step.sketch.spanned(ax, lo, hi) {
+                    continue;
+                }
+                let (from, to) = ((s2 * near).min(0.0), (s2 * near).max(0.0));
+                let place_side = near > 1e-3 && !step.sketch.spanned(ax, from, to);
+                let name = format!("d{}", next_param + 1);
+                if !step.sketch.link(ax, lo, hi, 2.0 * radius, &name, &diameter) {
+                    continue;
+                }
+                next_param += 1;
+                linked_sizes += 1;
+                // Its near side from the part's lowest side: the centre less half the diameter.
+                if place_side {
+                    let name = format!("d{}", next_param + 1);
+                    if step.sketch.link(ax, from, to, near, &name, &format!("{} - ({diameter}) / 2", number(middle))) {
+                        next_param += 1;
+                        linked_sizes += 1;
+                    }
+                }
             }
         }
     }
@@ -555,6 +617,7 @@ fn sketch(drawing: &Drawing, entities: &[usize], placement: &Placement) -> Sketc
         }
     }
     s.tangents();
+    s.collinears();
     s.equals();
     s.on_edges();
     s.anchor();
@@ -713,6 +776,31 @@ impl Sketch {
         for (p, c) in found {
             let k = self.next("k");
             self.constraints.push(json!({"c": c, "id": format!("k{k}"), "p": p, "type": "point_on_curve"}));
+        }
+    }
+
+    /// Holds level lines drawn on the same level in line, and upright ones the same: a plate's
+    /// top either side of a boss, a slot's two shoulders. A dimension to one then moves them all.
+    fn collinears(&mut self) {
+        let mut groups: HashMap<(usize, i64), Vec<usize>> = HashMap::new();
+        for (i, c) in self.curves.iter().enumerate() {
+            if c["type"] != "line" || c["construction"] == true {
+                continue;
+            }
+            let (a, b) = (self.pos[c["a"].as_u64().unwrap() as usize], self.pos[c["b"].as_u64().unwrap() as usize]);
+            for ax in 0..2 {
+                // Level (y the same at both ends) is axis 1's level, upright is axis 0's.
+                let other = 1 - ax;
+                if (a[other] - b[other]).abs() < 1e-6 && (a[ax] - b[ax]).abs() > 1e-6 {
+                    groups.entry((other, (a[other] * 1000.0).round() as i64)).or_default().push(i);
+                }
+            }
+        }
+        let mut pairs: Vec<(usize, usize)> = groups.values().filter(|g| g.len() > 1).flat_map(|g| g.windows(2).map(|w| (w[0], w[1]))).collect();
+        pairs.sort_unstable();
+        for (a, b) in pairs {
+            let k = self.next("k");
+            self.constraints.push(json!({"a": a, "b": b, "id": format!("k{k}"), "type": "collinear"}));
         }
     }
 
@@ -927,6 +1015,37 @@ impl Sketch {
         touches(lo) && touches(hi)
     }
 
+    /// This sketch's own dimension along axis `ax` from level `lo` to `hi`, if it has one with no
+    /// expression yet: it becomes the expression `expr`. Returns its parameter.
+    fn tie(&mut self, ax: usize, lo: f64, hi: f64, expr: &str) -> Option<String> {
+        let kind = if ax == 0 { "distance_x" } else { "distance_y" };
+        let at = |c: &Value, k: &str| c[k].as_u64().map(|i| self.pos[i as usize][ax]);
+        let i = self.dimensions.iter().position(|(c, param, _, e, _)| {
+            if c["type"] != kind || e.is_some() || param == expr {
+                return false;
+            }
+            let (Some(p), Some(q)) = (at(c, "p"), at(c, "q")) else { return false };
+            let (a, b) = (p.min(q), p.max(q));
+            (a - lo).abs() < 1e-3 && (b - hi).abs() < 1e-3
+        })?;
+        self.dimensions[i].3 = Some(expr.to_string());
+        Some(self.dimensions[i].1.clone())
+    }
+
+    /// Whether this sketch has a solid (not construction) line square to axis `ax` at each of
+    /// the levels `lo` and `hi`: edges a dimension between them would measure.
+    fn edges_at(&self, ax: usize, lo: f64, hi: f64) -> bool {
+        let edge_at = |level: f64| {
+            self.curves.iter().any(|c| {
+                c["type"] == "line" && c["construction"] == false && {
+                    let (a, b) = (c["a"].as_u64().unwrap() as usize, c["b"].as_u64().unwrap() as usize);
+                    (self.pos[a][ax] - level).abs() < 1e-3 && (self.pos[b][ax] - level).abs() < 1e-3
+                }
+            })
+        };
+        edge_at(lo) && edge_at(hi)
+    }
+
     /// Adds a dimension along axis `ax` between the levels `lo` and `hi` whose parameter
     /// `param` is the expression `expr`: another view's dimension of the same size.
     fn link(&mut self, ax: usize, lo: f64, hi: f64, value: f64, param: &str, expr: &str) -> bool {
@@ -1064,8 +1183,9 @@ mod tests {
                 ("Left view intersect".into(), "intersect".into(), "d1".into()),
             ]
         );
-        // The three extrudes, and three overall sizes carried to the views that show them too.
-        assert_eq!(b.linked, 6);
+        // The three extrudes, three overall sizes carried to the views that show them too, and the
+        // 5 mm leg carried to the top view, where the leg's edges show it too.
+        assert_eq!(b.linked, 7);
         // The front's L lands with its corner on the origin, Z drawn as the plane's -y.
         let front = &b.design["features"][0]["sketch"];
         let pos: Vec<[f64; 2]> = front["points"].as_array().unwrap().iter().map(|p| [p["pos"][0].as_f64().unwrap(), p["pos"][1].as_f64().unwrap()]).collect();
