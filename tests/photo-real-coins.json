@@ -1,0 +1,22 @@
+{
+  "entry": "drawing",
+  "description": "A real phone photo (shared by the project owner for testing): five 2p coins (25.9 mm) on the marker sheet, two of them close under the top squares, the sheet with a fold in it, on a dark granite worktop. 1.85 mm given. A regression test: a coin next to a square pulled its centre about 5 mm before the squares' centres were kept to their own pixels. The import report measures all five: 25.3 to 25.8 mm across.",
+  "file": "drawings/photo/real-coins.jpg",
+  "params": {
+    "thickness": 1.85
+  },
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 982.219
+      }
+    },
+    "reply": {
+      "loss_report": {
+        "summary": "Made the part from its one view as a plate 1.85 mm thick (as given)."
+      }
+    },
+    "tolerance": 0.001
+  }
+}

@@ -14,6 +14,7 @@ mod dxf;
 mod features;
 mod geom;
 mod pdf;
+mod photo;
 mod report;
 mod scan;
 mod views;
@@ -52,13 +53,30 @@ impl Guest for Importer {
         }
         let bytes = read_all(file.size)?;
         let mut from_scan = None;
+        let mut from_photo = None;
+        let thickness_mm = options.get("thickness").and_then(Value::as_f64).filter(|t| *t > 0.0);
+        let image = options.get("image").and_then(Value::as_str).unwrap_or("auto");
+        if !matches!(image, "auto" | "drawing" | "part photo") {
+            return Err(invalid("image", format!("`{image}` is not auto, drawing or part photo")));
+        }
         let (drawing, from_pdf) = if scan::is_image(&bytes) {
-            let scale = parse_scale(options.get("scale").and_then(Value::as_str).unwrap_or("1:1"))
-                .ok_or_else(|| invalid("scale", "write the drawing's scale as 1:1, 1:2, 2:1 and so on"))?;
-            let dpi = options.get("dpi").and_then(Value::as_f64).filter(|d| *d > 0.0);
-            let (d, info) = scan::read(&bytes, scale, dpi).map_err(|e| invalid("file", e))?;
-            from_scan = Some(info);
-            (d, None)
+            // A photo of a part on the marker sheet, if the sheet's squares are in it; else a
+            // drawing.
+            let spacing = options.get("marker_spacing").and_then(Value::as_f64).filter(|s| *s > 0.0);
+            let photo = if image == "drawing" { None } else { photo::read(&bytes, thickness_mm.unwrap_or(0.0), spacing).map_err(|e| invalid("file", e))? };
+            if let Some((d, info)) = photo {
+                from_photo = Some(info);
+                (d, None)
+            } else if image == "part photo" {
+                return Err(invalid("file", "the marker sheet's four black squares were not found: print docs/marker-sheet-a4.pdf at 100%, lay the part on it and photograph it with all four squares in view"));
+            } else {
+                let scale = parse_scale(options.get("scale").and_then(Value::as_str).unwrap_or("1:1"))
+                    .ok_or_else(|| invalid("scale", "write the drawing's scale as 1:1, 1:2, 2:1 and so on"))?;
+                let dpi = options.get("dpi").and_then(Value::as_f64).filter(|d| *d > 0.0);
+                let (d, info) = scan::read(&bytes, scale, dpi).map_err(|e| invalid("file", e))?;
+                from_scan = Some(info);
+                (d, None)
+            }
         } else if pdf::is_pdf(&bytes) {
             let (d, info) = pdf::read(&bytes).map_err(|e| invalid("file", e))?;
             (d, Some(info))
@@ -81,7 +99,7 @@ impl Guest for Importer {
             "ft" => Some(dxf::Units::Feet),
             other => return Err(invalid("units", format!("`{other}` is not auto, mm, cm, m, in or ft"))),
         };
-        let is_dxf = from_scan.is_none() && from_pdf.is_none();
+        let is_dxf = from_scan.is_none() && from_pdf.is_none() && from_photo.is_none();
         let mut chosen_units = None;
         if let Some(u) = units {
             if is_dxf {
@@ -92,13 +110,16 @@ impl Guest for Importer {
         let mut layout = views::find(&drawing, setting);
         // A scan's sizes, rounded to the step the drawing is dimensioned in, and its views found
         // again from them.
-        if from_scan.is_some() {
+        if from_scan.is_some() || from_photo.is_some() {
             let step = scan::step(options.get("round").and_then(Value::as_f64).unwrap_or(0.5), drawing.precision);
             if step > 0.0 {
                 scan::round_views(&mut drawing, &layout, step);
                 layout = views::find(&drawing, setting);
             }
             if let Some(info) = from_scan.as_mut() {
+                info.rounded = step;
+            }
+            if let Some(info) = from_photo.as_mut() {
                 info.rounded = step;
             }
         }
@@ -109,7 +130,7 @@ impl Guest for Importer {
         }
         let scale = drawing.units.to_mm().unwrap_or(1.0);
         // A drawing of one view: a plate as thick as the form or a note on the drawing says.
-        let thickness = options.get("thickness").and_then(Value::as_f64).filter(|t| *t > 0.0).map(|t| t / scale);
+        let thickness = thickness_mm.map(|t| t / scale);
         layout.set_thickness(&drawing, thickness);
         let stem = file.name.rsplit_once('.').map_or(file.name.as_str(), |(s, _)| s);
 
@@ -150,6 +171,9 @@ impl Guest for Importer {
         }
         if let Some(info) = from_scan {
             report::scan_items(&mut reply, &file.name, &info);
+        }
+        if let Some(info) = &from_photo {
+            report::photo_items(&mut reply, &file.name, info);
         }
         report::choice_items(&mut reply, &file.name, &drawing, units.filter(|_| !is_dxf), chosen_units);
         Ok(reply.to_string())
@@ -218,7 +242,7 @@ mod print_reports {
         let root = env!("CARGO_MANIFEST_DIR");
         let out = format!("{root}/target/designs");
         std::fs::create_dir_all(&out).unwrap();
-        for dir in ["tests/drawings", "tests/drawings/real", "tests/drawings/pdf", "tests/drawings/scan"] {
+        for dir in ["tests/drawings", "tests/drawings/real", "tests/drawings/pdf", "tests/drawings/scan", "tests/drawings/photo"] {
             let mut names: Vec<String> = std::fs::read_dir(format!("{root}/{dir}"))
                 .unwrap()
                 .filter_map(|e| e.ok()?.file_name().into_string().ok())
@@ -228,7 +252,22 @@ mod print_reports {
             for name in names {
                 let bytes = std::fs::read(format!("{root}/{dir}/{name}")).unwrap();
                 let mut from_scan = None;
-                let (drawing, from_pdf) = if scan::is_image(&bytes) {
+                let mut from_photo = None;
+                // Thicknesses the import form would give, where the drawing does not say (a scan's
+                // text is not read).
+                let given = match name.as_str() {
+                    n if n.starts_with("field-sketch") => Some(10.0),
+                    "gasket-plate.png" | "photo-plate.jpg" => Some(6.0),
+                    "photo-bracket.jpg" | "photo-shrunk.jpg" => Some(5.0),
+                    "real-sanding-disc.jpg" => Some(1.0),
+                    "real-coins.jpg" => Some(1.85),
+                    _ => None,
+                };
+                let photo = if dir.ends_with("photo") { photo::read(&bytes, given.unwrap_or(0.0), None).unwrap() } else { None };
+                let (drawing, from_pdf) = if let Some((d, info)) = photo {
+                    from_photo = Some(info);
+                    (d, None)
+                } else if scan::is_image(&bytes) {
                     let scale = if name.contains("block-with-pocket") { 2.0 } else { 1.0 };
                     let (d, info) = scan::read(&bytes, scale, None).unwrap();
                     from_scan = Some(info);
@@ -241,18 +280,11 @@ mod print_reports {
                 };
                 let mut drawing = drawing;
                 let mut layout = views::find(&drawing, None);
-                if from_scan.is_some() {
+                if from_scan.is_some() || from_photo.is_some() {
                     let step = scan::step(0.5, drawing.precision);
                     scan::round_views(&mut drawing, &layout, step);
                     layout = views::find(&drawing, None);
                 }
-                // Thicknesses the import form would give, where the drawing does not say (a scan's
-                // text is not read).
-                let given = match name.as_str() {
-                    n if n.starts_with("field-sketch") => Some(10.0),
-                    "gasket-plate.png" => Some(6.0),
-                    _ => None,
-                };
                 layout.set_thickness(&drawing, given);
                 let found = features::find(&drawing, &layout);
                 let scale = drawing.units.to_mm().unwrap_or(1.0);
@@ -266,6 +298,9 @@ mod print_reports {
                 }
                 if let Some(info) = from_scan {
                     report::scan_items(&mut r, &name, &info);
+                }
+                if let Some(info) = &from_photo {
+                    report::photo_items(&mut r, &name, info);
                 }
                 println!("=== {dir}/{name}\n{}", r["summary"].as_str().unwrap());
                 for item in r["items"].as_array().unwrap() {

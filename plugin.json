@@ -1,8 +1,8 @@
 {
   "id": "solidcraft-views",
   "name": "Model from Views",
-  "version": "0.12.0",
-  "description": "Opens a DXF, vector PDF or scanned drawing as a part driven by its dimensions: finds the views, builds the solid they show and cuts its holes and pockets.",
+  "version": "0.13.0",
+  "description": "Opens a DXF, vector PDF or scanned drawing, or a photo of a flat part on a printed marker sheet, as a part driven by its dimensions.",
   "min_host_version": "0.52.0",
   "updates": {
     "github": "Cyber-Tec-3D/solidcraft-views"
@@ -66,7 +66,7 @@
               "title": "Thickness (mm)",
               "default": 0,
               "minimum": 0,
-              "description": "For a drawing with one view, such as a plate or a field sketch: how thick the part is. 0 reads a note such as \"6 MM PLATE\" or \"THK 6\", if the drawing has one."
+              "description": "For a drawing with one view (a plate, a field sketch) or a photo of a part on the marker sheet: how thick the part is. 0 reads a note such as \"6 MM PLATE\" or \"THK 6\", if the drawing has one."
             },
             "units": {
               "type": "string",
@@ -87,6 +87,24 @@
               "title": "Views",
               "default": "",
               "description": "Which view is which, if the plugin gets it wrong: the view numbers from the import report and what each is, such as \"1 front, 2 top, 4 right\". Views not named are not used. Empty works it out."
+            },
+            "image": {
+              "type": "string",
+              "title": "Image is",
+              "enum": [
+                "auto",
+                "drawing",
+                "part photo"
+              ],
+              "default": "auto",
+              "description": "For a PNG or JPEG: a drawing (scan or photo of one), or a photo of a part lying on the marker sheet (docs/marker-sheet-a4.pdf). Auto looks for the sheet's four black squares."
+            },
+            "marker_spacing": {
+              "type": "number",
+              "title": "Marker spacing (mm)",
+              "default": 0,
+              "minimum": 0,
+              "description": "For a part photo, if the marker sheet did not print at 100%: the distance between the centres of its bottom two squares, as measured. 0 takes the sheet as printed at 100% (160 mm)."
             }
           }
         }

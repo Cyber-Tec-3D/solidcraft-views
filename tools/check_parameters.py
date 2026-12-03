@@ -68,6 +68,8 @@ CHANGES = [
     # (The plate's thickness is dimensioned on the front and the right view separately, d2 and
     # d4, so changing one alone makes the views disagree.)
     ("real/boss-plate", "d3", "40", 100 * 60 * 8 + math.pi * 225 * 32 - math.pi * 36 * 40, [100, 60, 40]),
+    # A part photographed on the marker sheet: its thickness, given at import, is a parameter too.
+    ("photo-plate", "thickness", "10", (9600 - (4 - math.pi) * 64 - 4 * math.pi * 25 - 800) * 10, [120, 80, 10]),
 ]
 
 
