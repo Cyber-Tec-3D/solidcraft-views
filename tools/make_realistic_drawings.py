@@ -401,6 +401,39 @@ def field_sketch():
     return doc
 
 
+def sketch_views():
+    """A sketch whose views do not line up, as a hand drawing traced into CAD comes out: a block
+    80 wide, 50 deep, 30 tall with a 12 mm hole through it from the top, the top view drawn up and
+    to the right of the front instead of above it. The plugin cannot tell which view is which,
+    so the views are named in the import form ("1 top, 2 front": the top view, highest on the
+    sheet, is view 1). Volume: 80 * 50 * 30 less the hole."""
+    doc, msp = setup(layers=[("OBJECT", "CONTINUOUS", 7), ("HIDDEN", "HIDDEN", 1)])
+    box_lines(msp, 0, 0, 80, 30, "OBJECT")
+    for x in (34, 46):
+        line(msp, (x, 0), (x, 30), "HIDDEN")
+    tx, ty = 130, 70
+    box_lines(msp, tx, ty, tx + 80, ty + 50, "OBJECT")
+    msp.add_circle((tx + 40, ty + 25), 6, dxfattribs={"layer": "OBJECT"})
+    dim(msp, (0, -10), (0, 0), (80, 0), layer="0")
+    dim(msp, (-10, 0), (0, 0), (0, 30), angle=90, layer="0")
+    dim(msp, (tx + 90, ty), (tx + 80, ty), (tx + 80, ty + 50), angle=90, layer="0")
+    return doc
+
+
+def inch_no_units():
+    """An AutoCAD R12 drawing in inches that does not say so (R12 files have no units): a plate
+    4 x 2.5 x 0.25 in with two 0.5 in holes, front and top, third-angle. Read as millimetres it
+    is 25.4 times too small; told inches, it is 101.6 x 63.5 x 6.35 mm."""
+    doc, msp = setup(version="R12", units=1, metric=0)
+    msp.add_polyline2d([(0, 0), (4, 0), (4, 0.25), (0, 0.25)], close=True)
+    for x in (0.75, 1.25, 2.75, 3.25):
+        msp.add_line((x, 0), (x, 0.25), dxfattribs={"linetype": "DASHED"})
+    msp.add_polyline2d([(0, 1), (4, 1), (4, 3.5), (0, 3.5)], close=True)
+    for x in (1, 3):
+        msp.add_circle((x, 2.25), 0.25)
+    return doc
+
+
 DRAWINGS = {
     "mounting-bracket": mounting_bracket,
     "flange-plate-inch": flange_plate_inch,
@@ -411,6 +444,8 @@ DRAWINGS = {
     "blocks-and-curves": blocks_and_curves,
     "gasket-plate": gasket_plate,
     "field-sketch": field_sketch,
+    "sketch-views": sketch_views,
+    "inch-no-units": inch_no_units,
 }
 
 

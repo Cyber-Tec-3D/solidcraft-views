@@ -60,6 +60,10 @@ CHANGES = [
     ("real/gasket-plate", "thickness", "10", (9600 - (4 - math.pi) * 64 - 4 * math.pi * 25 - 800) * 10, [120, 80, 10]),
     ("real/field-sketch", "thickness", "4", (5000 - 2 * math.pi * 16) * 4, [100, 50, 4]),
     ("real/field-sketch", "d1", "120", (6000 - 2 * math.pi * 16) * 10, [120, 50, 10]),
+    # Views named in the import form: the block's dimensions still drive it, 30 tall (d2) and 50
+    # deep (d3, on the top view), the hole through whatever the size.
+    ("real/sketch-views", "d2", "40", 80 * 50 * 40 - math.pi * 36 * 40, [80, 50, 40]),
+    ("real/sketch-views", "d3", "60", 80 * 60 * 30 - math.pi * 36 * 30, [80, 60, 30]),
 ]
 
 

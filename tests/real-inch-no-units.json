@@ -1,0 +1,18 @@
+{
+  "entry": "drawing",
+  "description": "An R12 drawing in inches that cannot say so, told inches and third-angle in the import form: 101.6 x 63.5 x 6.35 mm with two holes.",
+  "file": "drawings/real/inch-no-units.dxf",
+  "params": {
+    "units": "in",
+    "projection": "third-angle"
+  },
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 39358.864
+      }
+    },
+    "tolerance": 1e-06
+  }
+}

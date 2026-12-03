@@ -1,0 +1,15 @@
+{
+  "entry": "drawing",
+  "description": "Views that do not line up: the plugin cannot tell which is which, so it says so and opens no solid.",
+  "file": "drawings/real/sketch-views.dxf",
+  "expect": {
+    "model": {
+      "body_count": 0
+    },
+    "reply": {
+      "loss_report": {
+        "summary": "Found 2 views but could not tell which is which. Name them in Views when you open the drawing, by the numbers below."
+      }
+    }
+  }
+}

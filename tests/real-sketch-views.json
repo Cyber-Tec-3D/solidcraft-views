@@ -1,0 +1,22 @@
+{
+  "entry": "drawing",
+  "description": "The same drawing with its views named in the import form, by the numbers the report gives them: the block with its hole through.",
+  "file": "drawings/real/sketch-views.dxf",
+  "params": {
+    "views": "1 top, 2 front"
+  },
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 116607.08
+      }
+    },
+    "reply": {
+      "loss_report": {
+        "summary": "Made the part from its front and top views, cut 1 hole and placed 3 dimensions (views as chosen)."
+      }
+    },
+    "tolerance": 1e-06
+  }
+}

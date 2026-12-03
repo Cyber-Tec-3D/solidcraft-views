@@ -91,6 +91,8 @@ pub struct Layout {
     /// The part's thickness (drawing units) when the drawing has one view, as a plate's does:
     /// from the import form or a note such as "6 MM PLATE". The view is then its top view.
     pub thickness: Option<(f64, Source)>,
+    /// The views' roles were given in the import form, not worked out.
+    pub roles_given: bool,
 }
 
 /// One group of touching entities.
@@ -120,7 +122,7 @@ pub fn find(drawing: &Drawing, setting: Option<Projection>) -> Layout {
             (!segs.is_empty()).then_some((i, segs, axis))
         })
         .collect();
-    let empty = Layout { views: Vec::new(), border: Vec::new(), projection: Projection::First, source: Source::Assumed, loose: 0, annotation: 0, thickness: None };
+    let empty = Layout { views: Vec::new(), border: Vec::new(), projection: Projection::First, source: Source::Assumed, loose: 0, annotation: 0, thickness: None, roles_given: false };
     let Some(all) = pieces.iter().filter_map(|(_, s, _)| geom::extent_of(s)).reduce(geom::union) else {
         return empty;
     };
@@ -217,7 +219,7 @@ pub fn find(drawing: &Drawing, setting: Option<Projection>) -> Layout {
             None => (Projection::First, Source::Assumed),
         },
     };
-    let mut layout = Layout { views, border, projection, source, loose, annotation, thickness: None };
+    let mut layout = Layout { views, border, projection, source, loose, annotation, thickness: None, roles_given: false };
     name_views(&mut layout, tol);
     layout
 }
@@ -619,7 +621,8 @@ impl Layout {
     /// thick. `thickness` (drawing units) comes from the import form (`Source::Setting`) or else
     /// from a note on the drawing. With more than one view, or none, it is not needed.
     pub fn set_thickness(&mut self, drawing: &Drawing, setting: Option<f64>) {
-        if self.views.len() != 1 {
+        let used: Vec<usize> = (0..self.views.len()).filter(|&i| self.views[i].role != Role::Other).collect();
+        if used.len() != 1 {
             return;
         }
         let thickness = match setting {
@@ -628,13 +631,97 @@ impl Layout {
         };
         if let Some(t) = thickness.filter(|(t, _)| *t > 0.0) {
             self.thickness = Some(t);
-            self.views[0].role = Role::Top;
+            // Lying flat, unless the form said which view it is.
+            if !self.roles_given {
+                self.views[used[0]].role = Role::Top;
+            }
         }
     }
 
     /// One view and a thickness: see `set_thickness`.
     pub fn flat(&self) -> bool {
-        self.thickness.is_some() && self.views.len() == 1
+        self.thickness.is_some() && self.views.iter().filter(|v| v.role != Role::Other).count() == 1
+    }
+
+    /// The views' numbers, as a person reads the sheet: the top row first, each row left to
+    /// right. `numbers()[i]` is view i's number, from 1. The import report shows these, and the
+    /// import form's "views" option uses them.
+    pub fn numbers(&self) -> Vec<usize> {
+        let mut order: Vec<usize> = (0..self.views.len()).collect();
+        // Highest first; a view whose height range overlaps the row's first view is in its row.
+        order.sort_by(|&a, &b| self.views[b].extent[1][1].total_cmp(&self.views[a].extent[1][1]));
+        let mut rows: Vec<Vec<usize>> = Vec::new();
+        for i in order {
+            let e = self.views[i].extent;
+            match rows.last_mut() {
+                Some(row) if e[1][1] > self.views[row[0]].extent[0][1] => row.push(i),
+                _ => rows.push(vec![i]),
+            }
+        }
+        let mut numbers = vec![0; self.views.len()];
+        let mut n = 0;
+        for mut row in rows {
+            row.sort_by(|&a, &b| self.views[a].extent[0][0].total_cmp(&self.views[b].extent[0][0]));
+            for i in row {
+                n += 1;
+                numbers[i] = n;
+            }
+        }
+        numbers
+    }
+
+    /// Gives the views the roles the import form names, such as "1 front, 2 top, 3 right" (the
+    /// numbers the import report shows). Views not named are not used. "plan" is the top view
+    /// and "elevation" the front.
+    pub fn assign(&mut self, text: &str) -> Result<(), String> {
+        let numbers = self.numbers();
+        let count = self.views.len();
+        let mut roles: Vec<(usize, Role)> = Vec::new();
+        let words: Vec<String> = text
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .map(|w| w.to_ascii_lowercase())
+            .filter(|w| !matches!(w.as_str(), "view" | "views" | "is" | "as" | "and"))
+            .collect();
+        if words.len() % 2 != 0 {
+            return Err(format!("write each view's number and what it is, such as \"1 front, 2 top\" (\"{text}\" has an odd number of words)"));
+        }
+        for pair in words.chunks(2) {
+            let (n, name) = match (pair[0].parse::<usize>(), pair[1].parse::<usize>()) {
+                (Ok(n), Err(_)) => (n, &pair[1]),
+                (Err(_), Ok(n)) => (n, &pair[0]),
+                _ => return Err(format!("\"{} {}\" is not a view's number and what it is, such as \"2 top\"", pair[0], pair[1])),
+            };
+            let role = match name.as_str() {
+                "front" | "elevation" => Role::Front,
+                "top" | "plan" => Role::Top,
+                "bottom" => Role::Bottom,
+                "left" => Role::Left,
+                "right" => Role::Right,
+                other => return Err(format!("`{other}` is not a view: use front, top, bottom, left or right")),
+            };
+            if n == 0 || n > count {
+                let have = if count == 1 { "1 view".to_string() } else { format!("{count} views, numbered 1 to {count} in the import report") };
+                return Err(format!("there is no view {n}: the drawing has {have}"));
+            }
+            if roles.iter().any(|(m, _)| *m == n) {
+                return Err(format!("view {n} is named twice"));
+            }
+            if roles.iter().any(|(_, r)| *r == role) {
+                return Err(format!("two views are named {}", role.name()));
+            }
+            roles.push((n, role));
+        }
+        if roles.is_empty() {
+            return Ok(());
+        }
+        for (i, view) in self.views.iter_mut().enumerate() {
+            view.role = roles.iter().find(|(n, _)| *n == numbers[i]).map_or(Role::Other, |(_, r)| *r);
+        }
+        let rank = |r: Role| [Role::Front, Role::Top, Role::Bottom, Role::Right, Role::Left, Role::Other].iter().position(|&x| x == r);
+        self.views.sort_by_key(|v| rank(v.role));
+        self.roles_given = true;
+        Ok(())
     }
 
     /// Where the views disagree: the depth seen in the plan and in the side view.
@@ -650,6 +737,28 @@ impl Layout {
 mod tests {
     use super::*;
     use crate::dxf;
+
+    #[test]
+    fn views_are_numbered_as_read_and_named_from_the_form() {
+        // block-with-pocket: front, top above it, right beside the front (third-angle).
+        let mut l = layout("block-with-pocket.dxf", None);
+        let numbered: Vec<(usize, &str)> = {
+            let n = l.numbers();
+            let mut v: Vec<(usize, &str)> = l.views.iter().enumerate().map(|(i, v)| (n[i], v.role.name())).collect();
+            v.sort();
+            v
+        };
+        assert_eq!(numbered, vec![(1, "top"), (2, "front"), (3, "right")]);
+        assert!(l.clone().assign("1 top, 2 front, 3 left").is_ok());
+        assert!(l.clone().assign("4 top").unwrap_err().contains("no view 4"));
+        assert!(l.clone().assign("1 top, 2 top").unwrap_err().contains("two views are named top"));
+        assert!(l.clone().assign("1 top 2").unwrap_err().contains("odd number"));
+        assert!(l.clone().assign("1 side").unwrap_err().contains("`side` is not a view"));
+        // Named in any order and wording; views not named are not used.
+        l.assign("plan = view 1; elevation: 2").unwrap();
+        assert!(l.roles_given);
+        assert_eq!(roles(&l).iter().map(|(r, _)| *r).collect::<Vec<_>>(), vec!["front", "top", "other"]);
+    }
 
     #[test]
     fn thickness_notes() {

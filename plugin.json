@@ -1,7 +1,7 @@
 {
   "id": "solidcraft-views",
   "name": "Model from Views",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "description": "Opens a DXF, vector PDF or scanned drawing as a part driven by its dimensions: finds the views, builds the solid they show and cuts its holes and pockets.",
   "min_host_version": "0.52.0",
   "updates": {
@@ -67,6 +67,26 @@
               "default": 0,
               "minimum": 0,
               "description": "For a drawing with one view, such as a plate or a field sketch: how thick the part is. 0 reads a note such as \"6 MM PLATE\" or \"THK 6\", if the drawing has one."
+            },
+            "units": {
+              "type": "string",
+              "title": "Units",
+              "enum": [
+                "auto",
+                "mm",
+                "cm",
+                "m",
+                "in",
+                "ft"
+              ],
+              "default": "auto",
+              "description": "For a DXF: the units it is drawn in. Auto uses what the file says (millimetres if it says nothing). PDFs and scans are measured on the paper."
+            },
+            "views": {
+              "type": "string",
+              "title": "Views",
+              "default": "",
+              "description": "Which view is which, if the plugin gets it wrong: the view numbers from the import report and what each is, such as \"1 front, 2 top, 4 right\". Views not named are not used. Empty works it out."
             }
           }
         }
