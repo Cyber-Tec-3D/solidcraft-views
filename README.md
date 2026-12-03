@@ -19,7 +19,7 @@ for the whole idea.
 
 ## What it does now
 
-Version 0.13.0 opens a DXF, vector PDF or scanned drawing as a part, driven by the drawing's dimensions. Open it with **File › Open** or drag it onto
+Version 0.14.0 opens a DXF, vector PDF or scanned drawing as a part, driven by the drawing's dimensions. Open it with **File › Open** or drag it onto
 SolidCraft (or use **Plugins › Model from Views › Drawing views** if SolidCraft's own DXF reader
 takes File › Open), choose the projection if the drawing doesn't make it clear, and it opens as a
 new design with:
@@ -40,8 +40,12 @@ new design with:
   The sketches are held the way a CAD user would draw them: lines drawn level or upright are
   held so, lines and arcs that meet smoothly are held tangent, arcs and circles drawn the same
   size are held equal (one "R10" or "Ø8" of several drives them all), a line ending along an
-  edge stays on it, and each sketch is held to the origin by its edges. A dimension of the part's whole width, depth or height also goes on the
-  other views that show that size, as the expression naming it, and the extrudes that run
+  edge stays on it, lines on the same level are held in line (a plate's top either side of a
+  boss), and each sketch is held to the origin by its edges. A dimension also goes on the other
+  views that show the same span (the whole part's size, or edges at both ends of it), as the
+  expression naming it; where another view has its own dimension of that span, it becomes that
+  expression. A circle's diameter drives the lines at its sides in the other views, either side
+  of its centre, so a boss's or a hole's diameter changes it everywhere. The extrudes that run
   through the part take their distance from it. A blind hole or pocket takes its depth from the
   dimension of that size, and one cut from a face starts at the part's size less that depth. A
   countersink's draft is half its angle dimension. So changing a dimension in **Parameters**

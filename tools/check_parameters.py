@@ -64,9 +64,11 @@ CHANGES = [
     # deep (d3, on the top view), the hole through whatever the size.
     ("real/sketch-views", "d2", "40", 80 * 50 * 40 - math.pi * 36 * 40, [80, 50, 40]),
     ("real/sketch-views", "d3", "60", 80 * 60 * 30 - math.pi * 36 * 30, [80, 60, 30]),
-    # A round boss on a plate: 28 to the boss's top (d3). The boss stays round and on the plate.
-    # (The plate's thickness is dimensioned on the front and the right view separately, d2 and
-    # d4, so changing one alone makes the views disagree.)
+    # A round boss on a plate: 8 thick (d2, and again on the right view, which now follows it),
+    # 28 to the boss's top (d3), the boss 30 across (d6, which drives its sides in the front and
+    # right views, either side of its centre). It stays round and on the plate.
+    ("real/boss-plate", "d2", "10", 100 * 60 * 10 + math.pi * 225 * 18 - math.pi * 36 * 28, [100, 60, 28]),
+    ("real/boss-plate", "d6", "40", 100 * 60 * 8 + math.pi * 400 * 20 - math.pi * 36 * 28, [100, 60, 28]),
     ("real/boss-plate", "d3", "40", 100 * 60 * 8 + math.pi * 225 * 32 - math.pi * 36 * 40, [100, 60, 40]),
     # A part photographed on the marker sheet: its thickness, given at import, is a parameter too.
     ("photo-plate", "thickness", "10", (9600 - (4 - math.pi) * 64 - 4 * math.pi * 25 - 800) * 10, [120, 80, 10]),
