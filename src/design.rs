@@ -10,7 +10,7 @@
 //! XY (Top) sketch x = X, y = Y, extrudes towards +Z; XZ (Front) sketch x = X, y = -Z, extrudes
 //! towards +Y; YZ (Right) sketch x = Y, y = Z, extrudes towards +X.
 
-use std::collections::HashMap;
+use crate::map::HashMap;
 
 use serde_json::{Value, json};
 
@@ -102,7 +102,7 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
     let solid = extrudes.len() >= 2 || (extrudes.len() == 1 && layout.flat());
     let mut made = 0;
     if solid {
-        let mut counts: HashMap<&str, u32> = HashMap::new();
+        let mut counts: HashMap<&str, u32> = HashMap::default();
         for cut in cuts {
             let Some(k) = steps.iter().position(|s| s.role == cut.role) else { continue };
             let of = |entities: &[usize]| -> Vec<String> {
@@ -651,13 +651,13 @@ impl Sketch {
         let mut s = Sketch {
             points: Vec::new(),
             pos: Vec::new(),
-            at: HashMap::new(),
+            at: HashMap::default(),
             curves: Vec::new(),
             round: Vec::new(),
             constraints: Vec::new(),
-            counters: HashMap::new(),
+            counters: HashMap::default(),
             dimensions: Vec::new(),
-            of_entity: HashMap::new(),
+            of_entity: HashMap::default(),
         };
         s.points.push(json!({"fixed": true, "id": "origin", "pos": [0.0, 0.0]}));
         s.pos.push([0.0, 0.0]);
@@ -782,7 +782,7 @@ impl Sketch {
     /// Holds level lines drawn on the same level in line, and upright ones the same: a plate's
     /// top either side of a boss, a slot's two shoulders. A dimension to one then moves them all.
     fn collinears(&mut self) {
-        let mut groups: HashMap<(usize, i64), Vec<usize>> = HashMap::new();
+        let mut groups: HashMap<(usize, i64), Vec<usize>> = HashMap::default();
         for (i, c) in self.curves.iter().enumerate() {
             if c["type"] != "line" || c["construction"] == true {
                 continue;
@@ -808,7 +808,7 @@ impl Sketch {
     /// that dimensions one fillet or one hole of several means ("R10 TYP", "4X Ø8"). Arcs and
     /// circles are kept apart: a hole the size of a fillet is not tied to it.
     fn equals(&mut self) {
-        let mut groups: HashMap<(&str, i64), Vec<usize>> = HashMap::new();
+        let mut groups: HashMap<(&str, i64), Vec<usize>> = HashMap::default();
         for (i, c) in self.curves.iter().enumerate() {
             let kind = match c["type"].as_str() {
                 Some("arc") => "arc",

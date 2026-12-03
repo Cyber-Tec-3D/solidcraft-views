@@ -5,7 +5,7 @@
 //! which copes with damaged files and with incremental updates (a later object of the same
 //! number wins). Objects packed into object streams (PDF 1.5 on) are read from those.
 
-use std::collections::HashMap;
+use crate::map::HashMap;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Obj {
@@ -114,7 +114,7 @@ impl<'a> Lexer<'a> {
             b'(' => Some(Obj::Str(self.literal())),
             b'<' if self.data.get(self.pos + 1) == Some(&b'<') => {
                 self.pos += 2;
-                let mut dict = Dict::new();
+                let mut dict = Dict::default();
                 loop {
                     self.skip_white();
                     match self.peek() {
@@ -313,7 +313,7 @@ pub struct File {
 
 impl File {
     pub fn read(data: &[u8]) -> File {
-        let mut objects: HashMap<u32, Obj> = HashMap::new();
+        let mut objects: HashMap<u32, Obj> = HashMap::default();
         let mut root = None;
         let mut i = 0;
         while let Some(at) = find(data, b"obj", i) {
@@ -466,7 +466,7 @@ impl File {
     pub fn pages(&self) -> Vec<Dict> {
         let mut out = Vec::new();
         if let Some(root) = self.catalog().and_then(|c| self.key(c, "Pages")).and_then(Obj::dict) {
-            self.walk(root, &Dict::new(), &mut out, 0);
+            self.walk(root, &Dict::default(), &mut out, 0);
         }
         out
     }

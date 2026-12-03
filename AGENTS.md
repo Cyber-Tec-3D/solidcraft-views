@@ -46,6 +46,12 @@ It prints each import report and writes each design to `target/designs/<name>.js
 - **Never commit drawings you do not have the right to share**: no textbook pages, customer
   drawings or images from the web. Make a drawing with the scripts in `tools/` that shows the
   same problem.
+- **Test scans are rendered as a scanner sees a page**: `tools/make_test_scans.py` renders each
+  PDF at four times the resolution and scales it down, so lines have soft edges and true widths.
+  (Rendered straight at the resolution, poppler snaps lines to whole pixels, which no scan does.)
+- **Results must not depend on a random seed.** Use `crate::map::HashMap` (a fixed hasher), not
+  `std::collections::HashMap`, so a map's iteration order, and so the result, is the same on
+  every run, natively and in the sandbox.
 - **Fuel matters.** The plugin runs in a sandbox with a fuel (instruction) budget. Avoid work
   that grows with the square of the number of lines; use grids or sorting. `busy-sheet.png` is
   the stress test.

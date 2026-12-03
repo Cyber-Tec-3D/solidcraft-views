@@ -1,7 +1,8 @@
 """Makes test scans of drawings, in tests/drawings/scan/, from the test PDFs.
 
 Each scan is one of the test PDFs rendered to an image, so the part it shows, and its volume,
-are known. Variants:
+are known. Each is rendered at four times its resolution and scaled down, so lines have soft
+edges and true widths, as a scanner gives. Variants:
 
   plate-with-holes.png      200 dpi PNG, the resolution written in the file
   l-bracket.png             200 dpi PNG
@@ -14,6 +15,8 @@ are known. Variants:
                             within its fuel, and the bracket is still read
   field-sketch.jpg          150 dpi JPEG of a plate sketched in one view, turned 0.8 degrees; its
                             thickness is given in the import form
+  plate-no-dpi.png          the plate at 150 dpi, the resolution not written in the file, as web
+                            images and screenshots come: it is worked out from the A3 page
   gasket-plate.png          200 dpi PNG of a plate drawn in one view, with round corners that
                             its dimensions' extension lines touch
 
@@ -28,15 +31,21 @@ from pathlib import Path
 
 from PIL import Image, ImageFilter
 
+Image.MAX_IMAGE_PIXELS = None  # the pages are rendered big on purpose, then scaled down
+
 ROOT = Path(__file__).resolve().parent.parent
 PDFS = ROOT / "tests" / "drawings" / "pdf"
 OUT = ROOT / "tests" / "drawings" / "scan"
 
 
 def render(pdf, dpi):
+    """The page at `dpi`, rendered at four times that and scaled down, averaging: lines' edges
+    come out soft and their widths true, as a scanner's optics make them. (Rendered straight at
+    `dpi`, lines snap to whole pixels, which no scan does.)"""
     with tempfile.TemporaryDirectory() as tmp:
-        subprocess.run(["pdftoppm", "-r", str(dpi), "-gray", "-png", "-singlefile", str(pdf), f"{tmp}/page"], check=True)
-        return Image.open(f"{tmp}/page.png").convert("L").copy()
+        subprocess.run(["pdftoppm", "-r", str(4 * dpi), "-gray", "-png", "-singlefile", str(pdf), f"{tmp}/page"], check=True)
+        img = Image.open(f"{tmp}/page.png").convert("L")
+        return img.resize((img.width // 4, img.height // 4), Image.BOX)
 
 
 def roughen(img, angle, seed=1):
@@ -86,6 +95,7 @@ def main():
     roughen(render(PDFS / "mounting-bracket.pdf", 150), 1.2).save(OUT / "mounting-bracket.jpg", quality=75, dpi=(150, 150))
     busy(render(PDFS / "mounting-bracket.pdf", 200)).save(OUT / "busy-sheet.png", dpi=(200, 200))
     render(PDFS / "gasket-plate.pdf", 200).save(OUT / "gasket-plate.png", dpi=(200, 200))
+    render(PDFS / "plate-with-holes.pdf", 150).save(OUT / "plate-no-dpi.png")
     roughen(render(PDFS / "field-sketch.pdf", 150), 0.8, seed=3).save(OUT / "field-sketch.jpg", quality=80, dpi=(150, 150))
     for f in sorted(OUT.iterdir()):
         print(f"wrote tests/drawings/scan/{f.name} ({f.stat().st_size // 1024} KB)")

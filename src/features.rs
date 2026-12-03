@@ -10,7 +10,7 @@
 //! show it as a block), so when every view agrees that nothing else stands at its height, the
 //! part around its circle is cut away down to where it starts, which leaves it round.
 
-use std::collections::HashMap;
+use crate::map::HashMap;
 
 use crate::dxf::{Drawing, Point, Shape, Style};
 use crate::geom::{self, Extent};
@@ -512,7 +512,7 @@ fn loops(drawing: &Drawing, view: &View, tol: f64) -> Vec<(Vec<usize>, Kind, Ext
 
     // Chain the open pieces: a group whose every end meets exactly one other end is a loop.
     let key = |p: Point| ((p[0] / tol).round() as i64, (p[1] / tol).round() as i64);
-    let mut ends: HashMap<(i64, i64), Vec<usize>> = HashMap::new();
+    let mut ends: HashMap<(i64, i64), Vec<usize>> = HashMap::default();
     for (k, (_, a, b)) in open.iter().enumerate() {
         ends.entry(key(*a)).or_default().push(k);
         ends.entry(key(*b)).or_default().push(k);
