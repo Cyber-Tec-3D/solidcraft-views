@@ -6,7 +6,9 @@
 //! hidden lines, one at each side of the circle, running as deep as the hole goes. Hidden lines
 //! at both sides give the depth. A circle with no lines at its sides in any other view is taken
 //! as a hole straight through. Visible lines at its sides mean something standing up from the
-//! part, such as a boss, which the views' outlines already make; nothing is cut for it.
+//! part, such as a boss. The views' outlines make a boss square (the front and side views each
+//! show it as a block), so when every view agrees that nothing else stands at its height, the
+//! part around its circle is cut away down to where it starts, which leaves it round.
 
 use std::collections::HashMap;
 
@@ -39,6 +41,9 @@ pub enum Kind {
     Cutout { width: f64, length: f64 },
     /// A cone into the part around a hole: its widest diameter and included angle in degrees.
     Countersink { diameter: f64, angle: f64 },
+    /// What is left standing around round bosses, cut away so they are round: the bosses'
+    /// diameters. The cut's loop is the view's outline; the bosses' circles inside it are not cut.
+    AroundBosses { diameters: Vec<f64> },
 }
 
 #[derive(Clone, Debug)]
@@ -98,6 +103,7 @@ pub fn find(drawing: &Drawing, layout: &Layout) -> Found {
     let mut cuts = Vec::new();
     let mut explained: Vec<usize> = Vec::new();
     let mut unsure = 0;
+    let mut bosses: Vec<Boss> = Vec::new();
     for view in &used {
         let Some((shown, along)) = axes(view.role) else { continue };
         let found = loops(drawing, view, tol);
@@ -108,6 +114,9 @@ pub fn find(drawing: &Drawing, layout: &Layout) -> Found {
 
             let mut spans: Vec<[f64; 2]> = Vec::new();
             let mut standing = false;
+            // Where visible lines at its sides in another view say it stands: (view, its span
+            // along the line of sight, the axis of this view it shows).
+            let mut stands: Vec<([f64; 2], usize)> = Vec::new();
             let mut hidden_used = Vec::new();
             for other in used.iter().filter(|o| o.role != view.role) {
                 let Some((other_shown, _)) = axes(other.role) else { continue };
@@ -126,6 +135,9 @@ pub fn find(drawing: &Drawing, layout: &Layout) -> Found {
                     hidden_used.extend(within(drawing, other, d, side, ranges[k], span, tol));
                 } else if edges.visible {
                     standing = true;
+                    if let Some(span) = edges.visible_span {
+                        stands.push((span, k));
+                    }
                 }
             }
 
@@ -172,10 +184,20 @@ pub fn find(drawing: &Drawing, layout: &Layout) -> Found {
                     cuts.push(Cut { role: view.role, entities, kind, depth, through, taper: 0.0, inner });
                 }
                 _ if !standing => unsure += 1,
-                _ => {}
+                _ => {
+                    // A circle standing up from a face: a boss, if the views agree where.
+                    if let (Kind::Hole { diameter }, Some((span, _))) = (&kind, stands.first()) {
+                        let agree = stands.iter().all(|(s, _)| (s[0] - span[0]).abs() <= tol && (s[1] - span[1]).abs() <= tol);
+                        let on_something = span[0] > tol || span[1] < depth_size - tol;
+                        if agree && on_something {
+                            bosses.push(Boss { role: view.role, diameter: *diameter, ranges, span: *span });
+                        }
+                    }
+                }
             }
         }
     }
+    cuts.extend(around_bosses(drawing, &used, &bosses, &cuts, tol));
 
     explained.sort_unstable();
     explained.dedup();
@@ -185,6 +207,84 @@ pub fn find(drawing: &Drawing, layout: &Layout) -> Found {
         .filter(|&&i| drawing.entities[i].style == Style::Hidden)
         .count();
     Found { cuts, unused_hidden: hidden_total.saturating_sub(explained.len()), unsure }
+}
+
+/// A round boss: a circle in `role`'s view standing over `span` along its line of sight.
+struct Boss {
+    role: Role,
+    diameter: f64,
+    /// The circle's ranges on the two axes the view shows.
+    ranges: [[f64; 2]; 2],
+    span: [f64; 2],
+}
+
+/// The cuts that make bosses round: for each view and height, the view's outline cut over the
+/// bosses' height, leaving their circles. Only where every other view agrees that nothing but
+/// the bosses stands at that height, so nothing else is cut away.
+fn around_bosses(drawing: &Drawing, used: &[&View], bosses: &[Boss], cuts: &[Cut], tol: f64) -> Vec<Cut> {
+    let mut out = Vec::new();
+    let mut done: Vec<usize> = Vec::new();
+    for (i, b) in bosses.iter().enumerate() {
+        if done.contains(&i) {
+            continue;
+        }
+        let group: Vec<usize> = (i..bosses.len())
+            .filter(|&j| bosses[j].role == b.role && (bosses[j].span[0] - b.span[0]).abs() <= tol && (bosses[j].span[1] - b.span[1]).abs() <= tol)
+            .collect();
+        done.extend(&group);
+        let Some(view) = used.iter().find(|v| v.role == b.role) else { continue };
+        let Some((shown, along)) = axes(b.role) else { continue };
+        // Every other view showing the line of sight: within the bosses' height, its visible
+        // lines are all within the bosses' sides.
+        let mut checked = false;
+        let clear = used.iter().filter(|o| o.role != b.role).all(|other| {
+            let Some((other_shown, _)) = axes(other.role) else { return true };
+            let Some(d) = other_shown.iter().position(|&x| x == along) else { return true };
+            let Some((k, side)) = shown.iter().enumerate().find_map(|(k, ax)| other_shown.iter().position(|x| x == ax).map(|side| (k, side))) else {
+                return true;
+            };
+            checked = true;
+            let within = |x: f64| group.iter().any(|&j| x >= bosses[j].ranges[k][0] - tol && x <= bosses[j].ranges[k][1] + tol);
+            other.entities.iter().all(|&e| {
+                let entity = &drawing.entities[e];
+                if entity.style != Style::Solid {
+                    return true;
+                }
+                geom::segments(&entity.shape).iter().all(|seg| {
+                    seg.windows(2).all(|w| {
+                        let (p, q) = (world(other, w[0]), world(other, w[1]));
+                        let (lo, hi) = (p[d].min(q[d]), p[d].max(q[d]));
+                        // Overlaps the bosses' height (not just touching it at an end).
+                        if hi <= b.span[0] + tol || lo >= b.span[1] - tol {
+                            return true;
+                        }
+                        within(p[side]) && within(q[side])
+                    })
+                })
+            })
+        });
+        if !checked || !clear {
+            continue;
+        }
+        // The view's outline: its solid entities that are not in a loop inside it.
+        let inner: Vec<usize> = cuts.iter().filter(|c| c.role == b.role).flat_map(|c| c.entities.iter().copied()).collect();
+        let found = loops(drawing, view, tol);
+        let in_loops: Vec<usize> = found.iter().flat_map(|(e, _, _)| e.iter().copied()).chain(inner).collect();
+        let outline: Vec<usize> = view.entities.iter().copied().filter(|e| drawing.entities[*e].style == Style::Solid && !in_loops.contains(e)).collect();
+        if outline.is_empty() {
+            continue;
+        }
+        out.push(Cut {
+            role: b.role,
+            entities: outline,
+            kind: Kind::AroundBosses { diameters: group.iter().map(|&j| bosses[j].diameter).collect() },
+            depth: b.span,
+            through: false,
+            taper: 0.0,
+            inner: Vec::new(),
+        });
+    }
+    out
 }
 
 /// Whether another view has a hidden line within `ranges` (the loop's ranges on the axes `view`
@@ -298,6 +398,8 @@ struct Sides {
     /// The hidden lines' span along the line of sight, and the lines.
     hidden: Option<([f64; 2], Vec<usize>)>,
     visible: bool,
+    /// Where visible lines stand at both sides, along the line of sight: what both sides cover.
+    visible_span: Option<[f64; 2]>,
 }
 
 /// In `view`, the straight lines that run along its axis `d` and sit at `range[0]` or
@@ -305,6 +407,7 @@ struct Sides {
 fn sides(drawing: &Drawing, view: &View, d: usize, side: usize, range: [f64; 2], tol: f64) -> Sides {
     let mut hidden_at = [false, false];
     let mut visible_at = [false, false];
+    let mut visible_spans: [Option<[f64; 2]>; 2] = [None, None];
     let mut span: Option<[f64; 2]> = None;
     let mut ids = Vec::new();
     for &i in &view.entities {
@@ -332,13 +435,19 @@ fn sides(drawing: &Drawing, view: &View, d: usize, side: usize, range: [f64; 2],
                         ids.push(i);
                     } else {
                         visible_at[k] = true;
+                        let v = [p[d].min(q[d]), p[d].max(q[d])];
+                        visible_spans[k] = Some(visible_spans[k].map_or(v, |t| [t[0].min(v[0]), t[1].max(v[1])]));
                     }
                 }
             }
         }
     }
     let hidden = (hidden_at[0] && hidden_at[1]).then(|| (span.unwrap(), ids));
-    Sides { hidden, visible: visible_at[0] && visible_at[1] }
+    let visible_span = match visible_spans {
+        [Some(a), Some(b)] if a[0].max(b[0]) < a[1].min(b[1]) => Some([a[0].max(b[0]), a[1].min(b[1])]),
+        _ => None,
+    };
+    Sides { hidden, visible: visible_at[0] && visible_at[1], visible_span }
 }
 
 /// The hidden entities of `view` lying inside the box `range` on its axis `side` by `span` on

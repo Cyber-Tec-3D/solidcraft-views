@@ -434,6 +434,54 @@ def inch_no_units():
     return doc
 
 
+def boss_plate():
+    """A plate with a round boss on it, third-angle, said in a note: 100 x 60 x 8, a 30 mm boss
+    standing 20 above it in the middle, and a 12 mm hole through both. The front and right views
+    show the boss as a block on the plate; only the top view shows it round. Volume: the plate,
+    plus the boss, less the hole through 28."""
+    doc, msp = setup(layers=[("OBJECT", "CONTINUOUS", 7), ("HIDDEN", "HIDDEN", 1), ("CENTER", "CENTER", 3)])
+    msp.add_lwpolyline([(0, 0), (100, 0), (100, 8), (65, 8), (65, 28), (35, 28), (35, 8), (0, 8)], close=True, dxfattribs={"layer": "OBJECT"})
+    for x in (44, 56):
+        line(msp, (x, 0), (x, 28), "HIDDEN")
+    line(msp, (50, -4), (50, 32), "CENTER")
+    ty = 45
+    box_lines(msp, 0, ty, 100, ty + 60, "OBJECT")
+    msp.add_circle((50, ty + 30), 15, dxfattribs={"layer": "OBJECT"})
+    msp.add_circle((50, ty + 30), 6, dxfattribs={"layer": "OBJECT"})
+    rx = 120
+    msp.add_lwpolyline([(rx, 0), (rx + 60, 0), (rx + 60, 8), (rx + 45, 8), (rx + 45, 28), (rx + 15, 28), (rx + 15, 8), (rx, 8)], close=True, dxfattribs={"layer": "OBJECT"})
+    for y in (24, 36):
+        line(msp, (rx + y, 0), (rx + y, 28), "HIDDEN")
+    dim(msp, (0, -10), (0, 0), (100, 0), layer="0")
+    dim(msp, (-10, 0), (0, 0), (0, 8), angle=90, layer="0")
+    dim(msp, (-20, 0), (0, 0), (35, 28), angle=90, layer="0")
+    dim(msp, (rx + 70, 0), (rx + 60, 0), (rx + 60, 8), angle=90, layer="0")
+    dim(msp, (-10, ty), (0, ty), (0, ty + 60), angle=90, layer="0")
+    diameter(msp, (50, ty + 30), 15, angle=30, layer="0")
+    diameter(msp, (50, ty + 30), 6, angle=210, layer="0")
+    msp.add_text("THIRD ANGLE PROJECTION", height=3.5, dxfattribs={"layer": "0", "insert": (120, 100)})
+    return doc
+
+
+def two_bosses():
+    """A bar with two round bosses, drawn in two views (front and top, third-angle, said in a
+    note): 120 x 50 x 10, bosses 20 across and 15 tall at 30 and 90 along it. With no side view,
+    the views alone make each boss a rib across the bar; cut around, they come out round.
+    Volume: the bar plus the two bosses."""
+    doc, msp = setup(layers=[("OBJECT", "CONTINUOUS", 7)])
+    msp.add_lwpolyline([(0, 0), (120, 0), (120, 10), (100, 10), (100, 25), (80, 25), (80, 10), (40, 10), (40, 25), (20, 25), (20, 10), (0, 10)], close=True, dxfattribs={"layer": "OBJECT"})
+    ty = 45
+    box_lines(msp, 0, ty, 120, ty + 50, "OBJECT")
+    for x in (30, 90):
+        msp.add_circle((x, ty + 25), 10, dxfattribs={"layer": "OBJECT"})
+    dim(msp, (0, -10), (0, 0), (120, 0), layer="0")
+    dim(msp, (-10, 0), (0, 0), (0, 10), angle=90, layer="0")
+    dim(msp, (-20, 0), (0, 0), (20, 25), angle=90, layer="0")
+    dim(msp, (-10, ty), (0, ty), (0, ty + 50), angle=90, layer="0")
+    msp.add_text("THIRD ANGLE PROJECTION", height=3.5, dxfattribs={"layer": "0", "insert": (0, 110)})
+    return doc
+
+
 DRAWINGS = {
     "mounting-bracket": mounting_bracket,
     "flange-plate-inch": flange_plate_inch,
@@ -446,6 +494,8 @@ DRAWINGS = {
     "field-sketch": field_sketch,
     "sketch-views": sketch_views,
     "inch-no-units": inch_no_units,
+    "boss-plate": boss_plate,
+    "two-bosses": two_bosses,
 }
 
 

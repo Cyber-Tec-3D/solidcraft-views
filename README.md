@@ -19,7 +19,7 @@ for the whole idea.
 
 ## What it does now
 
-Version 0.11.0 opens a DXF, vector PDF or scanned drawing as a part, driven by the drawing's dimensions. Open it with **File › Open** or drag it onto
+Version 0.12.0 opens a DXF, vector PDF or scanned drawing as a part, driven by the drawing's dimensions. Open it with **File › Open** or drag it onto
 SolidCraft (or use **Plugins › Model from Views › Drawing views** if SolidCraft's own DXF reader
 takes File › Open), choose the projection if the drawing doesn't make it clear, and it opens as a
 new design with:
@@ -31,6 +31,11 @@ new design with:
   the part and intersected with it. What is left is the solid all the views agree on;
 - its holes and pockets cut from their outlines in the view's sketch, named "Hole 1", "Pocket 1"
   and so on;
+- round bosses made round: the front and side views show a boss as a block, so the views alone
+  make it square (or, with no side view, a rib right across the part). When a circle in one view
+  has visible lines at its sides in the others, and nothing else in those views stands at its
+  height, the part around it is cut away down to its foot ("Round bosses 1"), running from the
+  dimension of the face it stands on to the one of its top when the drawing has both;
 - the drawing's dimensions on the sketches, as parameters (d1, d2 and on), angles included.
   The sketches are held the way a CAD user would draw them: lines drawn level or upright are
   held so, lines and arcs that meet smoothly are held tangent, arcs and circles drawn the same

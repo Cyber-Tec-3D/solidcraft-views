@@ -1,0 +1,19 @@
+{
+  "entry": "drawing",
+  "description": "A plate with a round boss: the front and right views show the boss as a block, so the views alone make it square; the part around its circle is cut away down to the plate, which leaves it round. A hole goes through both.",
+  "file": "drawings/real/boss-plate.dxf",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 58970.442
+      }
+    },
+    "reply": {
+      "loss_report": {
+        "summary": "Made the part from its front, top and right views, cut 1 hole, made 1 boss round and placed 7 dimensions (third-angle, as the drawing says)."
+      }
+    },
+    "tolerance": 1e-06
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "entry": "drawing",
+  "description": "Two round bosses on a bar, drawn in front and top views only: the views alone make each boss a rib right across the bar; cut around at their height, they come out round.",
+  "file": "drawings/real/two-bosses.dxf",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 69424.778
+      }
+    },
+    "reply": {
+      "loss_report": {
+        "summary": "Made the part from its front and top views, made 2 bosses round and placed 4 dimensions (third-angle, as the drawing says)."
+      }
+    },
+    "tolerance": 1e-06
+  }
+}

@@ -122,6 +122,7 @@ impl Report {
         let sinks = found.cuts.iter().filter(|c| matches!(c.kind, Kind::Countersink { .. })).count();
         let pockets = found.cuts.iter().filter(|c| matches!(c.kind, Kind::Pocket { .. })).count();
         let cutouts = found.cuts.iter().filter(|c| matches!(c.kind, Kind::Cutout { .. })).count();
+        let bosses: usize = found.cuts.iter().map(|c| if let Kind::AroundBosses { diameters } = &c.kind { diameters.len() } else { 0 }).sum();
         let mut cut = Vec::new();
         if holes > 0 {
             cut.push(plural(holes, "hole"));
@@ -136,8 +137,11 @@ impl Report {
             cut.push(plural(cutouts, "cutout"));
         }
         let mut done = Vec::new();
-        if built.cuts > 0 {
+        if built.cuts > 0 && !cut.is_empty() {
             done.push(format!("cut {}", list(&cut.iter().map(String::as_str).collect::<Vec<_>>())));
+        }
+        if bosses > 0 && built.cuts > 0 {
+            done.push(format!("made {} round", if bosses == 1 { "1 boss".to_string() } else { format!("{bosses} bosses") }));
         }
         if !built.placed.is_empty() {
             done.push(format!("placed {}", plural(built.placed.len(), "dimension")));
@@ -250,11 +254,20 @@ impl Report {
         if built.cuts > 0 {
             let mut counts: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
             for c in &found.cuts {
+                if let Kind::AroundBosses { diameters } = &c.kind {
+                    for d in diameters {
+                        let n = counts.entry("Boss").or_insert(0);
+                        *n += 1;
+                        item("info", "Bosses made round", format!("Boss {n}"), format!("{} diameter, {} tall, round from the {} view: the part around it is cut away down to its foot.", self.size(&[*d]), self.size(&[c.depth[1] - c.depth[0]]), c.role.name()), "boss");
+                    }
+                    continue;
+                }
                 let (what, shape) = match c.kind {
                     Kind::Hole { diameter } => ("Hole", format!("{} diameter", self.size(&[diameter]))),
                     Kind::Pocket { width, length } => ("Pocket", format!("{} pocket", self.size(&[width, length]))),
                     Kind::Cutout { width, length } => ("Cutout", format!("cutout in a {} box", self.size(&[width, length]))),
                     Kind::Countersink { diameter, angle } => ("Countersink", format!("{} countersink, {}°", self.size(&[diameter]), round(angle))),
+                    Kind::AroundBosses { .. } => unreachable!(),
                 };
                 let n = counts.entry(what).or_insert(0);
                 *n += 1;
