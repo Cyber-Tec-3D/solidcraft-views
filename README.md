@@ -19,7 +19,7 @@ for the whole idea.
 
 ## What it does now
 
-Version 0.15.0 opens a DXF, vector PDF or scanned drawing as a part, driven by the drawing's dimensions. Open it with **File › Open** or drag it onto
+Version 0.16.0 opens a DXF, vector PDF or scanned drawing as a part, driven by the drawing's dimensions. Open it with **File › Open** or drag it onto
 SolidCraft (or use **Plugins › Model from Views › Drawing views** if SolidCraft's own DXF reader
 takes File › Open), choose the projection if the drawing doesn't make it clear, and it opens as a
 new design with:
@@ -162,6 +162,12 @@ Scanned or flat-photographed drawings, as PNG or JPEG, open too. No AI: classic 
   the two are told apart. When a scan has both weights, thin solid lines (dimensions, leaders,
   text) are set aside and thin dashes become hidden and centre lines. A line that runs on from
   thick into thin without a break (an extension line leaving an edge) is cut where it changes.
+  The split between thin and thick is found near the outlines' weight, so hairlines and the
+  edges of shading do not move it.
+- **Busy sheets**: solid shading (a shaded picture, a filled area) is set aside before the ink is
+  thinned, and dashes are only joined across gaps like their own, so an extension line beside one
+  view does not join the next view's hidden line. A fillet traced in two (where a leader's
+  arrowhead touches it) is made an arc again.
 - **Sizes**: the pixel size comes from the resolution in the file, or the one given when it is
   opened. When neither says (web images and screenshots), an image the shape of a whole standard
   page is taken as that page, the size (A4, A3, ...) that gives its outlines ISO 128's usual

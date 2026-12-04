@@ -37,6 +37,8 @@ pub struct Read {
     pub dpi_from_file: bool,
     /// The standard page the image fills, when its resolution was worked out from that.
     pub page: Option<&'static str>,
+    /// Solid shaded areas set aside.
+    pub fills: usize,
     /// How far the scan was turned, in degrees, before it was straightened.
     pub tilt: f64,
     pub scale: f64,
@@ -62,8 +64,11 @@ pub fn read(bytes: &[u8], scale: f64, dpi: Option<f64>) -> Result<(Drawing, Read
         dpi_value /= 2.0;
         halved = true;
     }
-    let ink = threshold(&grey);
+    let mut ink = threshold(&grey);
     let (black, white) = levels(&grey, &ink);
+    // Solid shading (a shaded picture, a filled area) is ink far deeper than any line: set it
+    // aside before thinning, which would turn it into a tangle of lines.
+    let fills = remove_fills(&mut ink, &mut grey, w, h, 1.5 / 25.4 * dpi_value, white);
     let depth = distance(&ink, w, h);
     let mut skel = ink;
     thin(&mut skel, w, h);
@@ -154,6 +159,7 @@ pub fn read(bytes: &[u8], scale: f64, dpi: Option<f64>) -> Result<(Drawing, Read
     merge_arcs(&mut out, 2.0 * pt_per_px);
     complete_circles(&mut out, 1.5 * pt_per_px);
     circles_from_polygons(&mut out, 1.5 * pt_per_px, pt_per_px);
+    fillets_from_bends(&mut out, 4.0 / pdf::MM_PER_PT, 1.5 * pt_per_px);
     if weights.is_some() {
         leader_stubs_on_circles(&mut out, 3.0 / pdf::MM_PER_PT, 4.0 * pt_per_px);
     }
@@ -181,7 +187,7 @@ pub fn read(bytes: &[u8], scale: f64, dpi: Option<f64>) -> Result<(Drawing, Read
         layers.entry(e.layer.clone()).or_insert(Layer { linetype: "CONTINUOUS".into(), shown: true });
     }
     let precision = fuzz * pdf::MM_PER_PT * scale;
-    Ok((Drawing { units: Units::Millimetres, precision, layers, entities }, Read { width: w, height: h, dpi: dpi_value, dpi_from_file, page, tilt, scale, halved, rounded: 0.0 }))
+    Ok((Drawing { units: Units::Millimetres, precision, layers, entities }, Read { width: w, height: h, dpi: dpi_value, dpi_from_file, page, fills, tilt, scale, halved, rounded: 0.0 }))
 }
 
 /// The step to round a scan's sizes to: the one asked for, but at least twice the scan's precision
@@ -406,6 +412,54 @@ fn stroke_widths(points: &[(usize, usize)], grey: &[u8], w: usize, h: usize, bla
     out
 }
 
+/// Clears solid areas from the ink: wherever ink lies deeper than `deep` pixels from the paper
+/// (wider than any drawn line), that area, out to its edges, is shading, not lines. Its pixels go
+/// to paper, in `grey` too, so lines beside it are measured without it. Returns how many such
+/// areas there were.
+fn remove_fills(ink: &mut [bool], grey: &mut [u8], w: usize, h: usize, deep: f64, white: f64) -> usize {
+    let depth = distance(ink, w, h);
+    let limit = (3.0 * deep) as u16;
+    let core: Vec<bool> = depth.iter().map(|&d| d > limit).collect();
+    if !core.iter().any(|&c| c) {
+        return 0;
+    }
+    // Out from the core to the area's edge: every ink pixel within the core's own depth of it.
+    let not_core: Vec<bool> = core.iter().map(|c| !c).collect();
+    let to_core = distance(&not_core, w, h);
+    let mut areas = 0;
+    let mut seen = vec![false; w * h];
+    for start in 0..w * h {
+        if !core[start] || seen[start] {
+            continue;
+        }
+        areas += 1;
+        let mut stack = vec![start];
+        seen[start] = true;
+        while let Some(i) = stack.pop() {
+            let (x, y) = (i % w, i / w);
+            for (dx, dy) in [(1isize, 0isize), (-1, 0), (0, 1), (0, -1)] {
+                let (xx, yy) = (x as isize + dx, y as isize + dy);
+                if xx < 0 || yy < 0 || xx >= w as isize || yy >= h as isize {
+                    continue;
+                }
+                let j = yy as usize * w + xx as usize;
+                if core[j] && !seen[j] {
+                    seen[j] = true;
+                    stack.push(j);
+                }
+            }
+        }
+    }
+    let reach = limit.saturating_add(6);
+    for i in 0..w * h {
+        if ink[i] && to_core[i] <= reach {
+            ink[i] = false;
+            grey[i] = white as u8;
+        }
+    }
+    areas
+}
+
 /// Each ink pixel's distance to the paper, in thirds of a pixel (the 3-4 chamfer distance).
 fn distance(ink: &[bool], w: usize, h: usize) -> Vec<u16> {
     let big = u16::MAX / 2;
@@ -528,6 +582,113 @@ fn leader_stubs_on_circles(entities: &mut [Entity], short: f64, tol: f64) {
         if stub {
             e.layer = THIN.into();
         }
+    }
+}
+
+/// Two short thick lines bent between the ends of a level and an upright edge are a fillet
+/// traced in two (where a leader's arrowhead touches its middle): they become the arc tangent to
+/// both edges through their bend, and the edges reach its ends. Thick scraps shorter than `short`
+/// / 4 that touch nothing go. `short`: the longest a piece may be; `tol`: how near ends meet.
+fn fillets_from_bends(entities: &mut Vec<Entity>, short: f64, tol: f64) {
+    let thick = |e: &Entity| e.layer == "0" && e.style == Style::Solid;
+    let line = |e: &Entity| match e.shape {
+        Shape::Line { a, b } => Some((a, b)),
+        _ => None,
+    };
+    // Long level or upright edges: (index, the end, the other end).
+    let mut edge_ends: Vec<(usize, Point, Point)> = Vec::new();
+    for (i, e) in entities.iter().enumerate().filter(|(_, e)| thick(e)) {
+        let Some((a, b)) = line(e) else { continue };
+        let len = dist(a, b);
+        if len >= short && ((a[0] - b[0]).abs() < 0.02 * len || (a[1] - b[1]).abs() < 0.02 * len) {
+            edge_ends.push((i, a, b));
+            edge_ends.push((i, b, a));
+        }
+    }
+    let shorts: Vec<usize> = (0..entities.len()).filter(|&i| thick(&entities[i]) && line(&entities[i]).is_some_and(|(a, b)| dist(a, b) < short)).collect();
+    let mut drop = vec![false; entities.len()];
+    let mut moves: Vec<(usize, Point, Point)> = Vec::new();
+    let mut arcs: Vec<Entity> = Vec::new();
+    for &(e1, p1, far1) in &edge_ends {
+        for &(e2, p2, far2) in &edge_ends {
+            if e1 >= e2 || drop[e1] || drop[e2] {
+                continue;
+            }
+            // Square to each other.
+            let (u1, u2) = ([far1[0] - p1[0], far1[1] - p1[1]], [far2[0] - p2[0], far2[1] - p2[1]]);
+            if (u1[0] * u2[0] + u1[1] * u2[1]).abs() > 0.05 * dist(p1, far1) * dist(p2, far2) {
+                continue;
+            }
+            // Two short lines p1 → m → p2.
+            let find = |from: Point| shorts.iter().copied().filter(|&s| !drop[s]).filter_map(|s| {
+                let (a, b) = line(&entities[s])?;
+                if dist(a, from) < tol { Some((s, b)) } else if dist(b, from) < tol { Some((s, a)) } else { None }
+            }).collect::<Vec<_>>();
+            let Some((s1, m)) = find(p1).into_iter().find(|&(s1, m)| find(p2).iter().any(|&(s2, m2)| s2 != s1 && dist(m, m2) < tol)) else { continue };
+            let Some(&(s2, _)) = find(p2).iter().find(|&&(s2, m2)| s2 != s1 && dist(m, m2) < tol) else { continue };
+            // The corner where the edges' lines meet, and the fillet through the bend.
+            let (l1, l2) = (dist(p1, far1), dist(p2, far2));
+            let (d1, d2) = ([u1[0] / l1, u1[1] / l1], [u2[0] / l2, u2[1] / l2]);
+            // p1 + t d1 = p2 + s d2.
+            let den = d1[0] * d2[1] - d1[1] * d2[0];
+            if den.abs() < 1e-9 {
+                continue;
+            }
+            let t = ((p2[0] - p1[0]) * d2[1] - (p2[1] - p1[1]) * d2[0]) / den;
+            let corner = [p1[0] + t * d1[0], p1[1] + t * d1[1]];
+            let r = dist(m, corner) / (std::f64::consts::SQRT_2 - 1.0);
+            if r < tol || r > dist(corner, far1) || r > dist(corner, far2) {
+                continue;
+            }
+            let t1 = [corner[0] + d1[0] * r, corner[1] + d1[1] * r];
+            let t2 = [corner[0] + d2[0] * r, corner[1] + d2[1] * r];
+            let c = [corner[0] + (d1[0] + d2[0]) * r, corner[1] + (d1[1] + d2[1]) * r];
+            let ang = |p: Point| (p[1] - c[1]).atan2(p[0] - c[0]).to_degrees().rem_euclid(360.0);
+            let (a1, a2) = (ang(t1), ang(t2));
+            // The quarter turn between them, counter-clockwise.
+            let (start, end) = if (a2 - a1).rem_euclid(360.0) <= 180.0 { (a1, a2) } else { (a2, a1) };
+            drop[s1] = true;
+            drop[s2] = true;
+            moves.push((e1, p1, t1));
+            moves.push((e2, p2, t2));
+            arcs.push(Entity { shape: Shape::Arc { centre: c, radius: r, start, end }, layer: "0".into(), style: Style::Solid });
+        }
+    }
+    for (i, from, to) in moves {
+        if let Shape::Line { a, b } = &mut entities[i].shape {
+            if dist(*a, from) < 1e-9 { *a = to } else if dist(*b, from) < 1e-9 { *b = to }
+        }
+    }
+    // Scraps: short thick lines touching nothing at either end.
+    let ends: Vec<Point> = entities.iter().enumerate().filter(|(i, e)| !drop[*i] && thick(e)).flat_map(|(_, e)| geom_ends(&e.shape)).collect();
+    for i in 0..entities.len() {
+        if drop[i] || !thick(&entities[i]) {
+            continue;
+        }
+        if let Some((a, b)) = line(&entities[i]) {
+            let alone = |p: Point| ends.iter().filter(|q| dist(**q, p) < tol).count() <= 1;
+            if dist(a, b) < short / 4.0 && alone(a) && alone(b) {
+                drop[i] = true;
+            }
+        }
+    }
+    let mut k = 0;
+    entities.retain(|_| {
+        k += 1;
+        !drop[k - 1]
+    });
+    entities.extend(arcs);
+}
+
+/// The ends of a line or an arc.
+fn geom_ends(shape: &Shape) -> Vec<Point> {
+    match *shape {
+        Shape::Line { a, b } => vec![a, b],
+        Shape::Arc { centre, radius, start, end } => {
+            let at = |d: f64| [centre[0] + radius * d.to_radians().cos(), centre[1] + radius * d.to_radians().sin()];
+            vec![at(start), at(end)]
+        }
+        _ => Vec::new(),
     }
 }
 
@@ -689,7 +850,45 @@ fn page_dpi(w: usize, h: usize, thick_px: f64) -> Option<(f64, &'static str)> {
 /// stroke widths of its longer lines (weighted by length), used when the thick lines are at
 /// least 1.4 times as wide as the thin.
 fn two_weights(widths: &[(f64, usize)]) -> Option<f64> {
-    let long: Vec<(f64, f64)> = widths.iter().filter(|w| w.1 >= 20).map(|&(w, n)| (w, n as f64)).collect();
+    let mut long: Vec<(f64, f64)> = widths.iter().filter(|w| w.1 >= 20).map(|&(w, n)| (w, n as f64)).collect();
+    if long.len() < 4 {
+        return None;
+    }
+    // Strokes far wider than the outlines are not lines (the edges of shading, clumps of hatching
+    // or lettering): left out, so they do not pull the split up past the outlines. The outlines
+    // are the heaviest peak of the widths, or the next peak above it, half as wide again to two
+    // and a half times as wide (thin lines outweigh outlines on a busy sheet).
+    let mut hist: crate::map::HashMap<i64, f64> = crate::map::HashMap::default();
+    for &(w, n) in &long {
+        *hist.entry((w * 4.0).round() as i64).or_insert(0.0) += n;
+    }
+    let mut bins: Vec<(i64, f64)> = hist.into_iter().collect();
+    bins.sort_unstable_by_key(|b| b.0);
+    let smooth = |k: usize| (k.saturating_sub(1)..(k + 2).min(bins.len())).filter(|&j| (bins[j].0 - bins[k].0).abs() <= 1).map(|j| bins[j].1).sum::<f64>();
+    let peaks: Vec<(f64, f64)> = (0..bins.len()).map(|k| (bins[k].0 as f64 / 4.0, smooth(k))).collect();
+    let (top, top_weight) = peaks.iter().cloned().fold((0.0, 0.0), |a, p| if p.1 > a.1 { p } else { a });
+    let above = peaks.iter().filter(|p| p.0 >= top * 1.4 && p.0 <= top * 2.5).cloned().fold((0.0, 0.0), |a, p| if p.1 > a.1 { p } else { a });
+    let outline = if above.1 >= 0.1 * top_weight { above.0 } else { top };
+    if outline > 0.0 {
+        long.retain(|w| w.0 <= outline * 1.6);
+        if long.len() < 4 {
+            return None;
+        }
+        // Thin lines are about half the outlines' width (ISO 128): split among the strokes from
+        // well under that up to the outlines first, so a crowd of hairlines (lettering, hatching
+        // a fraction of a pixel wide in a coarse scan) does not draw the split down below the
+        // dimension lines. Failing that, among them all.
+        let near: Vec<(f64, f64)> = long.iter().copied().filter(|w| w.0 >= outline / 2.5).collect();
+        if let Some(split) = otsu_split(&near) {
+            return Some(split);
+        }
+    }
+    otsu_split(&long)
+}
+
+/// The width splitting `widths` (width, length) into thin and thick, when the thick are at least
+/// 1.4 times the thin.
+fn otsu_split(long: &[(f64, f64)]) -> Option<f64> {
     if long.len() < 4 {
         return None;
     }
@@ -1682,6 +1881,36 @@ pub(crate) fn join_straight(entities: &mut Vec<Entity>, tol: f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn thin_and_thick_are_split_past_shading_and_hairlines() {
+        // Outlines 4 px, thin lines 2 px, and the edges of shading 10 px wide: split at 2 to 4.
+        let many = |groups: &[(f64, usize)]| -> Vec<(f64, usize)> { groups.iter().flat_map(|&(wd, n)| (0..10).map(move |k| (wd + 0.01 * k as f64, n / 10))).collect() };
+        let w = many(&[(2.0, 5000), (4.0, 1200), (10.0, 300), (12.0, 300)]);
+        let s = two_weights(&w).unwrap();
+        assert!(s > 2.0 && s < 4.0, "{s}");
+        // A coarse scan: hairlines under a pixel, dimension lines 2, outlines 2.9, clumps 8.
+        let w = many(&[(0.75, 3800), (1.25, 1100), (2.0, 3600), (2.9, 8200), (8.0, 1500)]);
+        let s = two_weights(&w).unwrap();
+        assert!(s > 2.0 && s < 2.9, "{s}");
+    }
+
+    #[test]
+    fn solid_shading_goes_and_lines_stay() {
+        // A filled disc 60 pixels across and a line 3 pixels wide, 200 dpi.
+        let (w, h) = (200usize, 120usize);
+        let mut ink = vec![false; w * h];
+        for y in 0..h {
+            for x in 0..w {
+                let (dx, dy) = (x as f64 - 50.0, y as f64 - 60.0);
+                ink[y * w + x] = dx.hypot(dy) < 30.0 || ((120..190).contains(&x) && (59..62).contains(&y));
+            }
+        }
+        let mut grey: Vec<u8> = ink.iter().map(|&b| if b { 20 } else { 240 }).collect();
+        assert_eq!(remove_fills(&mut ink, &mut grey, w, h, 1.5 / 25.4 * 200.0, 240.0), 1);
+        assert!(!ink[60 * w + 50] && !ink[60 * w + 79], "the disc is gone, to its edge");
+        assert!(ink[60 * w + 150], "the line stays");
+    }
 
     #[test]
     fn thinning_a_thick_line_leaves_one_pixel_wide() {
