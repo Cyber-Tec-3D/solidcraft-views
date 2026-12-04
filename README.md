@@ -19,7 +19,7 @@ for the whole idea.
 
 ## What it does now
 
-Version 0.20.0 opens a DXF, vector PDF or scanned drawing as a part, driven by the drawing's dimensions. Open it with **File › Open** or drag it onto
+Version 0.21.0 opens a DXF, vector PDF or scanned drawing as a part, driven by the drawing's dimensions. Open it with **File › Open** or drag it onto
 SolidCraft (or use **Plugins › Model from Views › Drawing views** if SolidCraft's own DXF reader
 takes File › Open), choose the projection if the drawing doesn't make it clear, and it opens as a
 new design with:
@@ -86,6 +86,8 @@ scans are measured on the paper, so for them it is the **scale** that sets the s
 The part's lowest corner sits on the origin. The import report says what it did: the views it
 found and their sizes, the projection and where it came from, the part's size, and what it has not
 carried over yet. If the views can't make a solid, the design still opens, with the sketches.
+That includes a solid far smaller than the part the views show (under half its size any way):
+views of a part it cannot build yet can meet in a sliver, and that is not the part.
 
 How it finds holes and pockets: a closed loop inside a view's outline (a circle, a closed
 polyline, or lines and arcs that close up) is cut along that view's line of sight. The other
@@ -173,7 +175,9 @@ Scanned or flat-photographed drawings, as PNG or JPEG, open too. No AI: classic 
   thinned, and dashes are only joined across gaps like their own, so an extension line beside one
   view does not join the next view's hidden line. A fillet traced in pieces (where a leader's
   arrowhead touches it, or extension lines running on from the edges meet it) is made the arc
-  tangent to both edges again, and an arrowhead's stub left on it goes.
+  tangent to both edges again, and an arrowhead's stub left on it goes. Where an arrowhead or
+  a dimension line lands on an outline and leaves a gap of a few pixels, the outline is joined
+  again, so the view does not fall in two.
 - **Outlines placed to their ink**: thinning leaves a thick line's middle up to a pixel or two
   off; each straight outline is moved to the middle of its ink in the grey image (and levelled),
   keeping its corners, so round corners fitted tangent to their edges come out the right size.

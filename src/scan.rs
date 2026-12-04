@@ -35,6 +35,9 @@ pub struct Read {
     /// Dots per inch, and whether the file said so.
     pub dpi: f64,
     pub dpi_from_file: bool,
+    /// A resolution the file gave that is only a screen's default (72 or 96 dpi, as images saved
+    /// for the web say whatever their size), not taken.
+    pub screen_dpi: Option<f64>,
     /// The standard page the image fills, when its resolution was worked out from that.
     pub page: Option<&'static str>,
     /// Solid shaded areas set aside.
@@ -54,6 +57,11 @@ pub fn is_image(bytes: &[u8]) -> bool {
 /// `scale` is the drawing's scale (2 for 1:2); `dpi`, the resolution when the file does not say.
 pub fn read(bytes: &[u8], scale: f64, dpi: Option<f64>) -> Result<(Drawing, Read), ReadError> {
     let (mut w, mut h, mut grey, file_dpi) = decode(bytes)?;
+    // 72 and 96 dpi are screens' defaults, which images saved for the web say whatever their
+    // size: a page at 72 dpi would be 260 x 367 mm for an A4 scan of 736 x 1041 pixels. Such a
+    // resolution is not taken; the page says it, as for a file that gives none.
+    let screen_dpi = file_dpi.filter(|d| (d - 72.0).abs() < 0.5 || (d - 96.0).abs() < 0.5);
+    let file_dpi = file_dpi.filter(|_| screen_dpi.is_none());
     let mut dpi_value = file_dpi.or(dpi).unwrap_or(300.0);
     let dpi_from_file = file_dpi.is_some();
     let dpi_known = file_dpi.is_some() || dpi.is_some();
@@ -197,6 +205,9 @@ pub fn read(bytes: &[u8], scale: f64, dpi: Option<f64>) -> Result<(Drawing, Read
         leader_stubs_on_circles(&mut out, 3.0 / pdf::MM_PER_PT, 4.0 * pt_per_px);
     }
     drop_scraps_on_circles(&mut out, 1.5 * pt_per_px);
+    if weights.is_some() {
+        bridge_gaps(&mut out, 4.0 * pt_per_px, 1.5 * pt_per_px);
+    }
     level_dashes(&mut out, 3.0 / pdf::MM_PER_PT, pt_per_px);
     // Closed loops far smaller than lettering are letters (an O, a 0, the holes of an 8).
     let letter = 1.0 / pdf::MM_PER_PT;
@@ -225,7 +236,7 @@ pub fn read(bytes: &[u8], scale: f64, dpi: Option<f64>) -> Result<(Drawing, Read
         layers.entry(e.layer.clone()).or_insert(Layer { linetype: "CONTINUOUS".into(), shown: true });
     }
     let precision = fuzz * pdf::MM_PER_PT * scale;
-    Ok((Drawing { units: Units::Millimetres, precision, layers, entities }, Read { width: w, height: h, dpi: dpi_value, dpi_from_file, page, fills, tilt, scale, halved, rounded: 0.0 }))
+    Ok((Drawing { units: Units::Millimetres, precision, layers, entities }, Read { width: w, height: h, dpi: dpi_value, dpi_from_file, screen_dpi, page, fills, tilt, scale, halved, rounded: 0.0 }))
 }
 
 /// The step to round a scan's sizes to: the one asked for, but at least twice the scan's precision
@@ -2506,6 +2517,43 @@ fn lettering(entities: &mut [Entity], small: f64, tol: f64) {
     }
 }
 
+/// Small gaps in outlines: where a leader's arrowhead or a dimension's line lands on an outline,
+/// the stroke there is set aside with it, leaving the outline broken by a few pixels, and the view
+/// falls in two. Two thick ends each meeting nothing else (within `tol`), no more than `gap` apart,
+/// are joined by a short thick line. (Thick to thick only: thin lines' gaps are dashes.)
+fn bridge_gaps(entities: &mut Vec<Entity>, gap: f64, tol: f64) {
+    let ends: Vec<(usize, Point)> = entities
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| e.layer == "0" && e.style == Style::Solid)
+        .flat_map(|(i, e)| geom_ends(&e.shape).into_iter().map(move |p| (i, p)))
+        .collect();
+    let free: Vec<(usize, Point)> = ends
+        .iter()
+        .copied()
+        .filter(|&(i, p)| !ends.iter().any(|&(j, q)| j != i && dist(p, q) < tol))
+        .collect();
+    let mut used = vec![false; free.len()];
+    let mut bridges = Vec::new();
+    for k in 0..free.len() {
+        if used[k] {
+            continue;
+        }
+        let (i, p) = free[k];
+        let best = (0..free.len())
+            .filter(|&m| m != k && !used[m] && free[m].0 != i)
+            .map(|m| (m, dist(p, free[m].1)))
+            .filter(|&(_, d)| d <= gap)
+            .min_by(|a, b| a.1.total_cmp(&b.1));
+        if let Some((m, _)) = best {
+            used[k] = true;
+            used[m] = true;
+            bridges.push(Entity { shape: Shape::Line { a: p, b: free[m].1 }, layer: "0".into(), style: Style::Solid });
+        }
+    }
+    entities.extend(bridges);
+}
+
 /// Rejoins straight lines that thinning broke where others cross or meet them: two lines whose
 /// ends are within `gap` of each other, each in line with the other (within a couple of pixels),
 /// and running on in the same direction, become one. Thinning can shift the two halves of a line
@@ -2706,6 +2754,17 @@ mod tests {
         assert_eq!(es.len(), 2);
         let Shape::Circle { centre, radius } = es[1].shape else { panic!("{es:?}") };
         assert!(dist(centre, [10.0, 10.0]) < 0.05 && (radius - 5.0).abs() < 0.05);
+    }
+
+    #[test]
+    fn a_small_gap_in_an_outline_is_bridged_and_a_wide_one_is_not() {
+        // An outline broken by 0.8 where a leader's arrowhead landed, and two lines 5 apart.
+        let thick = |a: Point, b: Point| Entity { shape: Shape::Line { a, b }, layer: "0".into(), style: Style::Solid };
+        let mut es = vec![thick([0.0, 0.0], [10.0, 0.0]), thick([10.8, 0.0], [20.0, 0.0]), thick([0.0, 10.0], [5.0, 10.0]), thick([10.0, 10.0], [15.0, 10.0])];
+        bridge_gaps(&mut es, 1.2, 0.3);
+        assert_eq!(es.len(), 5, "{es:?}");
+        let Shape::Line { a, b } = es[4].shape else { panic!() };
+        assert!((dist(a, [10.0, 0.0]) < 1e-9 && dist(b, [10.8, 0.0]) < 1e-9) || (dist(b, [10.0, 0.0]) < 1e-9 && dist(a, [10.8, 0.0]) < 1e-9), "{a:?} {b:?}");
     }
 
     #[test]

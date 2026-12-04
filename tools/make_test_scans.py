@@ -19,6 +19,8 @@ edges and true widths, as a scanner gives. Variants:
                             images and screenshots come: it is worked out from the A3 page
   gasket-plate.png          200 dpi PNG of a plate drawn in one view, with round corners that
                             its dimensions' extension lines touch
+  plate-screen-dpi.jpg      the plate at 150 dpi saved saying 72 dpi, as images saved for the
+                            web say whatever their size: the page, not the file, gives its size
   one-weight-plate.png      the plate at 200 dpi with every line printed 0.35 mm (outlines,
                             dimensions, centre lines), as many hand drawings and some CAD prints
                             come: no weights to tell the part from its dimensions
@@ -330,6 +332,7 @@ def main():
     busy(render(PDFS / "mounting-bracket.pdf", 200)).save(OUT / "busy-sheet.png", dpi=(200, 200))
     render(PDFS / "gasket-plate.pdf", 200).save(OUT / "gasket-plate.png", dpi=(200, 200))
     render(PDFS / "plate-with-holes.pdf", 150).save(OUT / "plate-no-dpi.png")
+    render(PDFS / "plate-with-holes.pdf", 150).save(OUT / "plate-screen-dpi.jpg", quality=90, dpi=(72, 72))
     with tempfile.TemporaryDirectory() as tmp:
         from make_test_pdfs import print_pdf
         drawings = ROOT / "tests" / "drawings"
