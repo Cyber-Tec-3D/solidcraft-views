@@ -1,0 +1,17 @@
+{
+  "entry": "drawing",
+  "description": "A sheet in a textbook's style, as such sheets come off the web: A4 at 89 dpi, JPEG, no resolution in the file, outlines and thin lines close in weight, a shaded pictorial with edges heavier than the outlines, a border, a title block, and a bracket at 1:2 in three views with its front view a hatched half section. The shaded picture's edges are not taken for the outline weight; the half section's inside edges (the bore's wall, the holes' sides) are taken as hidden lines on both sides of its centre line, so the bore and holes are cut and the boss is made round. True volume 205623.360; it is within 0.1%: the corner the R10 leader touches reads R8 (issue 12).",
+  "file": "drawings/scan/textbook-bracket.jpg",
+  "params": {
+    "scale": "1:2"
+  },
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 205623.36
+      }
+    },
+    "tolerance": 0.001
+  }
+}

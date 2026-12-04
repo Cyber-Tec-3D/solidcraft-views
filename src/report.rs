@@ -534,3 +534,19 @@ mod tests {
         assert_eq!(report(&d).skipped.get("3DFACE"), Some(&2));
     }
 }
+
+/// The half sections read, by the view each is.
+pub fn section_items(reply: &mut Value, layout: &crate::views::Layout, sections: &[crate::sections::HalfSection]) {
+    for s in sections {
+        let c = [(s.extent[0][0] + s.extent[1][0]) / 2.0, (s.extent[0][1] + s.extent[1][1]) / 2.0];
+        let view = layout.views.iter().find(|v| geom::contains_point(v.extent, c)).map_or("a", |v| v.role.name());
+        let halves = if s.upright { "left and right of" } else { "above and below" };
+        let message = format!(
+            "The {view} view is a half section: the edges inside the part it shows in its cut half ({}) are taken as hidden lines, {halves} its centre line.",
+            if s.edges == 1 { "1 edge".to_string() } else { format!("{} edges", s.edges) }
+        );
+        if let Some(items) = reply["items"].as_array_mut() {
+            items.push(json!({"severity": "info", "title": "Half section read", "subject": format!("{view} view"), "message": short(&message), "code": "half-section"}));
+        }
+    }
+}

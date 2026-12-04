@@ -24,6 +24,7 @@ mod pdf;
 mod photo;
 mod report;
 mod scan;
+mod sections;
 mod views;
 
 use craft::plugin::types::{FieldFailure, PluginError};
@@ -130,6 +131,11 @@ impl Guest for Importer {
                 info.rounded = step;
             }
         }
+        // Half sections: the cut half's inside edges made hidden lines on both sides.
+        let sections = sections::half_sections(&mut drawing, &layout);
+        if !sections.is_empty() {
+            layout = views::find(&drawing, setting);
+        }
         // Which view is which, as the form says, by the numbers the import report shows.
         let roles = options.get("views").and_then(Value::as_str).unwrap_or("").trim().to_string();
         if !roles.is_empty() {
@@ -182,6 +188,7 @@ impl Guest for Importer {
         if let Some(info) = &from_photo {
             report::photo_items(&mut reply, &file.name, info);
         }
+        report::section_items(&mut reply, &layout, &sections);
         report::choice_items(&mut reply, &file.name, &drawing, units.filter(|_| !is_dxf), chosen_units);
         Ok(reply.to_string())
     }
@@ -249,15 +256,24 @@ mod print_reports {
         let root = env!("CARGO_MANIFEST_DIR");
         let out = format!("{root}/target/designs");
         std::fs::create_dir_all(&out).unwrap();
-        for dir in ["tests/drawings", "tests/drawings/real", "tests/drawings/pdf", "tests/drawings/scan", "tests/drawings/photo"] {
-            let mut names: Vec<String> = std::fs::read_dir(format!("{root}/{dir}"))
+        // DRAWING=/path/to/file reports on that one file alone (read as a scan or photo by the
+        // folder it is in, else by its contents).
+        let only = std::env::var("DRAWING").ok();
+        let dirs: Vec<String> = match &only {
+            Some(path) => vec![std::path::Path::new(path).parent().unwrap().to_string_lossy().into_owned()],
+            None => ["tests/drawings", "tests/drawings/real", "tests/drawings/pdf", "tests/drawings/scan", "tests/drawings/photo"].iter().map(|d| format!("{root}/{d}")).collect(),
+        };
+        for full_dir in &dirs {
+            let dir = full_dir.as_str();
+            let mut names: Vec<String> = std::fs::read_dir(dir)
                 .unwrap()
                 .filter_map(|e| e.ok()?.file_name().into_string().ok())
                 .filter(|n| [".dxf", ".pdf", ".png", ".jpg"].iter().any(|x| n.ends_with(x)))
+                .filter(|n| only.as_ref().is_none_or(|p| p.ends_with(&format!("/{n}"))))
                 .collect();
             names.sort();
             for name in names {
-                let bytes = std::fs::read(format!("{root}/{dir}/{name}")).unwrap();
+                let bytes = std::fs::read(format!("{dir}/{name}")).unwrap();
                 let mut from_scan = None;
                 let mut from_photo = None;
                 // Thicknesses the import form would give, where the drawing does not say (a scan's
@@ -275,7 +291,7 @@ mod print_reports {
                     from_photo = Some(info);
                     (d, None)
                 } else if scan::is_image(&bytes) {
-                    let scale = if name.contains("block-with-pocket") { 2.0 } else { 1.0 };
+                    let scale = if name.contains("block-with-pocket") || name.contains("textbook") { 2.0 } else { 1.0 };
                     let (d, info) = scan::read(&bytes, scale, None).unwrap();
                     from_scan = Some(info);
                     (d, None)
@@ -290,6 +306,10 @@ mod print_reports {
                 if from_scan.is_some() || from_photo.is_some() {
                     let step = scan::step(0.5, drawing.precision);
                     scan::round_views(&mut drawing, &layout, step);
+                    layout = views::find(&drawing, None);
+                }
+                let sections = sections::half_sections(&mut drawing, &layout);
+                if !sections.is_empty() {
                     layout = views::find(&drawing, None);
                 }
                 layout.set_thickness(&drawing, given);
@@ -309,7 +329,8 @@ mod print_reports {
                 if let Some(info) = &from_photo {
                     report::photo_items(&mut r, &name, info);
                 }
-                println!("=== {dir}/{name}\n{}", r["summary"].as_str().unwrap());
+                report::section_items(&mut r, &layout, &sections);
+                println!("=== {}/{name}\n{}", dir.strip_prefix(&format!("{root}/")).unwrap_or(dir), r["summary"].as_str().unwrap());
                 for item in r["items"].as_array().unwrap() {
                     let s = |k: &str| item[k].as_str().unwrap_or("").to_string();
                     println!("  [{}] {}: {} - {}", s("severity"), s("title"), s("subject"), s("message"));

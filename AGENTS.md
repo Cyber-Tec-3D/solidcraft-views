@@ -34,7 +34,9 @@ cargo test --release print_reports -- --ignored --nocapture
 ```
 
 It prints each import report and writes each design to `target/designs/<name>.json`, which
-`solidcraft-cli eval target/designs/<name>.json` measures.
+`solidcraft-cli eval target/designs/<name>.json` measures. `DRAWING=/path/to/file` reports on
+that one file alone (one of yours that may not go in the repository, say); a scan's traced lines
+are written as JSON by `SCAN=<name or path> cargo test --release scan::debug::dump -- --ignored`.
 
 ## Rules
 
