@@ -437,6 +437,9 @@ pub fn scan_items(reply: &mut Value, file: &str, info: &crate::scan::Read) {
         }
     };
     let halved = if info.halved { ", halved to read it" } else { "" };
+    if info.fills > 0 {
+        add("info", "Shading set aside", format!("{} of solid ink (a shaded picture, a filled area) set aside: it is not lines.", if info.fills == 1 { "1 area".to_string() } else { format!("{} areas", info.fills) }), "scan-fills");
+    }
     if info.dpi_from_file {
         add("info", "Resolution", format!("{} x {} pixels at {} dpi, as the file says{halved}.", info.width, info.height, round(info.dpi)), "scan-dpi");
     } else if let Some(page) = info.page {

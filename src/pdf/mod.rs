@@ -1204,7 +1204,7 @@ fn join_dashes(entities: Vec<Entity>, fuzz: f64, only: Option<&str>) -> (Vec<Ent
             })
             .collect();
         spans.sort_by(|x, y| x.0.total_cmp(&y.0));
-        // Runs of dashes with gaps no longer than the longest dash.
+        // Runs of dashes with gaps no longer than their usual dash.
         let mut run: Vec<(f64, f64, usize)> = vec![spans[0]];
         let flush = |run: &mut Vec<(f64, f64, usize)>, joined: &mut Vec<Entity>, drop: &mut Vec<bool>| {
             if run.len() >= 2 {
@@ -1230,8 +1230,13 @@ fn join_dashes(entities: Vec<Entity>, fuzz: f64, only: Option<&str>) -> (Vec<Ent
         };
         for &s in &spans[1..] {
             let last = *run.last().unwrap();
-            let longest_dash = run.iter().map(|r| r.1 - r.0).fold(0.0, f64::max).max(s.1 - s.0);
-            if s.0 - last.1 <= longest_dash * 1.5 && s.0 > last.1 {
+            // Gaps no longer than half as much again as the run's usual dash (the middle one):
+            // not its longest, so a longer line in line with it (an extension line beside a
+            // view) does not bridge the space to the next view's dashes.
+            let mut lens: Vec<f64> = run.iter().map(|r| r.1 - r.0).chain(std::iter::once(s.1 - s.0)).collect();
+            lens.sort_by(f64::total_cmp);
+            let usual = lens[(lens.len() - 1) / 2];
+            if s.0 - last.1 <= usual * 1.5 && s.0 > last.1 {
                 run.push(s);
             } else {
                 flush(&mut run, &mut joined, &mut drop);

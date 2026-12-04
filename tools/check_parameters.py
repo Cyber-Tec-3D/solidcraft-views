@@ -98,10 +98,9 @@ def main():
         # scanned have no chamfers). Any short slanted edge fails.
         known = set()
         import zipfile
-        # Scans not read right yet, left out until they are: busy-sheet.png (clutter taken for a
-        # view; issue #1) and gasket-plate.png (its round corners broken up where dimensions
-        # touch them; issue #12).
-        known_failures = {"scan-busy-sheet", "scan-gasket-plate"}
+        # Scans not read right yet, left out until they are: gasket-plate.png (its round corners
+        # broken up where dimensions touch them; issue #12).
+        known_failures = {"scan-gasket-plate"}
         for sc in sorted(p for p in Path(out).glob("scan-*.sc") if p.stem not in known_failures):
             doc = json.loads(zipfile.ZipFile(sc).read("document.json"))
             slanted = []
