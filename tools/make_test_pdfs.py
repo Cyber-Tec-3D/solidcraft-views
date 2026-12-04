@@ -52,8 +52,9 @@ def linetype(doc, e):
 
 
 class Printer:
-    def __init__(self, c, scale, origin, broken_dashes=False):
+    def __init__(self, c, scale, origin, broken_dashes=False, one_weight=None):
         self.c, self.k, self.origin, self.broken = c, PT / scale, origin, broken_dashes
+        self.one_weight = one_weight
 
     def p(self, x, y):
         return (x - self.origin[0]) * self.k + 20 * PT, (y - self.origin[1]) * self.k + 20 * PT
@@ -61,7 +62,8 @@ class Printer:
     def style(self, kind):
         # ISO 128 line weights: visible outlines thick (0.5 mm), everything else thin (0.25 mm):
         # hidden and centre lines, and dimensions ("THIN").
-        self.c.setLineWidth((0.5 if kind == "CONTINUOUS" else 0.25) * PT)
+        # Or every line one weight (mm), as many hand drawings and some CAD prints come.
+        self.c.setLineWidth((self.one_weight or (0.5 if kind == "CONTINUOUS" else 0.25)) * PT)
         self.c.setDash(DASHES[kind] if kind in DASHES and not self.broken else [])
 
     def line(self, a, b, kind):
@@ -135,14 +137,14 @@ class Printer:
                 self.entity(doc, v, None if t == "INSERT" else "THIN")
 
 
-def print_pdf(dxf, pdf, scale=1.0, notes=(), broken_dashes=False, rotate=False):
+def print_pdf(dxf, pdf, scale=1.0, notes=(), broken_dashes=False, rotate=False, one_weight=None):
     doc = ezdxf.readfile(dxf)
     msp = doc.modelspace()
     # The drawing's lower-left corner on the paper's.
     box = bbox.extents(msp)
     origin = (box.extmin.x, box.extmin.y)
     c = canvas.Canvas(str(pdf), pagesize=landscape(A3))
-    printer = Printer(c, scale, origin, broken_dashes)
+    printer = Printer(c, scale, origin, broken_dashes, one_weight)
     for e in msp:
         printer.entity(doc, e)
     for i, note in enumerate(notes):

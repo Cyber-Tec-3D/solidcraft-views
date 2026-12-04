@@ -97,7 +97,16 @@ pub fn read(bytes: &[u8], scale: f64, dpi: Option<f64>) -> Result<(Drawing, Read
     // ISO 128: visible outlines thick, everything else (dimensions, text, hidden and centre lines)
     // thin. When the drawing has two weights, thin lines are marked to set aside after their
     // dashes are joined.
-    let weights = two_weights(&widths);
+    // Strokes along the image's edge are cut in half there (a border running off the page):
+    // left out when looking for the weights.
+    let on_edge = |c: &Chain| c.points.iter().filter(|&&(x, y)| x < 3 || y < 3 || x + 3 >= w || y + 3 >= h).count() * 2 > c.points.len();
+    let inside: Vec<(f64, usize)> = chains.iter().zip(&widths).filter(|(c, _)| !on_edge(c)).map(|(_, &wd)| wd).collect();
+    let weights = two_weights(&inside);
+    if std::env::var("WEIGHTS").is_ok() {
+        let mut lh: std::collections::BTreeMap<i64, usize> = Default::default();
+        for wd in inside.iter().filter(|w| w.1 >= 20) { *lh.entry((wd.0 * 4.0).round() as i64).or_insert(0) += wd.1; }
+        eprintln!("WEIGHTS {weights:?} {lh:?}");
+    }
     // A thick outline that runs on into a thin line without a break (an extension line leaving
     // a fillet along its tangent) is traced as one chain: split it where the width changes, so
     // the outline's part is not taken as thin with the rest.
@@ -137,13 +146,22 @@ pub fn read(bytes: &[u8], scale: f64, dpi: Option<f64>) -> Result<(Drawing, Read
     // Each entity's stroke is longer than an arrowhead (3 mm): a curve fitted as short pieces,
     // which are not arrowheads however short each is.
     let mut from_long: Vec<bool> = Vec::new();
+    // In a drawing of one weight, a short stroke far wider at its widest than the lines (a
+    // filled arrowhead) is an arrowhead.
+    let mut arrow: Vec<bool> = Vec::new();
     for (chain, &(width, _)) in chains.iter().zip(&widths) {
         let pts: Vec<Point> = chain.points.iter().map(|&(x, y)| [x as f64 * pt_per_px, (h - 1 - y) as f64 * pt_per_px]).collect();
         let long = pts.windows(2).map(|p| dist(p[0], p[1])).sum::<f64>() >= 3.0 / pdf::MM_PER_PT;
+        let is_arrow = weights.is_none() && !long && {
+            let mut d = stroke_widths(&chain.points, &grey, w, h, black, white);
+            d.sort_by(f64::total_cmp);
+            d.get(d.len() * 85 / 100).is_some_and(|&peak| peak >= 1.8 * thick_px)
+        };
         for e in fit(&pts, chain.closed, pt_per_px, 2.5 * thick_px * pt_per_px) {
             out.push(e);
             entity_width.push(width);
             from_long.push(long);
+            arrow.push(is_arrow);
         }
     }
     let centring = (grey, w, h, black, white);
@@ -156,17 +174,25 @@ pub fn read(bytes: &[u8], scale: f64, dpi: Option<f64>) -> Result<(Drawing, Read
     }
     if weights.is_some() {
         arrowheads_with_leaders(&mut out, &from_long, 3.0 / pdf::MM_PER_PT, 6.0 * pt_per_px);
+    } else {
+        dimensions_from_arrowheads(&mut out, &arrow, 6.0 * pt_per_px);
     }
     let tilt = straighten(&mut out);
     square_corners(&mut out, 4.0 * pt_per_px, false);
     square_up(&mut out, 1.5 * pt_per_px);
     join_straight(&mut out, 1.5 * pt_per_px);
+    if weights.is_none() {
+        centre_lines_across(&mut out, 6.0 * pt_per_px);
+    }
     centre_lines(&mut out, &centring.0, centring.1, centring.2, centring.3, centring.4, pt_per_px, 1.5 * pt_per_px);
     drop(centring);
     merge_arcs(&mut out, 2.0 * pt_per_px);
     complete_circles(&mut out, 1.5 * pt_per_px);
     circles_from_polygons(&mut out, 1.5 * pt_per_px, pt_per_px);
     fillets_from_bends(&mut out, 4.0 / pdf::MM_PER_PT, 1.5 * pt_per_px);
+    if weights.is_none() {
+        leaders_to_circles(&mut out, 6.0 * pt_per_px);
+    }
     if weights.is_some() {
         leader_stubs_on_circles(&mut out, 3.0 / pdf::MM_PER_PT, 4.0 * pt_per_px);
     }
@@ -184,6 +210,11 @@ pub fn read(bytes: &[u8], scale: f64, dpi: Option<f64>) -> Result<(Drawing, Read
     // With two weights, hidden lines are thin (ISO 128): only thin pieces can be dashes, so a
     // thick letter stroke is never one.
     let (mut entities, scale, _, _) = pdf::assemble(out, &[], 0, fuzz, Some(scale), weights.map(|_| THIN));
+    // In one weight, lettering is thick too: after dashes are joined (a dash is a short open
+    // stroke as well).
+    if weights.is_none() {
+        lettering(&mut entities, 5.0 * scale, fuzz * pdf::MM_PER_PT * scale);
+    }
     // Thin dashes joined into hidden and centre lines are part of the views; thin solid lines are
     // dimensions, leaders and text.
     for e in entities.iter_mut().filter(|e| e.layer == THIN) {
@@ -763,7 +794,7 @@ fn leader_stubs_on_circles(entities: &mut [Entity], short: f64, tol: f64) {
 /// pieces (where a leader's arrowhead touches it, or extension lines running on from the edges
 /// meet it near its ends): they become the arc tangent to both edges through the pieces' points,
 /// and the edges reach its ends. Thick scraps shorter than `short` / 4 that touch nothing go, and
-/// then thick scraps shorter than `short` / 2 left hanging by one end, or shorter than `short`
+/// then thick scraps shorter than `short` / 2 left hanging by one end by such a fillet, or shorter than `short`
 /// from a point along a fillet just made to nothing (the stub of an arrowhead on the fillet). `short`: the longest a piece may be; `tol`: how near ends meet.
 fn fillets_from_bends(entities: &mut Vec<Entity>, short: f64, tol: f64) {
     let thick = |e: &Entity| e.layer == "0" && e.style == Style::Solid;
@@ -891,15 +922,25 @@ fn fillets_from_bends(entities: &mut Vec<Entity>, short: f64, tol: f64) {
             if dist(*a, from) < 1e-9 { *a = to } else if dist(*b, from) < 1e-9 { *b = to }
         }
     }
-    // Scraps: short thick lines touching nothing at either end.
+    // Scraps: short thick lines touching nothing at either end. Not a dash (in a drawing of one
+    // weight, its hidden lines' dashes are thick): one with another short line in line with it a
+    // gap of up to three times its length away.
     let ends: Vec<Point> = entities.iter().enumerate().filter(|(i, e)| !drop[*i] && thick(e)).flat_map(|(_, e)| geom_ends(&e.shape)).collect();
+    let dash = |i: usize, a: Point, b: Point| {
+        let l = dist(a, b).max(1e-9);
+        let dir = [(b[0] - a[0]) / l, (b[1] - a[1]) / l];
+        let off = |t: Point| ((t[0] - a[0]) * dir[1] - (t[1] - a[1]) * dir[0]).abs();
+        shorts.iter().any(|&k| {
+            k != i && line(&entities[k]).is_some_and(|(p, q)| off(p) < tol && off(q) < tol && [p, q].iter().any(|t| dist(*t, a).min(dist(*t, b)) <= 3.0 * l))
+        })
+    };
     for i in 0..entities.len() {
         if drop[i] || !thick(&entities[i]) {
             continue;
         }
         if let Some((a, b)) = line(&entities[i]) {
             let alone = |p: Point| ends.iter().filter(|q| dist(**q, p) < tol).count() <= 1;
-            if dist(a, b) < short / 4.0 && alone(a) && alone(b) {
+            if dist(a, b) < short / 4.0 && alone(a) && alone(b) && !dash(i, a, b) {
                 drop[i] = true;
             }
         }
@@ -922,7 +963,12 @@ fn fillets_from_bends(entities: &mut Vec<Entity>, short: f64, tol: f64) {
                     })
                 };
                 let len = dist(a, b);
-                let hanging = len < short / 2.0 && (alone(a) || alone(b)) && !arcs.is_empty();
+                // Near a fillet just made: a dash elsewhere also hangs by one end.
+                let by_fillet = arcs.iter().any(|e| match e.shape {
+                    Shape::Arc { centre, radius, .. } => [a, b].iter().any(|&p| (dist(p, centre) - radius).abs() < short),
+                    _ => false,
+                });
+                let hanging = len < short / 2.0 && (alone(a) || alone(b)) && by_fillet;
                 let stub = len < short && ((on_fillet(a) && alone(b)) || (on_fillet(b) && alone(a)));
                 if hanging || stub {
                     drop[i] = true;
@@ -1153,7 +1199,7 @@ fn two_weights(widths: &[(f64, usize)]) -> Option<f64> {
 }
 
 /// The width splitting `widths` (width, length) into thin and thick, when the thick are at least
-/// 1.4 times the thin.
+/// 1.4 times the thin and the thin are at least 8% of the length.
 fn otsu_split(long: &[(f64, f64)]) -> Option<f64> {
     if long.len() < 4 {
         return None;
@@ -1177,7 +1223,10 @@ fn otsu_split(long: &[(f64, f64)]) -> Option<f64> {
         }
     }
     let (_, split, thin, thick) = best?;
-    (thick >= thin * 1.4).then_some(split)
+    // And the thin lines a real share of the drawing (dimensions, centre lines, hidden lines):
+    // in a drawing of one weight, its lettering alone is a few in a hundred.
+    let thin_share = long.iter().filter(|w| w.0 < split).map(|w| w.1).sum::<f64>() / total;
+    (thick >= thin * 1.4 && thin_share >= 0.08).then_some(split)
 }
 
 /// Zhang and Suen's thinning: peels ink from its edges until each stroke is one pixel wide.
@@ -2070,6 +2119,393 @@ fn arrowheads_with_leaders(entities: &mut [Entity], from_long: &[bool], short: f
     }
 }
 
+/// In a drawing of one weight, its dimensions told from its outlines by their arrowheads or ticks
+/// (as the PDF reader does from filled triangles): the arrowheads (`arrow`, by entity) and ticks
+/// with the lines meeting them, the lines running
+/// on from them (dimension lines and leaders, within 25 degrees of the arrowhead's spine, an end
+/// within `tol` of it, and lines running on in line from those), and the extension lines they end
+/// on (square to a dimension line whose end lies on them, with an end free: an outline's edges
+/// meet others at both ends) all go thin, to be set aside as annotation.
+fn dimensions_from_arrowheads(entities: &mut [Entity], arrow: &[bool], tol: f64) {
+    let line_of = |e: &Entity| match e.shape {
+        Shape::Line { a, b } => Some((a, b)),
+        _ => None,
+    };
+    let angle = |a: Point, b: Point, p: Point, q: Point| {
+        let (u, v) = ([b[0] - a[0], b[1] - a[1]], [q[0] - p[0], q[1] - p[1]]);
+        let (lu, lv) = (u[0].hypot(u[1]), v[0].hypot(v[1]));
+        if lu == 0.0 || lv == 0.0 {
+            return 90.0;
+        }
+        ((u[0] * v[1] - u[1] * v[0]) / (lu * lv)).abs().min(1.0).asin().to_degrees()
+    };
+    let mut dims: Vec<usize> = Vec::new();
+    for (i, e) in entities.iter_mut().enumerate() {
+        if arrow.get(i).copied().unwrap_or(false) {
+            e.layer = THIN.into();
+        }
+    }
+    // Whatever ends it (arrowheads, ticks thinning has pruned to stubs, dots), a dimension line
+    // ends square on an extension line that runs on past it a little (1 to 5 mm) to a free end:
+    // a T where the crossing line stops short, which an outline's edges seldom make.
+    let all_ends: Vec<Point> = entities.iter().filter(|e| e.layer == "0").flat_map(|e| geom_ends(&e.shape)).collect();
+    let free_end = |p: Point| all_ends.iter().filter(|q| dist(**q, p) < tol).count() <= 1;
+    let square = |a: Point, b: Point| (a[0] - b[0]).abs() < 0.05 * dist(a, b) || (a[1] - b[1]).abs() < 0.05 * dist(a, b);
+    let near_seg = |p: Point, a: Point, b: Point| {
+        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+        let l2 = dx * dx + dy * dy;
+        let t = if l2 > 0.0 { (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2).clamp(0.0, 1.0) } else { 0.0 };
+        dist(p, [a[0] + dx * t, a[1] + dy * t])
+    };
+    let (over_lo, over_hi) = (1.0 / pdf::MM_PER_PT, 5.0 / pdf::MM_PER_PT);
+    let mut ticked: Vec<usize> = Vec::new(); // everything found: dimension and extension lines
+    let mut found: Vec<usize> = Vec::new(); // the dimension lines
+    for d in 0..entities.len() {
+        if entities[d].layer != "0" {
+            continue;
+        }
+        let Some((a, b)) = line_of(&entities[d]) else { continue };
+        if !square(a, b) || dist(a, b) < 3.0 / pdf::MM_PER_PT {
+            continue;
+        }
+        for j in [a, b] {
+            // A dimension line ends at its extension line; an outline's edge split where a line
+            // crosses it carries on past the joint, in line.
+            let l = dist(a, b);
+            let dir = [(b[0] - a[0]) / l, (b[1] - a[1]) / l];
+            let carries_on = (0..entities.len()).any(|k| {
+                k != d && entities[k].layer == "0" && line_of(&entities[k]).is_some_and(|(p, q)| {
+                    let off = |t: Point| ((t[0] - a[0]) * dir[1] - (t[1] - a[1]) * dir[0]).abs();
+                    off(p) < tol && off(q) < tol && (dist(p, j) < tol || dist(q, j) < tol) && dist(p, q) > tol
+                })
+            });
+            if carries_on {
+                continue;
+            }
+            // Lines square to it through the end (or ending there), one running on to a free end
+            // 1 to 5 mm away.
+            let crossing: Vec<usize> = (0..entities.len())
+                .filter(|&k| k != d && entities[k].layer == "0")
+                // (Within 15 degrees: thinning tilts a short overshoot a few degrees.)
+                .filter(|&k| line_of(&entities[k]).is_some_and(|(p, q)| angle(a, b, p, q) > 75.0 && near_seg(j, p, q) < tol))
+                .collect();
+            // Not a dashed line (a centre line runs past an outline just so, and a hidden line's
+            // dash from an edge): no dash (0.6 to 15 mm, as thinning leaves a 1 mm dash, with an
+            // end free: an extension line is often in line with an outline's edge, joined at both
+            // ends, and a tick leaves scraps under half a millimetre) in line with any of them a
+            // short gap beyond an end.
+            let dashed = crossing.iter().any(|&k| {
+                let (p, q) = line_of(&entities[k]).unwrap();
+                let l = dist(p, q).max(1e-9);
+                let dir = [(q[0] - p[0]) / l, (q[1] - p[1]) / l];
+                let off = |t: Point| ((t[0] - p[0]) * dir[1] - (t[1] - p[1]) * dir[0]).abs();
+                let along = |t: Point| (t[0] - p[0]) * dir[0] + (t[1] - p[1]) * dir[1];
+                // (The crossing lines are left out: an extension line is in two where the
+                // dimension line meets it.)
+                (0..entities.len()).any(|m| {
+                    !crossing.contains(&m) && entities[m].layer == "0" && line_of(&entities[m]).is_some_and(|(u, v)| {
+                        if off(u) > tol || off(v) > tol || !(0.6 / pdf::MM_PER_PT..=15.0 / pdf::MM_PER_PT).contains(&dist(u, v)) || !(free_end(u) || free_end(v)) {
+                            return false;
+                        }
+                        let (su, sv) = (along(u), along(v));
+                        let gap = (su.min(sv) - l).max(-su.max(sv));
+                        (0.3 / pdf::MM_PER_PT..=4.0 / pdf::MM_PER_PT).contains(&gap)
+                    })
+                })
+            });
+            let overshoot = !dashed && crossing.iter().any(|&k| {
+                let (p, q) = line_of(&entities[k]).unwrap();
+                [p, q].iter().any(|&t| free_end(t) && (over_lo..=over_hi).contains(&dist(t, j)))
+            });
+            if overshoot {
+                found.push(d);
+                ticked.extend(crossing);
+            }
+        }
+    }
+    found.sort_unstable();
+    found.dedup();
+    ticked.extend(found.iter().copied());
+    ticked.sort_unstable();
+    ticked.dedup();
+    for &i in &ticked {
+        entities[i].layer = THIN.into();
+    }
+    // Dimension lines running on from an arrowhead or from those found, then from those, in line.
+    // (Not from extension lines: one in line with an outline's edge would run on into it.)
+    let mut from: Vec<usize> = (0..entities.len()).filter(|&i| arrow.get(i).copied().unwrap_or(false)).chain(found.iter().copied()).collect();
+    dims.extend(found.iter().copied());
+    for _ in 0..3 {
+        let mut next = Vec::new();
+        for i in 0..entities.len() {
+            if entities[i].layer != "0" {
+                continue;
+            }
+            let Some((a, b)) = line_of(&entities[i]) else { continue };
+            let runs_on = from.iter().any(|&k| {
+                let Some((p, q)) = line_of(&entities[k]) else { return false };
+                [p, q].iter().any(|t| dist(*t, a) < tol || dist(*t, b) < tol) && angle(a, b, p, q) < 25.0
+            });
+            if runs_on {
+                next.push(i);
+            }
+        }
+        if next.is_empty() {
+            break;
+        }
+        for &i in &next {
+            entities[i].layer = THIN.into();
+        }
+        dims.extend(next.iter().copied());
+        from = next;
+    }
+    // Extension lines: square to a dimension line ending on them, with an end free.
+    let solid_ends: Vec<Point> = entities.iter().filter(|e| e.layer == "0").flat_map(|e| geom_ends(&e.shape)).collect();
+    let near = |p: Point, a: Point, b: Point| {
+        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+        let l2 = dx * dx + dy * dy;
+        let t = if l2 > 0.0 { (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2).clamp(0.0, 1.0) } else { 0.0 };
+        dist(p, [a[0] + dx * t, a[1] + dy * t])
+    };
+    let mut extension = Vec::new();
+    for i in 0..entities.len() {
+        if entities[i].layer != "0" {
+            continue;
+        }
+        let Some((a, b)) = line_of(&entities[i]) else { continue };
+        let free = |p: Point| solid_ends.iter().filter(|q| dist(**q, p) < tol).count() <= 1;
+        if !(free(a) || free(b)) {
+            continue;
+        }
+        let meets = dims.iter().any(|&k| {
+            let Some((p, q)) = line_of(&entities[k]) else { return false };
+            angle(a, b, p, q) > 85.0 && (near(p, a, b) < tol || near(q, a, b) < tol)
+        });
+        if meets {
+            extension.push(i);
+        }
+    }
+    for i in extension {
+        entities[i].layer = THIN.into();
+    }
+}
+
+/// In a drawing of one weight, centre lines drawn across a view in a dash or two (a hole's, side
+/// on): a level or upright line with both ends free (within `tol`: an outline's edges meet others
+/// at their ends), crossing a line square to it and running 1 to 5 mm past it, is a centre line.
+/// (In two weights it is thin, and set aside.) After lines broken where they cross are joined.
+fn centre_lines_across(entities: &mut [Entity], tol: f64) {
+    let line_of = |e: &Entity| match e.shape {
+        Shape::Line { a, b } => Some((a, b)),
+        _ => None,
+    };
+    let angle = |a: Point, b: Point, p: Point, q: Point| {
+        let (u, v) = ([b[0] - a[0], b[1] - a[1]], [q[0] - p[0], q[1] - p[1]]);
+        let (lu, lv) = (u[0].hypot(u[1]), v[0].hypot(v[1]));
+        if lu == 0.0 || lv == 0.0 {
+            return 90.0;
+        }
+        ((u[0] * v[1] - u[1] * v[0]) / (lu * lv)).abs().min(1.0).asin().to_degrees()
+    };
+    let square = |a: Point, b: Point| (a[0] - b[0]).abs() < 0.05 * dist(a, b) || (a[1] - b[1]).abs() < 0.05 * dist(a, b);
+    let all_ends: Vec<Point> = entities.iter().filter(|e| e.layer == "0").flat_map(|e| geom_ends(&e.shape)).collect();
+    let free_end = |p: Point| all_ends.iter().filter(|q| dist(**q, p) < tol).count() <= 1;
+    let mut centre = Vec::new();
+    for i in 0..entities.len() {
+        if entities[i].layer != "0" || entities[i].style != Style::Solid {
+            continue;
+        }
+        let Some((a, b)) = line_of(&entities[i]) else { continue };
+        let l = dist(a, b);
+        if !square(a, b) || l < 2.0 / pdf::MM_PER_PT || !free_end(a) || !free_end(b) {
+            continue;
+        }
+        let dir = [(b[0] - a[0]) / l, (b[1] - a[1]) / l];
+        // Where it crosses others square to it, along it from a.
+        let mut at: Vec<f64> = Vec::new();
+        for k in 0..entities.len() {
+            if k == i || entities[k].layer != "0" {
+                continue;
+            }
+            let Some((p, q)) = line_of(&entities[k]) else { continue };
+            if angle(a, b, p, q) < 80.0 {
+                continue;
+            }
+            let side = |t: Point| (t[0] - a[0]) * dir[1] - (t[1] - a[1]) * dir[0];
+            let (sp, sq) = (side(p), side(q));
+            if sp * sq >= 0.0 {
+                continue;
+            }
+            let x = [p[0] + (q[0] - p[0]) * sp / (sp - sq), p[1] + (q[1] - p[1]) * sp / (sp - sq)];
+            let t = (x[0] - a[0]) * dir[0] + (x[1] - a[1]) * dir[1];
+            if t > 0.0 && t < l {
+                at.push(t);
+            }
+        }
+        if at.is_empty() {
+            continue;
+        }
+        let (first, last) = (at.iter().cloned().fold(f64::MAX, f64::min), at.iter().cloned().fold(f64::MIN, f64::max));
+        let over = (1.0 / pdf::MM_PER_PT)..=(5.0 / pdf::MM_PER_PT);
+        if over.contains(&first) || over.contains(&(l - last)) {
+            centre.push(i);
+        }
+    }
+    for i in centre {
+        entities[i].style = Style::Centre;
+    }
+}
+
+/// In a drawing of one weight, leaders to circles and arcs (a hole's note, "2X Ø8 THRU", a
+/// fillet's radius): a slanted line at least 3 mm long whose tip lies on a circle or along an arc,
+/// pointing at its centre (an outline's edges never
+/// end on a hole; its centre marks are level and upright), goes thin, to be set aside as annotation,
+/// and so do the pieces in line with it beyond (lettering crossing a leader breaks it). The
+/// arrowhead on its tip merges with the circle, so it is not found as one. Ends within `tol` meet.
+fn leaders_to_circles(entities: &mut [Entity], tol: f64) {
+    // Circles, and arcs (a fillet's radius leader); a tip on an arc must be along it.
+    let circles: Vec<(Point, f64, Option<(f64, f64)>)> = entities.iter().filter(|e| e.layer == "0").filter_map(|e| match e.shape {
+        Shape::Circle { centre, radius } => Some((centre, radius, None)),
+        Shape::Arc { centre, radius, start, end } => Some((centre, radius, Some((start, end)))),
+        _ => None,
+    }).collect();
+    if circles.is_empty() {
+        return;
+    }
+    let slanted = |a: Point, b: Point| (10.0..=80.0).contains(&(b[1] - a[1]).atan2(b[0] - a[0]).to_degrees().rem_euclid(90.0));
+    let mut leaders: Vec<(usize, Point, Point)> = Vec::new();
+    for (i, e) in entities.iter().enumerate() {
+        let Shape::Line { a, b } = e.shape else { continue };
+        if e.layer != "0" || e.style != Style::Solid || dist(a, b) < 3.0 / pdf::MM_PER_PT || !slanted(a, b) {
+            continue;
+        }
+        let l = dist(a, b);
+        let dir = [(b[0] - a[0]) / l, (b[1] - a[1]) / l];
+        let points_at = |tip: Point, (c, r, span): (Point, f64, Option<(f64, f64)>)| {
+            let off = ((c[0] - a[0]) * dir[1] - (c[1] - a[1]) * dir[0]).abs();
+            let along = span.is_none_or(|(start, end)| {
+                let t = (tip[1] - c[1]).atan2(tip[0] - c[0]).to_degrees().rem_euclid(360.0);
+                (t - start).rem_euclid(360.0) <= (end - start).rem_euclid(360.0) + 10.0
+            });
+            (dist(tip, c) - r).abs() < 2.0 * tol && off < 0.25 * r + tol && along
+        };
+        if [a, b].iter().any(|&tip| circles.iter().any(|&c| points_at(tip, c))) {
+            leaders.push((i, a, b));
+        }
+    }
+    // Pieces in line with a leader, ending within 5 mm of it.
+    let mut k = 0;
+    while k < leaders.len() {
+        let (_, a, b) = leaders[k];
+        let l = dist(a, b);
+        let dir = [(b[0] - a[0]) / l, (b[1] - a[1]) / l];
+        let off = |t: Point| ((t[0] - a[0]) * dir[1] - (t[1] - a[1]) * dir[0]).abs();
+        for (i, e) in entities.iter().enumerate() {
+            // A line, or a shallow arc (a stretch bent where something crossed it), with both
+            // ends on the leader's line.
+            let (p, q) = match e.shape {
+                Shape::Line { a, b } => (a, b),
+                Shape::Arc { .. } => {
+                    let g = geom_ends(&e.shape);
+                    (g[0], g[1])
+                }
+                _ => continue,
+            };
+            if e.layer != "0" || leaders.iter().any(|x| x.0 == i) || off(p) > tol || off(q) > tol {
+                continue;
+            }
+            let gap = [p, q].iter().flat_map(|t| [dist(*t, a), dist(*t, b)]).fold(f64::MAX, f64::min);
+            if gap < 5.0 / pdf::MM_PER_PT {
+                leaders.push((i, p, q));
+            }
+        }
+        k += 1;
+    }
+    for (i, _, _) in leaders {
+        entities[i].layer = THIN.into();
+    }
+}
+
+/// In a drawing of one weight, lettering (thick, as the lines are): a cluster of strokes that
+/// meet (within `tol`), all within `small` (5 mm on the paper), is a letter or a word, set aside as text, when it has a
+/// stroke end free (a pocket or slot that small is a closed loop) or lies inside no bigger cluster
+/// but the border (a closed digit, a 0 or an 8, beside a dimension, not inside a view).
+fn lettering(entities: &mut [Entity], small: f64, tol: f64) {
+    let idx: Vec<usize> = (0..entities.len()).filter(|&i| entities[i].layer == "0" && entities[i].style == Style::Solid).collect();
+    if idx.is_empty() {
+        return;
+    }
+    let segs: Vec<Vec<crate::geom::Segment>> = idx.iter().map(|&i| crate::geom::segments(&entities[i].shape)).collect();
+    let ext: Vec<Option<crate::geom::Extent>> = segs.iter().map(|s| crate::geom::extent_of(s)).collect();
+    // Clusters: entities whose segments come within tol (on a grid of tol-sized cells).
+    let mut parent: Vec<usize> = (0..idx.len()).collect();
+    fn root(p: &mut Vec<usize>, mut x: usize) -> usize {
+        while p[x] != x {
+            p[x] = p[p[x]];
+            x = p[x];
+        }
+        x
+    }
+    let cell = 4.0 * tol;
+    let mut grid: HashMap<(i64, i64), Vec<usize>> = HashMap::default();
+    for (k, e) in ext.iter().enumerate() {
+        let Some(e) = e else { continue };
+        for gx in ((e[0][0] - tol) / cell).floor() as i64..=((e[1][0] + tol) / cell).floor() as i64 {
+            for gy in ((e[0][1] - tol) / cell).floor() as i64..=((e[1][1] + tol) / cell).floor() as i64 {
+                grid.entry((gx, gy)).or_default().push(k);
+            }
+        }
+    }
+    for members in grid.values() {
+        for (n, &k) in members.iter().enumerate() {
+            for &m in &members[n + 1..] {
+                if root(&mut parent, k) == root(&mut parent, m) {
+                    continue;
+                }
+                let near = segs[k].iter().any(|s| segs[m].iter().any(|t| crate::geom::distance(*s, *t) < tol));
+                if near {
+                    let (rk, rm) = (root(&mut parent, k), root(&mut parent, m));
+                    parent[rk] = rm;
+                }
+            }
+        }
+    }
+    let mut clusters: HashMap<usize, Vec<usize>> = HashMap::default();
+    for k in 0..idx.len() {
+        let r = root(&mut parent, k);
+        clusters.entry(r).or_default().push(k);
+    }
+    let boxes: Vec<(Vec<usize>, crate::geom::Extent)> = clusters
+        .into_values()
+        .filter_map(|ks| ks.iter().filter_map(|&k| ext[k]).reduce(crate::geom::union).map(|e| (ks, e)))
+        .collect();
+    let ends: Vec<Point> = idx.iter().flat_map(|&i| geom_ends(&entities[i].shape)).collect();
+    let free = |p: Point| ends.iter().filter(|q| dist(**q, p) < tol).count() <= 1;
+    // The border (the largest cluster) holds everything: inside it is not inside a view.
+    let largest = boxes.iter().map(|(_, o)| crate::geom::width(*o).max(crate::geom::height(*o))).fold(0.0, f64::max);
+    let mut text: Vec<usize> = Vec::new();
+    for (ks, e) in &boxes {
+        if crate::geom::width(*e).max(crate::geom::height(*e)) > small {
+            continue;
+        }
+        // A single circle is a hole, however small.
+        if ks.len() == 1 && matches!(entities[idx[ks[0]]].shape, Shape::Circle { .. }) {
+            continue;
+        }
+        let open = ks.iter().any(|&k| geom_ends(&entities[idx[k]].shape).into_iter().any(|p| free(p)));
+        let inside = boxes.iter().any(|(_, o)| {
+            let size = crate::geom::width(*o).max(crate::geom::height(*o));
+            size > small && size < 0.5 * largest && crate::geom::contains(*o, *e, 0.0)
+        });
+        if open || !inside {
+            text.extend(ks.iter().map(|&k| idx[k]));
+        }
+    }
+    for i in text {
+        entities[i].layer = "SCAN TEXT ANNOTATION".into();
+    }
+}
+
 /// Rejoins straight lines that thinning broke where others cross or meet them: two lines whose
 /// ends are within `gap` of each other, each in line with the other (within a couple of pixels),
 /// and running on in the same direction, become one. Thinning can shift the two halves of a line
@@ -2166,6 +2602,10 @@ mod tests {
         let w = many(&[(1.0, 300), (1.8, 2400), (2.2, 900), (2.6, 4000), (2.9, 900), (4.5, 600), (5.2, 150)]);
         let s = two_weights(&w).unwrap();
         assert!(s > 1.8 && s < 2.6, "{s}");
+        // One weight, 2.75, with a few strokes of lettering at 1.75 to 2.5 (5% of the length): no
+        // split.
+        let w = many(&[(1.75, 330), (2.0, 200), (2.25, 150), (2.5, 150), (2.75, 15850), (3.0, 1100)]);
+        assert_eq!(two_weights(&w), None);
     }
 
     #[test]

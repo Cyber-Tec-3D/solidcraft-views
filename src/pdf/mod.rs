@@ -1236,7 +1236,9 @@ fn join_dashes(entities: Vec<Entity>, fuzz: f64, only: Option<&str>) -> (Vec<Ent
             let mut lens: Vec<f64> = run.iter().map(|r| r.1 - r.0).chain(std::iter::once(s.1 - s.0)).collect();
             lens.sort_by(f64::total_cmp);
             let usual = lens[(lens.len() - 1) / 2];
-            if s.0 - last.1 <= usual * 1.5 && s.0 > last.1 {
+            // (And three times the fuzz: thinning a scan's thick dashes shortens each by about a
+            // line's width, and widens each gap as much.)
+            if s.0 - last.1 <= usual * 1.5 + 3.0 * fuzz && s.0 > last.1 {
                 run.push(s);
             } else {
                 flush(&mut run, &mut joined, &mut drop);
