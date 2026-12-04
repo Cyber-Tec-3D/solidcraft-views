@@ -19,17 +19,27 @@ edges and true widths, as a scanner gives. Variants:
                             images and screenshots come: it is worked out from the A3 page
   gasket-plate.png          200 dpi PNG of a plate drawn in one view, with round corners that
                             its dimensions' extension lines touch
+  textbook-bracket.jpg      a sheet in a textbook's style, as such sheets come off the web: A4
+                            at 89 dpi, JPEG, the resolution not in the file; a bracket at 1:2 in
+                            three views (third-angle), its front view a hatched half section, with
+                            a shaded pictorial whose edges are heavier than the outlines, outlines
+                            and thin lines close in weight (0.8 and 0.55 mm), a border with
+                            centring marks and a title block with the projection symbol. Drawn
+                            here with reportlab, not from a test PDF
 
 Run from the repository root after tools/make_test_pdfs.py:  python tools/make_test_scans.py
-(needs pdftoppm from poppler, and pip install pillow)
+(needs pdftoppm from poppler, and pip install pillow reportlab)
 """
 
+import math
 import random
 import subprocess
 import tempfile
 from pathlib import Path
 
 from PIL import Image, ImageFilter
+from reportlab.lib.pagesizes import A4
+from reportlab.pdfgen import canvas
 
 Image.MAX_IMAGE_PIXELS = None  # the pages are rendered big on purpose, then scaled down
 
@@ -87,6 +97,226 @@ def busy(img, seed=5):
     return img
 
 
+MM = 72 / 25.4
+THICK, THIN = 0.8, 0.55  # mm: close weights, as a textbook printed small comes out
+
+
+def textbook_pdf(path):
+    """A4 portrait sheet in a textbook's style, drawn at 1:2, third-angle: a bracket (base
+    140 x 80 x 16 with R10 corners, a 50 mm boss standing to 50, a 30 mm bore through, two 12 mm
+    holes 104 apart) in front (a half section, hatched), top and right views, with a shaded
+    pictorial, border with centring marks, a page number box and a title block with the
+    projection symbol. Outlines 0.8 mm, everything else 0.55 mm."""
+    c = canvas.Canvas(str(path), pagesize=A4)
+    c.setLineCap(0)
+    c.setLineJoin(0)
+
+    def w(mm, dash=None):
+        c.setLineWidth(mm * MM)
+        c.setDash([d * MM for d in dash] if dash else [])
+
+    def L(a, b, width=THICK, dash=None):
+        w(width, dash)
+        c.line(a[0] * MM, a[1] * MM, b[0] * MM, b[1] * MM)
+
+    def poly(pts, width=THICK, close=True, fill=None):
+        p = c.beginPath()
+        p.moveTo(pts[0][0] * MM, pts[0][1] * MM)
+        for q in pts[1:]:
+            p.lineTo(q[0] * MM, q[1] * MM)
+        if close:
+            p.close()
+        if fill is not None:
+            c.setFillGray(fill)
+        w(width)
+        c.drawPath(p, stroke=1 if width else 0, fill=1 if fill is not None else 0)
+        c.setFillGray(0)
+
+    def circ(ctr, r, width=THICK):
+        w(width)
+        c.circle(ctr[0] * MM, ctr[1] * MM, r * MM, stroke=1, fill=0)
+
+    def text(at, s, size=3.5, angle=0, anchor="middle"):
+        c.saveState()
+        c.translate(at[0] * MM, at[1] * MM)
+        c.rotate(angle)
+        c.setFont("Helvetica", size * MM)
+        tw = c.stringWidth(s, "Helvetica", size * MM)
+        x = {"middle": -tw / 2, "start": 0, "end": -tw}[anchor]
+        c.drawString(x, 0, s)
+        c.restoreState()
+
+    def arrow(tip, toward):
+        dx, dy = toward[0] - tip[0], toward[1] - tip[1]
+        n = math.hypot(dx, dy)
+        ux, uy = dx / n, dy / n
+        l, h = 3.0, 0.5
+        pts = [tip, (tip[0] + ux * l - uy * h, tip[1] + uy * l + ux * h), (tip[0] + ux * l + uy * h, tip[1] + uy * l - ux * h)]
+        poly(pts, width=0.1, fill=0)
+
+    def hdim(x0, x1, y_feature, y_line, label, y_feature1=None):
+        """A horizontal dimension between x0 and x1 (page mm), extension lines from the features."""
+        y_feature1 = y_feature if y_feature1 is None else y_feature1
+        s = 1 if y_line > y_feature else -1
+        L((x0, y_feature + s * 1.5), (x0, y_line + s * 2), THIN)
+        L((x1, y_feature1 + s * 1.5), (x1, y_line + s * 2), THIN)
+        L((x0, y_line), (x1, y_line), THIN)
+        arrow((x0, y_line), (x1, y_line))
+        arrow((x1, y_line), (x0, y_line))
+        text(((x0 + x1) / 2, y_line + 1.2), label)
+
+    def vdim(y0, y1, x_feature, x_line, label, x_feature1=None):
+        x_feature1 = x_feature if x_feature1 is None else x_feature1
+        s = 1 if x_line > x_feature else -1
+        L((x_feature + s * 1.5, y0), (x_line + s * 2, y0), THIN)
+        L((x_feature1 + s * 1.5, y1), (x_line + s * 2, y1), THIN)
+        L((x_line, y0), (x_line, y1), THIN)
+        arrow((x_line, y0), (x_line, y1))
+        arrow((x_line, y1), (x_line, y0))
+        text((x_line - 1.2, (y0 + y1) / 2), label, angle=90)
+
+    def leader(ctr, r, angle, label):
+        """A diameter or radius leader: a line from outside the circle through to its edge."""
+        a = math.radians(angle)
+        edge = (ctr[0] + r * math.cos(a), ctr[1] + r * math.sin(a))
+        far = (ctr[0] + (r + 12) * math.cos(a), ctr[1] + (r + 12) * math.sin(a))
+        L(far, edge, THIN)
+        arrow(edge, far)
+        text((far[0] + 1, far[1] + 0.8), label, anchor="start" if math.cos(a) >= 0 else "end")
+
+    CENTRE = [8, 1.5, 1.5, 1.5]
+    HIDDEN = [2.5, 1.2]
+    k = 0.5  # drawn at 1:2
+
+    # Border, centring marks, page number box, title block.
+    poly([(10, 10), (200, 10), (200, 287), (10, 287)], width=0.7)
+    for a, b in [((105, 0), (105, 10)), ((105, 287), (105, 297)), ((0, 148.5), (10, 148.5)), ((200, 148.5), (210, 148.5))]:
+        L(a, b, 0.7)
+    poly([(185, 277), (200, 277), (200, 287), (185, 287)], width=0.5)
+    text((192.5, 279.5), "12", size=5)
+    poly([(10, 277), (75, 277), (75, 287), (10, 287)], width=0.5)
+    poly([(50, 10), (200, 10), (200, 32), (50, 32)], width=0.7)
+    for x in (88, 150, 168):
+        L((x, 10), (x, 32), 0.5)
+    for y in (17.3, 24.6):
+        L((150, y), (180, y), 0.5)
+    text((119, 27), "Title", size=4)
+    for y, s in ((26.5, "Date"), (19.2, "Design"), (12, "Check")):
+        text((159, y), s, size=3.5)
+    text((184, 27), "Approve", size=3.5)
+    # Third-angle projection symbol: the end view (two circles) on the side of the cone's
+    # narrow end.
+    circ((60, 21), 5, 0.5)
+    circ((60, 21), 2.5, 0.5)
+    poly([(70, 18.5), (82, 16), (82, 26), (70, 23.5)], width=0.5)
+    L((68, 21), (84, 21), 0.3, CENTRE)
+
+    # Front view (x, z), a half section on the right of its centre line.
+    fx, fy = 72, 105
+
+    def F(x, z):
+        return (fx + x * k, fy + z * k)
+
+    outline = [(-70, 0), (70, 0), (70, 16), (25, 16), (25, 50), (-25, 50), (-25, 16), (-70, 16)]
+    poly([F(*p) for p in outline])
+    # Cut faces, hatched at 45 degrees 3 mm apart (on the paper).
+    for x0, x1, z0, z1 in [(15, 25, 16, 50), (15, 46, 0, 16), (58, 70, 0, 16)]:
+        a, b = F(x0, z0), F(x1, z1)
+        c.saveState()
+        p = c.beginPath()
+        p.rect(a[0] * MM, a[1] * MM, (b[0] - a[0]) * MM, (b[1] - a[1]) * MM)
+        c.clipPath(p, stroke=0, fill=0)
+        for t in range(-60, 60, 3):
+            L((a[0] + t, a[1]), (a[0] + t + 60, a[1] + 60), THIN * 0.8)
+        c.restoreState()
+    L(F(15, 0), F(15, 50))
+    L(F(46, 0), F(46, 16))
+    L(F(58, 0), F(58, 16))
+    L(F(0, -6), F(0, 56), THIN, CENTRE)
+    for x in (-52, 52):
+        L(F(x, -4), F(x, 20), THIN, CENTRE)
+    hdim(F(-70, 0)[0], F(70, 0)[0], F(0, 0)[1], F(0, 0)[1] - 14, "140")
+    hdim(F(-25, 0)[0], F(25, 0)[0], F(0, 50)[1], F(0, 50)[1] + 8, "Ø50")
+    hdim(F(46, 0)[0], F(58, 0)[0], F(0, 0)[1], F(0, 0)[1] - 7, "Ø12")
+    vdim(F(0, 0)[1], F(0, 16)[1], F(-70, 0)[0], F(-70, 0)[0] - 8, "16")
+    vdim(F(0, 0)[1], F(0, 50)[1], F(-70, 0)[0], F(-70, 0)[0] - 16, "50", x_feature1=F(-25, 0)[0])
+
+    # Top view (x, y), above the front view.
+    tx, ty = fx, 175
+
+    def T(x, y):
+        return (tx + x * k, ty + y * k)
+
+    r = 10
+    pts = []
+    for cx, cy, a0 in [(60, -30, -90), (60, 30, 0), (-60, 30, 90), (-60, -30, 180)]:
+        for i in range(0, 91, 5):
+            a = math.radians(a0 + i)
+            pts.append(T(cx + r * math.cos(a), cy + r * math.sin(a)))
+    poly(pts)
+    circ(T(0, 0), 25 * k)
+    circ(T(0, 0), 15 * k)
+    for x in (-52, 52):
+        circ(T(x, 0), 6 * k)
+        L(T(x - 10, 0), T(x + 10, 0), THIN, CENTRE)
+        L(T(x, -10), T(x, 10), THIN, CENTRE)
+    L(T(-34, 0), T(34, 0), THIN, CENTRE)
+    L(T(0, -34), T(0, 34), THIN, CENTRE)
+    vdim(T(0, -40)[1], T(0, 40)[1], T(70, 0)[0], T(70, 0)[0] + 8, "80")
+    hdim(T(-52, 0)[0], T(52, 0)[0], T(0, 40)[1], T(0, 40)[1] + 8, "104")
+    leader(T(0, 0), 15 * k, 135, "Ø30")
+    leader(T(60, 30), 10 * k, 45, "R10")
+
+    # Right view (y, z), to the right of the front view.
+    rx, ry = 160, fy
+
+    def R(y, z):
+        return (rx + y * k, ry + z * k)
+
+    poly([R(*p) for p in [(-40, 0), (40, 0), (40, 16), (25, 16), (25, 50), (-25, 50), (-25, 16), (-40, 16)]])
+    for y in (-15, 15):
+        L(R(y, 0), R(y, 50), THIN, HIDDEN)
+    for y in (-6, 6):
+        L(R(y, 0), R(y, 16), THIN, HIDDEN)
+    L(R(0, -6), R(0, 56), THIN, CENTRE)
+    hdim(R(-40, 0)[0], R(40, 0)[0], R(0, 0)[1], R(0, 0)[1] - 14, "80")
+
+    # A shaded pictorial (isometric) at the top right: faces filled grey, edges heavy.
+    ox, oy, s = 150, 235, 0.32
+
+    def I(x, y, z):
+        return (ox + (x - y) * math.cos(math.radians(30)) * s, oy + ((x + y) * math.sin(math.radians(30)) + z) * s)
+
+    top = [I(-70, -40, 16), I(70, -40, 16), I(70, 40, 16), I(-70, 40, 16)]
+    poly([I(-70, -40, 0), I(70, -40, 0), I(70, -40, 16), I(-70, -40, 16)], width=1.0, fill=0.45)
+    poly([I(-70, -40, 0), I(-70, 40, 0), I(-70, 40, 16), I(-70, -40, 16)], width=1.0, fill=0.25)
+    poly(top, width=1.0, fill=0.8)
+    # The boss: strips shaded across the cylinder, then its top.
+    n = 24
+    for i in range(n):
+        a0 = math.radians(135 + 180 * i / n)
+        a1 = math.radians(135 + 180 * (i + 1) / n)
+        g = 0.2 + 0.6 * abs(math.cos(math.radians(180 * (i + 0.5) / n - 60)))
+        q = [I(25 * math.cos(a0), 25 * math.sin(a0), 16), I(25 * math.cos(a1), 25 * math.sin(a1), 16),
+             I(25 * math.cos(a1), 25 * math.sin(a1), 50), I(25 * math.cos(a0), 25 * math.sin(a0), 50)]
+        poly(q, width=0, fill=g)
+    rim = [I(25 * math.cos(math.radians(a)), 25 * math.sin(math.radians(a)), 50) for a in range(0, 360, 6)]
+    poly(rim, width=1.0, fill=0.85)
+    bore = [I(15 * math.cos(math.radians(a)), 15 * math.sin(math.radians(a)), 50) for a in range(0, 360, 6)]
+    poly(bore, width=1.0, fill=0.15)
+    for x in (-52, 52):
+        hole = [I(x + 6 * math.cos(math.radians(a)), 6 * math.sin(math.radians(a)), 16) for a in range(0, 360, 10)]
+        poly(hole, width=0.8, fill=0.1)
+    c.showPage()
+    c.save()
+
+
+def textbook_volume():
+    """The bracket's volume: 205623.360 mm3."""
+    base = 140 * 80 * 16 - 4 * (100 - math.pi * 100 / 4) * 16
+    return base + math.pi * 25 ** 2 * 34 - math.pi * 15 ** 2 * 50 - 2 * math.pi * 6 ** 2 * 16
+
+
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
     render(PDFS / "plate-with-holes.pdf", 200).save(OUT / "plate-with-holes.png", dpi=(200, 200))
@@ -96,6 +326,9 @@ def main():
     busy(render(PDFS / "mounting-bracket.pdf", 200)).save(OUT / "busy-sheet.png", dpi=(200, 200))
     render(PDFS / "gasket-plate.pdf", 200).save(OUT / "gasket-plate.png", dpi=(200, 200))
     render(PDFS / "plate-with-holes.pdf", 150).save(OUT / "plate-no-dpi.png")
+    with tempfile.TemporaryDirectory() as tmp:
+        textbook_pdf(Path(tmp) / "textbook-bracket.pdf")
+        render(Path(tmp) / "textbook-bracket.pdf", 89).save(OUT / "textbook-bracket.jpg", quality=75)
     roughen(render(PDFS / "field-sketch.pdf", 150), 0.8, seed=3).save(OUT / "field-sketch.jpg", quality=80, dpi=(150, 150))
     for f in sorted(OUT.iterdir()):
         print(f"wrote tests/drawings/scan/{f.name} ({f.stat().st_size // 1024} KB)")

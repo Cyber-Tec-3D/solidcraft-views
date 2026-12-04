@@ -1,7 +1,7 @@
 {
   "id": "solidcraft-views",
   "name": "Model from Views",
-  "version": "0.16.0",
+  "version": "0.17.0",
   "description": "Opens a DXF, vector PDF or scanned drawing, or a photo of a flat part on a printed marker sheet, as a part driven by its dimensions.",
   "min_host_version": "0.52.0",
   "updates": {

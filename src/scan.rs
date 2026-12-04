@@ -191,16 +191,29 @@ pub fn read(bytes: &[u8], scale: f64, dpi: Option<f64>) -> Result<(Drawing, Read
 }
 
 /// The step to round a scan's sizes to: the one asked for, but at least twice the scan's precision
-/// (rounded up to a half millimetre), or rounding would go the wrong way as often as not. 0 asks
-/// for none.
+/// (rounded up to a half millimetre), or rounding would go the wrong way as often as not; that, at
+/// most 1 mm, as drawings are dimensioned in whole millimetres or finer. (A coarse scan of a
+/// drawing at 1:2 would round to 2 mm, on which a 30 mm bore's sides, 15 from its centre, cannot
+/// fall.) 0 asks for none.
 pub fn step(asked: f64, precision: f64) -> f64 {
     if asked <= 0.0 {
         return 0.0;
     }
-    asked.max((2.0 * precision / 0.5).ceil() * 0.5)
+    asked.max(((2.0 * precision / 0.5).ceil() * 0.5).min(1.0))
 }
 
-/// Rounds each view's sizes to `step` mm, measured from the view's lowest corner: points to the
+fn outline_corner(drawing: &Drawing, view: &crate::views::View) -> Point {
+    // A hidden line's end can stop a little past the outline (where its last dash is fitted).
+    view.entities
+        .iter()
+        .filter(|&&i| drawing.entities[i].style == Style::Solid)
+        .flat_map(|&i| crate::geom::segments(&drawing.entities[i].shape))
+        .flatten()
+        .fold(None, |m: Option<Point>, p| Some(m.map_or(p, |m| [m[0].min(p[0]), m[1].min(p[1])])))
+        .unwrap_or(view.extent[0])
+}
+
+/// Rounds each view's sizes to `step` mm, measured from the lowest corner of the view's outline: points to the
 /// nearest step, circles' diameters and arcs' radii to the nearest step. A scan reads sizes to
 /// about a pixel; drawings are dimensioned in round numbers, so 4.92 is 5.
 pub fn round_views(drawing: &mut Drawing, layout: &crate::views::Layout, step: f64) {
@@ -209,7 +222,9 @@ pub fn round_views(drawing: &mut Drawing, layout: &crate::views::Layout, step: f
     }
     let snap = |v: f64, o: f64| o + ((v - o) / step).round() * step;
     for view in &layout.views {
-        let o = view.extent[0];
+        // From the outline's lowest corner, not the view's: a hidden line's end stopping a
+        // little past the outline would move every step with it.
+        let o = outline_corner(drawing, view);
         let p = |q: Point| [snap(q[0], o[0]), snap(q[1], o[1])];
         let r = |v: f64| (((2.0 * v) / step).round() * step / 2.0).max(step / 2.0);
         for &i in &view.entities {
@@ -730,11 +745,12 @@ fn circles_from_polygons(entities: &mut Vec<Entity>, tol: f64, px: f64) {
         if used[start] {
             continue;
         }
-        // Walk on from the start's second end while each end meets exactly one other line.
+        // Walk on from the start's second end while each end meets exactly one other line of
+        // its weight (a centre line's dash may end on a corner of a hole's ring).
         let mut ring = vec![start];
         let (mut cur, mut end) = (start, 1usize);
         let closed = loop {
-            let next = partners(cur, end);
+            let next: Vec<(usize, usize)> = partners(cur, end).into_iter().filter(|&(j, _)| entities[j].layer == entities[start].layer).collect();
             if next.len() != 1 {
                 break false;
             }
@@ -868,7 +884,10 @@ fn two_weights(widths: &[(f64, usize)]) -> Option<f64> {
     let peaks: Vec<(f64, f64)> = (0..bins.len()).map(|k| (bins[k].0 as f64 / 4.0, smooth(k))).collect();
     let (top, top_weight) = peaks.iter().cloned().fold((0.0, 0.0), |a, p| if p.1 > a.1 { p } else { a });
     let above = peaks.iter().filter(|p| p.0 >= top * 1.4 && p.0 <= top * 2.5).cloned().fold((0.0, 0.0), |a, p| if p.1 > a.1 { p } else { a });
-    let outline = if above.1 >= 0.1 * top_weight { above.0 } else { top };
+    // The heaviest peak is the outlines itself when thin lines lie below it, at 1/2.5 to 1/1.4 of
+    // its width: then a peak above it is the heavy edges of a shaded picture, not outlines.
+    let below = peaks.iter().filter(|p| p.0 >= top / 2.5 && p.0 <= top / 1.4).map(|p| p.1).fold(0.0, f64::max);
+    let outline = if above.1 >= 0.1 * top_weight && below < 0.25 * top_weight { above.0 } else { top };
     if outline > 0.0 {
         long.retain(|w| w.0 <= outline * 1.6);
         if long.len() < 4 {
@@ -1893,6 +1912,11 @@ mod tests {
         let w = many(&[(0.75, 3800), (1.25, 1100), (2.0, 3600), (2.9, 8200), (8.0, 1500)]);
         let s = two_weights(&w).unwrap();
         assert!(s > 2.0 && s < 2.9, "{s}");
+        // A textbook sheet: thin lines 1.8, outlines 2.6 (close weights) and the heavy edges of a
+        // shaded picture 4.5: the outlines are the 2.6, so the split falls between them and 1.8.
+        let w = many(&[(1.0, 300), (1.8, 2400), (2.2, 900), (2.6, 4000), (2.9, 900), (4.5, 600), (5.2, 150)]);
+        let s = two_weights(&w).unwrap();
+        assert!(s > 1.8 && s < 2.6, "{s}");
     }
 
     #[test]
@@ -2069,9 +2093,12 @@ mod debug {
     #[ignore]
     fn dump() {
         let name = std::env::var("SCAN").unwrap();
-        let bytes = std::fs::read(format!("{}/tests/drawings/scan/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap();
-        let scale = if name.contains("block-with-pocket") { 2.0 } else { 1.0 };
-        let (d, _) = super::read(&bytes, scale, None).unwrap();
+        let path = if name.starts_with('/') { name.clone() } else { format!("{}/tests/drawings/scan/{name}", env!("CARGO_MANIFEST_DIR")) };
+        let bytes = std::fs::read(path).unwrap();
+        let scale = if name.contains("block-with-pocket") || name.contains("textbook") { 2.0 } else { 1.0 };
+        let dpi = std::env::var("DPI").ok().map(|v| v.parse().unwrap());
+        let (d, info) = super::read(&bytes, scale, dpi).unwrap();
+        eprintln!("dpi {} page {:?} fills {} scale {}", info.dpi, info.page, info.fills, info.scale);
         let out: Vec<serde_json::Value> = d
             .entities
             .iter()

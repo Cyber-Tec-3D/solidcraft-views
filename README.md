@@ -19,7 +19,7 @@ for the whole idea.
 
 ## What it does now
 
-Version 0.16.0 opens a DXF, vector PDF or scanned drawing as a part, driven by the drawing's dimensions. Open it with **File › Open** or drag it onto
+Version 0.17.0 opens a DXF, vector PDF or scanned drawing as a part, driven by the drawing's dimensions. Open it with **File › Open** or drag it onto
 SolidCraft (or use **Plugins › Model from Views › Drawing views** if SolidCraft's own DXF reader
 takes File › Open), choose the projection if the drawing doesn't make it clear, and it opens as a
 new design with:
@@ -163,17 +163,25 @@ Scanned or flat-photographed drawings, as PNG or JPEG, open too. No AI: classic 
   text) are set aside and thin dashes become hidden and centre lines. A line that runs on from
   thick into thin without a break (an extension line leaving an edge) is cut where it changes.
   The split between thin and thick is found near the outlines' weight, so hairlines and the
-  edges of shading do not move it.
+  edges of shading do not move it, even when the outlines are only half as heavy again as the
+  thin lines (as a textbook page off the web comes) and a shaded picture's edges are heavier
+  than either.
 - **Busy sheets**: solid shading (a shaded picture, a filled area) is set aside before the ink is
   thinned, and dashes are only joined across gaps like their own, so an extension line beside one
   view does not join the next view's hidden line. A fillet traced in two (where a leader's
   arrowhead touches it) is made an arc again.
+- **Half sections**: a view cut away on one side of its centre line, its cut faces hatched (as
+  textbooks draw a front view), is read as the uncut view: the edges inside the part shown in its
+  cut half (a bore's wall, a hole's sides) are taken as hidden lines on both sides of the centre
+  line, so the holes are cut to their depth. The hatching is found as thin parallel slanted
+  lines inside the view, all to one side of its centre line (also found from its loose dashes).
+  Full sections, and sections in DXF (hatch entities), are not read yet.
 - **Sizes**: the pixel size comes from the resolution in the file, or the one given when it is
   opened. When neither says (web images and screenshots), an image the shape of a whole standard
   page is taken as that page, the size (A4, A3, ...) that gives its outlines ISO 128's usual
   0.5 mm, and the report says so. The drawing's scale is given when it is opened (1:1 unless
   changed). A scan's
-  numbers are not read yet, so sizes come from the pixels, rounded to 0.5 mm (or more when the
+  numbers are not read yet, so sizes come from the pixels, rounded to 0.5 mm (or 1 mm when the
   scan is coarse) as drawings are dimensioned in round numbers. Check them against the drawing.
 
 Not yet: reading the numbers (without AI that means recognising a few known fonts), scans whose
