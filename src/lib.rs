@@ -155,10 +155,11 @@ impl Guest for Importer {
         let mut problem = None;
         let mut cut_problem = None;
         if built.solid {
-            if let Err(why) = check(&built.design) {
+            let expected = layout.part_size().map(|v| v.map(|v| v * scale));
+            if let Err(why) = check(&built.design, expected) {
                 if built.cuts > 0 {
                     let plain = design::build(stem, &drawing, &layout, scale, true, &[]);
-                    if check(&plain.design).is_ok() {
+                    if check(&plain.design, expected).is_ok() {
                         cut_problem = Some(why);
                         built = plain;
                     } else {
@@ -218,7 +219,7 @@ fn read_all(size: u64) -> Result<Vec<u8>, PluginError> {
 }
 
 /// Opens the design in a private session and measures it: it must open and make one body.
-fn check(design: &Value) -> Result<(), String> {
+fn check(design: &Value, expected: [Option<f64>; 3]) -> Result<(), String> {
     let text = design.to_string();
     for chunk in text.as_bytes().chunks(CHUNK) {
         evaluate::stage(chunk).map_err(|e| format!("{e:?}"))?;
@@ -230,10 +231,39 @@ fn check(design: &Value) -> Result<(), String> {
         return Err(error.to_string());
     }
     match reply.get("body_count").and_then(Value::as_u64) {
-        Some(1) => Ok(()),
-        Some(0) | None => Err("the views have no solid in common".into()),
-        Some(n) => Err(format!("the views make {n} separate bodies")),
+        Some(1) => {}
+        Some(0) | None => return Err("the views have no solid in common".into()),
+        Some(n) => return Err(format!("the views make {n} separate bodies")),
     }
+    let bbox = &reply["bodies"][0]["bbox"];
+    let corner = |k: &str| -> Option<[f64; 3]> {
+        let v = bbox[k].as_array()?;
+        Some([v.first()?.as_f64()?, v.get(1)?.as_f64()?, v.get(2)?.as_f64()?])
+    };
+    if let (Some(lo), Some(hi)) = (corner("min"), corner("max")) {
+        if let Some(why) = too_small([hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]], expected) {
+            return Err(why);
+        }
+    }
+    Ok(())
+}
+
+/// Whether a solid `got` (its box's sizes, mm) is far smaller than the views say the part is
+/// (`expected`, mm): under half the size along any of them, sizes compared largest to largest.
+/// Views of a part the importer cannot build (sections it does not read, shapes no view's
+/// outline extruded makes) can intersect in a sliver; that is not the part.
+fn too_small(got: [f64; 3], expected: [Option<f64>; 3]) -> Option<String> {
+    let mut e: Vec<f64> = expected.iter().flatten().copied().collect();
+    if e.len() < 3 {
+        return None;
+    }
+    let mut g = got.to_vec();
+    g.sort_by(f64::total_cmp);
+    e.sort_by(f64::total_cmp);
+    let r = |v: f64| (v * 10.0).round() / 10.0;
+    g.iter().zip(&e).any(|(g, e)| *g < 0.5 * e).then(|| {
+        format!("the views' solid in common is far smaller than the part they show ({} x {} x {} mm, not about {} x {} x {})", r(g[2]), r(g[1]), r(g[0]), r(e[2]), r(e[1]), r(e[0]))
+    })
 }
 
 fn invalid(field: &str, reason: impl ToString) -> PluginError {
@@ -242,6 +272,21 @@ fn invalid(field: &str, reason: impl ToString) -> PluginError {
 
 export!(Importer);
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_sliver_is_not_the_part() {
+        let part = [Some(150.0), Some(88.0), Some(120.0)];
+        assert!(too_small([1.0, 12.0, 18.0], part).is_some());
+        // Turned (the box's sizes in another order) and a little short: the part.
+        assert!(too_small([120.0, 150.0, 80.0], part).is_none());
+        // Two views only: nothing to compare.
+        assert!(too_small([1.0, 1.0, 1.0], [Some(10.0), None, Some(10.0)]).is_none());
+    }
+}
 
 /// For developers: prints the import report for every test drawing, and writes each design to
 /// target/designs/ so `solidcraft-cli eval` can measure it.
