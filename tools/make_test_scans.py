@@ -19,6 +19,10 @@ edges and true widths, as a scanner gives. Variants:
                             images and screenshots come: it is worked out from the A3 page
   gasket-plate.png          200 dpi PNG of a plate drawn in one view, with round corners that
                             its dimensions' extension lines touch
+  one-weight-plate.png      the plate at 200 dpi with every line printed 0.35 mm (outlines,
+                            dimensions, centre lines), as many hand drawings and some CAD prints
+                            come: no weights to tell the part from its dimensions
+  one-weight-bracket.png    the mounting bracket the same way (three views, hidden lines)
   textbook-bracket.jpg      a sheet in a textbook's style, as such sheets come off the web: A4
                             at 89 dpi, JPEG, the resolution not in the file; a bracket at 1:2 in
                             three views (third-angle), its front view a hatched half section, with
@@ -327,6 +331,12 @@ def main():
     render(PDFS / "gasket-plate.pdf", 200).save(OUT / "gasket-plate.png", dpi=(200, 200))
     render(PDFS / "plate-with-holes.pdf", 150).save(OUT / "plate-no-dpi.png")
     with tempfile.TemporaryDirectory() as tmp:
+        from make_test_pdfs import print_pdf
+        drawings = ROOT / "tests" / "drawings"
+        print_pdf(drawings / "plate-with-holes.dxf", Path(tmp) / "one-weight-plate.pdf", notes=["SCALE 1:1"], one_weight=0.35)
+        render(Path(tmp) / "one-weight-plate.pdf", 200).save(OUT / "one-weight-plate.png", dpi=(200, 200))
+        print_pdf(drawings / "real" / "mounting-bracket.dxf", Path(tmp) / "one-weight-bracket.pdf", one_weight=0.35)
+        render(Path(tmp) / "one-weight-bracket.pdf", 200).save(OUT / "one-weight-bracket.png", dpi=(200, 200))
         textbook_pdf(Path(tmp) / "textbook-bracket.pdf")
         render(Path(tmp) / "textbook-bracket.pdf", 89).save(OUT / "textbook-bracket.jpg", quality=75)
     roughen(render(PDFS / "field-sketch.pdf", 150), 0.8, seed=3).save(OUT / "field-sketch.jpg", quality=80, dpi=(150, 150))

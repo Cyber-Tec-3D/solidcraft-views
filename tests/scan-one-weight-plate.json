@@ -1,0 +1,14 @@
+{
+  "entry": "drawing",
+  "description": "The plate scanned at 200 dpi with every line printed 0.35 mm, as many hand drawings and some CAD prints come: no weights tell its outline from its dimensions. Dimension lines are found by the extension lines they end on (running a little past them to a free end), leaders by pointing at a hole's centre, centre lines by running a little past the views, so the same part is made as from the two-weight scan.",
+  "file": "drawings/scan/one-weight-plate.png",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 34793.628
+      }
+    },
+    "tolerance": 0.001
+  }
+}

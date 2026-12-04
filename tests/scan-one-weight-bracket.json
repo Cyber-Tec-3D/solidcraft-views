@@ -1,0 +1,14 @@
+{
+  "entry": "drawing",
+  "description": "The mounting bracket scanned at 200 dpi with every line one weight (three views, hidden lines, arrowheads, hole notes on leaders): the same bracket as from the two-weight scan. Its hidden lines' thick dashes are kept and joined, not dropped as scraps.",
+  "file": "drawings/scan/one-weight-bracket.png",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 28762.832
+      }
+    },
+    "tolerance": 0.001
+  }
+}

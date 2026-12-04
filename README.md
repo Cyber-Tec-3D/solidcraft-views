@@ -19,7 +19,7 @@ for the whole idea.
 
 ## What it does now
 
-Version 0.19.0 opens a DXF, vector PDF or scanned drawing as a part, driven by the drawing's dimensions. Open it with **File › Open** or drag it onto
+Version 0.20.0 opens a DXF, vector PDF or scanned drawing as a part, driven by the drawing's dimensions. Open it with **File › Open** or drag it onto
 SolidCraft (or use **Plugins › Model from Views › Drawing views** if SolidCraft's own DXF reader
 takes File › Open), choose the projection if the drawing doesn't make it clear, and it opens as a
 new design with:
@@ -191,8 +191,15 @@ Scanned or flat-photographed drawings, as PNG or JPEG, open too. No AI: classic 
   numbers are not read yet, so sizes come from the pixels, rounded to 0.5 mm (or 1 mm when the
   scan is coarse) as drawings are dimensioned in round numbers. Check them against the drawing.
 
-Not yet: reading the numbers (without AI that means recognising a few known fonts), scans whose
-lines are all one weight, and photos taken at an angle. A chamfer smaller than one and a half
+- **One line weight** (hand drawings, some CAD prints): with no thin lines to set aside, a
+  dimension is told by its shape. Its line ends square on an extension line that runs a little
+  past it (1 to 5 mm) to a free end, and doesn't carry on past it as an outline's edge would.
+  Arrowheads mark dimension lines and leaders too. A leader is a slanted line pointing at a
+  hole's or fillet's centre, a centre line runs a little past the view it crosses, and lettering
+  is a small cluster of strokes. Dashes (hidden and centre lines) are kept and joined.
+
+Not yet: reading the numbers (without AI that means recognising a few known fonts), and photos
+taken at an angle. A chamfer smaller than one and a half
 rounding steps (under about 0.75 mm) cannot be told from a corner the scan rounded, so it is
 squared off. Fillets are found inside traced lines: a short curved stretch between two
 straight edges is fitted as the arc tangent to both (only its radius is fitted, to every pixel of
