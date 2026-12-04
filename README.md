@@ -19,7 +19,7 @@ for the whole idea.
 
 ## What it does now
 
-Version 0.18.0 opens a DXF, vector PDF or scanned drawing as a part, driven by the drawing's dimensions. Open it with **File › Open** or drag it onto
+Version 0.19.0 opens a DXF, vector PDF or scanned drawing as a part, driven by the drawing's dimensions. Open it with **File › Open** or drag it onto
 SolidCraft (or use **Plugins › Model from Views › Drawing views** if SolidCraft's own DXF reader
 takes File › Open), choose the projection if the drawing doesn't make it clear, and it opens as a
 new design with:
@@ -171,8 +171,12 @@ Scanned or flat-photographed drawings, as PNG or JPEG, open too. No AI: classic 
   than either.
 - **Busy sheets**: solid shading (a shaded picture, a filled area) is set aside before the ink is
   thinned, and dashes are only joined across gaps like their own, so an extension line beside one
-  view does not join the next view's hidden line. A fillet traced in two (where a leader's
-  arrowhead touches it) is made an arc again.
+  view does not join the next view's hidden line. A fillet traced in pieces (where a leader's
+  arrowhead touches it, or extension lines running on from the edges meet it) is made the arc
+  tangent to both edges again, and an arrowhead's stub left on it goes.
+- **Outlines placed to their ink**: thinning leaves a thick line's middle up to a pixel or two
+  off; each straight outline is moved to the middle of its ink in the grey image (and levelled),
+  keeping its corners, so round corners fitted tangent to their edges come out the right size.
 - **Half sections**: a view cut away on one side of its centre line, its cut faces hatched (as
   textbooks draw a front view), is read as the uncut view: the edges inside the part shown in its
   cut half (a bore's wall, a hole's sides) are taken as hidden lines on both sides of the centre
