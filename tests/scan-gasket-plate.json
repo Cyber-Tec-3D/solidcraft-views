@@ -1,6 +1,6 @@
 {
   "entry": "drawing",
-  "description": "KNOWN FAILURE (issue 12): the gasket plate scanned. Where its dimensions' extension lines run on from the round corners' tangents, three corners are traced as short pieces and set aside with the dimensions, so the outline is not closed and only the window is made (a 40 x 20 x 6 block). When fixed, expect volume 50585.416 (tolerance 1e-3).",
+  "description": "The gasket plate scanned at 200 dpi, 6 mm given in the import form: a plate with R8 corners, a 40 x 20 window and four 10 mm holes. Its dimensions' extension lines run along the edges into the round corners, and the R8 leader's arrowhead lands on one: each corner, traced in short pieces, is fitted as the arc tangent to its edges, and the outline closes. Within 0.1% of the true volume (corners read R7.5 to R8).",
   "file": "drawings/scan/gasket-plate.png",
   "params": {
     "thickness": 6
@@ -9,7 +9,7 @@
     "model": {
       "body_count": 1,
       "total": {
-        "volume_mm3": 4800
+        "volume_mm3": 50585.416
       }
     },
     "tolerance": 0.001

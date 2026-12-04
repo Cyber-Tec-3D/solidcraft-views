@@ -116,7 +116,6 @@ pub fn read(bytes: &[u8], scale: f64, dpi: Option<f64>) -> Result<(Drawing, Read
         rejoin_thick(&mut chains, &mut widths, split);
     }
     drop(depth);
-    drop(grey);
     // The outlines' stroke width, in pixels: a fillet is well over twice it.
     let thick_px = {
         let mut t: Vec<f64> = widths.iter().filter(|w| weights.is_none_or(|s| w.0 >= s) && w.1 >= 20).map(|w| w.0).collect();
@@ -135,13 +134,19 @@ pub fn read(bytes: &[u8], scale: f64, dpi: Option<f64>) -> Result<(Drawing, Read
     // Pixels to points on the paper; image y runs down, the drawing's up.
     let pt_per_px = 72.0 / dpi_value;
     let mut entity_width: Vec<f64> = Vec::new();
+    // Each entity's stroke is longer than an arrowhead (3 mm): a curve fitted as short pieces,
+    // which are not arrowheads however short each is.
+    let mut from_long: Vec<bool> = Vec::new();
     for (chain, &(width, _)) in chains.iter().zip(&widths) {
         let pts: Vec<Point> = chain.points.iter().map(|&(x, y)| [x as f64 * pt_per_px, (h - 1 - y) as f64 * pt_per_px]).collect();
+        let long = pts.windows(2).map(|p| dist(p[0], p[1])).sum::<f64>() >= 3.0 / pdf::MM_PER_PT;
         for e in fit(&pts, chain.closed, pt_per_px, 2.5 * thick_px * pt_per_px) {
             out.push(e);
             entity_width.push(width);
+            from_long.push(long);
         }
     }
+    let centring = (grey, w, h, black, white);
     if let Some(split) = weights {
         for (e, &wd) in out.iter_mut().zip(&entity_width) {
             if wd < split {
@@ -150,12 +155,14 @@ pub fn read(bytes: &[u8], scale: f64, dpi: Option<f64>) -> Result<(Drawing, Read
         }
     }
     if weights.is_some() {
-        arrowheads_with_leaders(&mut out, 3.0 / pdf::MM_PER_PT, 6.0 * pt_per_px);
+        arrowheads_with_leaders(&mut out, &from_long, 3.0 / pdf::MM_PER_PT, 6.0 * pt_per_px);
     }
     let tilt = straighten(&mut out);
     square_corners(&mut out, 4.0 * pt_per_px, false);
     square_up(&mut out, 1.5 * pt_per_px);
     join_straight(&mut out, 1.5 * pt_per_px);
+    centre_lines(&mut out, &centring.0, centring.1, centring.2, centring.3, centring.4, pt_per_px, 1.5 * pt_per_px);
+    drop(centring);
     merge_arcs(&mut out, 2.0 * pt_per_px);
     complete_circles(&mut out, 1.5 * pt_per_px);
     circles_from_polygons(&mut out, 1.5 * pt_per_px, pt_per_px);
@@ -268,6 +275,8 @@ pub fn round_views(drawing: &mut Drawing, layout: &crate::views::Layout, step: f
         }
         drawing.entities[i].shape = Shape::Arc { centre, radius, start: angles[0], end: angles[1] };
     }
+    // A scrap shorter than half a step rounds to nothing, and would be a third end at a corner.
+    drawing.entities.retain(|e| !matches!(e.shape, Shape::Line { a, b } if a == b));
     // A corner diagonal small enough to slip through before rounds to a step at 45 degrees: at
     // under one and a half steps it is a rounded corner, not a chamfer (a scan cannot tell a
     // chamfer that small from one).
@@ -425,6 +434,156 @@ fn stroke_widths(points: &[(usize, usize)], grey: &[u8], w: usize, h: usize, bla
         out.push(sum);
     }
     out
+}
+
+/// Each straight thick line moved to the middle of its ink: thinning leaves a stroke's skeleton up to a
+/// pixel or two off the middle of a thick line (it peels one side first), which moves an edge by
+/// a quarter of a millimetre at 200 dpi, enough to make a corner's fillet R7 for R8 when the
+/// fillet is fitted tangent to its edges. Across the line's middle three fifths (away from
+/// corners and junctions, where other strokes join its ink), the centre of the darkness along its
+/// normal, out to where it meets paper on each side (as in `stroke_widths`); the line moves to a
+/// straight fit of those offsets along it, each end at most a pixel and a half. Lines `px` points per pixel, at least 20
+/// pixels long; image `h` pixels high; ends within `tol` meet.
+fn centre_lines(entities: &mut [Entity], grey: &[u8], w: usize, h: usize, black: f64, white: f64, px: f64, tol: f64) {
+    if white - black < 20.0 {
+        return;
+    }
+    let dark = |x: f64, y: f64| -> f64 {
+        if x < 0.0 || y < 0.0 || x >= (w - 1) as f64 || y >= (h - 1) as f64 {
+            return 0.0;
+        }
+        let (xi, yi) = (x as usize, y as usize);
+        let (fx, fy) = (x - xi as f64, y - yi as f64);
+        let g = |a: usize, b: usize| grey[b * w + a] as f64;
+        let v = (g(xi, yi) * (1.0 - fx) + g(xi + 1, yi) * fx) * (1.0 - fy) + (g(xi, yi + 1) * (1.0 - fx) + g(xi + 1, yi + 1) * fx) * fy;
+        ((white - v) / (white - black)).clamp(0.0, 1.0)
+    };
+    // Points to pixels (image y down) and back.
+    let to_px = |p: Point| [p[0] / px, (h - 1) as f64 - p[1] / px];
+    // What meets each line's ends (of its own weight: an extension line may start at an
+    // outline's corner): a line that meets one other line at an end keeps meeting it (the end
+    // moves to where the two lines cross); one meeting an arc, or more than one line, at an end is
+    // not moved.
+    let ends: Vec<(usize, usize, Point)> = entities
+        .iter()
+        .enumerate()
+        .flat_map(|(i, e)| geom_ends(&e.shape).into_iter().enumerate().map(move |(k, p)| (i, k, p)))
+        .collect();
+    let mut grid: HashMap<(i64, i64), Vec<usize>> = HashMap::default();
+    let cell = |p: Point| ((p[0] / tol).floor() as i64, (p[1] / tol).floor() as i64);
+    for (n, &(_, _, p)) in ends.iter().enumerate() {
+        grid.entry(cell(p)).or_default().push(n);
+    }
+    let partners = |i: usize, p: Point| -> Vec<usize> {
+        let (cx, cy) = cell(p);
+        let mut out = Vec::new();
+        for dx in -1..=1 {
+            for dy in -1..=1 {
+                for &n in grid.get(&(cx + dx, cy + dy)).into_iter().flatten() {
+                    if ends[n].0 != i && entities[ends[n].0].layer == entities[i].layer && dist(ends[n].2, p) <= tol {
+                        out.push(n);
+                    }
+                }
+            }
+        }
+        out
+    };
+    let is_line = |i: usize| matches!(entities[i].shape, Shape::Line { .. });
+    let mut moved: Vec<(usize, Point, Point)> = Vec::new();
+    let mut joints: Vec<(usize, usize, usize, usize)> = Vec::new(); // (line, its end, other line, its end)
+    for (i, e) in entities.iter().enumerate() {
+        // Outlines only: thin dashes moved one by one would no longer line up to be joined.
+        let Shape::Line { a, b } = e.shape else { continue };
+        if e.layer != "0" {
+            continue;
+        }
+        let (pa_, pb_) = (partners(i, a), partners(i, b));
+        if pa_.len() > 1 || pb_.len() > 1 || pa_.iter().chain(&pb_).any(|&n| !is_line(ends[n].0)) {
+            continue;
+        }
+        let (pa, pb) = (to_px(a), to_px(b));
+        let len = dist(pa, pb);
+        if len < 20.0 {
+            continue;
+        }
+        let (tx, ty) = ((pb[0] - pa[0]) / len, (pb[1] - pa[1]) / len);
+        let (nx, ny) = (-ty, tx);
+        let mut offs: Vec<(f64, f64)> = Vec::new(); // (along the line, offset)
+        let mut s = 0.2 * len;
+        while s <= 0.8 * len {
+            let (cx, cy) = (pa[0] + tx * s, pa[1] + ty * s);
+            let (mut sum, mut moment) = (dark(cx, cy), 0.0);
+            for side in [-1.0, 1.0] {
+                let mut t = 0.25;
+                while t <= 6.0 {
+                    let v = dark(cx + side * t * nx, cy + side * t * ny);
+                    if v < 0.05 {
+                        break;
+                    }
+                    sum += v;
+                    moment += v * side * t;
+                    t += 0.25;
+                }
+            }
+            if sum > 0.5 {
+                offs.push((s, moment / sum));
+            }
+            s += 2.0;
+        }
+        if offs.len() < 5 {
+            continue;
+        }
+        // The offset along the line, a straight fit (so a line joined from pieces a pixel apart
+        // comes out level), after setting aside offsets far from the middle one (a crossing).
+        let mut sorted: Vec<f64> = offs.iter().map(|o| o.1).collect();
+        sorted.sort_by(f64::total_cmp);
+        let mid = sorted[sorted.len() / 2];
+        let kept: Vec<(f64, f64)> = offs.into_iter().filter(|o| (o.1 - mid).abs() <= 1.0).collect();
+        let n = kept.len() as f64;
+        if n < 5.0 {
+            continue;
+        }
+        let (ms, mo) = (kept.iter().map(|o| o.0).sum::<f64>() / n, kept.iter().map(|o| o.1).sum::<f64>() / n);
+        let var = kept.iter().map(|o| (o.0 - ms).powi(2)).sum::<f64>();
+        let slope = if var > 0.0 { kept.iter().map(|o| (o.0 - ms) * (o.1 - mo)).sum::<f64>() / var } else { 0.0 };
+        let (off_a, off_b) = ((mo - slope * ms).clamp(-1.5, 1.5), (mo + slope * (len - ms)).clamp(-1.5, 1.5));
+        // Back to points: image y runs down.
+        let shift = |off: f64| [off * nx * px, -off * ny * px];
+        let (sa, sb) = (shift(off_a), shift(off_b));
+        moved.push((i, [a[0] + sa[0], a[1] + sa[1]], [b[0] + sb[0], b[1] + sb[1]]));
+        for (k, p) in [(0usize, &pa_), (1, &pb_)] {
+            if let Some(&n) = p.first() {
+                joints.push((i, k, ends[n].0, ends[n].1));
+            }
+        }
+    }
+    for (i, a, b) in moved {
+        entities[i].shape = Shape::Line { a, b };
+    }
+    // Each joint: both ends where the two lines cross, or for lines in line, half way between.
+    for (i, k, j, m) in joints {
+        let (Shape::Line { a: a1, b: b1 }, Shape::Line { a: a2, b: b2 }) = (entities[i].shape.clone(), entities[j].shape.clone()) else { continue };
+        let (d1, d2) = ([b1[0] - a1[0], b1[1] - a1[1]], [b2[0] - a2[0], b2[1] - a2[1]]);
+        let den = d1[0] * d2[1] - d1[1] * d2[0];
+        let (l1, l2) = (d1[0].hypot(d1[1]), d2[0].hypot(d2[1]));
+        let (e1, e2) = (if k == 0 { a1 } else { b1 }, if m == 0 { a2 } else { b2 });
+        let at = if den.abs() > (20f64.to_radians()).sin() * l1 * l2 {
+            let t = ((a2[0] - a1[0]) * d2[1] - (a2[1] - a1[1]) * d2[0]) / den;
+            [a1[0] + d1[0] * t, a1[1] + d1[1] * t]
+        } else {
+            [(e1[0] + e2[0]) / 2.0, (e1[1] + e2[1]) / 2.0]
+        };
+        if dist(at, e1) > 3.0 * tol || dist(at, e2) > 3.0 * tol {
+            continue;
+        }
+        let set = |shape: &mut Shape, end: usize| {
+            if let Shape::Line { a, b } = shape {
+                if end == 0 { *a = at } else { *b = at }
+            }
+        };
+        set(&mut entities[i].shape, k);
+        set(&mut entities[j].shape, m);
+    }
 }
 
 /// Clears solid areas from the ink: wherever ink lies deeper than `deep` pixels from the paper
@@ -600,10 +759,12 @@ fn leader_stubs_on_circles(entities: &mut [Entity], short: f64, tol: f64) {
     }
 }
 
-/// Two short thick lines bent between the ends of a level and an upright edge are a fillet
-/// traced in two (where a leader's arrowhead touches its middle): they become the arc tangent to
-/// both edges through their bend, and the edges reach its ends. Thick scraps shorter than `short`
-/// / 4 that touch nothing go. `short`: the longest a piece may be; `tol`: how near ends meet.
+/// Short thick lines bent between the ends of a level and an upright edge are a fillet traced in
+/// pieces (where a leader's arrowhead touches it, or extension lines running on from the edges
+/// meet it near its ends): they become the arc tangent to both edges through the pieces' points,
+/// and the edges reach its ends. Thick scraps shorter than `short` / 4 that touch nothing go, and
+/// then thick scraps shorter than `short` / 2 left hanging by one end, or shorter than `short`
+/// from a point along a fillet just made to nothing (the stub of an arrowhead on the fillet). `short`: the longest a piece may be; `tol`: how near ends meet.
 fn fillets_from_bends(entities: &mut Vec<Entity>, short: f64, tol: f64) {
     let thick = |e: &Entity| e.layer == "0" && e.style == Style::Solid;
     let line = |e: &Entity| match e.shape {
@@ -634,13 +795,42 @@ fn fillets_from_bends(entities: &mut Vec<Entity>, short: f64, tol: f64) {
             if (u1[0] * u2[0] + u1[1] * u2[1]).abs() > 0.05 * dist(p1, far1) * dist(p2, far2) {
                 continue;
             }
-            // Two short lines p1 → m → p2.
+            // A path of short lines p1 → ... → p2 (breadth first, up to 12 lines).
             let find = |from: Point| shorts.iter().copied().filter(|&s| !drop[s]).filter_map(|s| {
                 let (a, b) = line(&entities[s])?;
                 if dist(a, from) < tol { Some((s, b)) } else if dist(b, from) < tol { Some((s, a)) } else { None }
             }).collect::<Vec<_>>();
-            let Some((s1, m)) = find(p1).into_iter().find(|&(s1, m)| find(p2).iter().any(|&(s2, m2)| s2 != s1 && dist(m, m2) < tol)) else { continue };
-            let Some(&(s2, _)) = find(p2).iter().find(|&&(s2, m2)| s2 != s1 && dist(m, m2) < tol) else { continue };
+            if dist(p1, p2) > 4.0 * short {
+                continue;
+            }
+            let mut paths: Vec<(Vec<usize>, Vec<Point>)> = find(p1).into_iter().map(|(s, m)| (vec![s], vec![p1, m])).collect();
+            let mut path: Option<(Vec<usize>, Vec<Point>)> = None;
+            for _ in 0..12 {
+                if let Some(done) = paths.iter().find(|(_, pts)| dist(*pts.last().unwrap(), p2) < tol) {
+                    path = Some(done.clone());
+                    break;
+                }
+                let mut next = Vec::new();
+                for (used, pts) in &paths {
+                    for (s, m) in find(*pts.last().unwrap()) {
+                        if !used.contains(&s) && next.len() < 64 {
+                            let mut u = used.clone();
+                            u.push(s);
+                            let mut q = pts.clone();
+                            q.push(m);
+                            next.push((u, q));
+                        }
+                    }
+                }
+                if next.is_empty() {
+                    break;
+                }
+                paths = next;
+            }
+            let Some((pieces, bend)) = path else { continue };
+            if pieces.len() < 2 {
+                continue;
+            }
             // The corner where the edges' lines meet, and the fillet through the bend.
             let (l1, l2) = (dist(p1, far1), dist(p2, far2));
             let (d1, d2) = ([u1[0] / l1, u1[1] / l1], [u2[0] / l2, u2[1] / l2]);
@@ -651,19 +841,46 @@ fn fillets_from_bends(entities: &mut Vec<Entity>, short: f64, tol: f64) {
             }
             let t = ((p2[0] - p1[0]) * d2[1] - (p2[1] - p1[1]) * d2[0]) / den;
             let corner = [p1[0] + t * d1[0], p1[1] + t * d1[1]];
-            let r = dist(m, corner) / (std::f64::consts::SQRT_2 - 1.0);
-            if r < tol || r > dist(corner, far1) || r > dist(corner, far2) {
+            // The radius each point of the bend says: the circle tangent to both edges' lines
+            // (centre corner + r (d1 + d2)) through it; their middle value, and every point on
+            // that circle.
+            let sum = [d1[0] + d2[0], d1[1] + d2[1]];
+            let mut radii: Vec<f64> = bend
+                .iter()
+                .filter_map(|p| {
+                    let q = [p[0] - corner[0], p[1] - corner[1]];
+                    let qs = q[0] * sum[0] + q[1] * sum[1];
+                    // A point on an edge's line (a tangent point) gives zero, or a hair under.
+                    let disc = qs * qs - (q[0] * q[0] + q[1] * q[1]);
+                    (qs > 0.0).then(|| qs + disc.max(0.0).sqrt())
+                })
+                .collect();
+            if radii.len() < bend.len() {
                 continue;
             }
+            radii.sort_by(f64::total_cmp);
+            // Tangent to both edges' lines: centre corner + r (d1 + d2). The radius: the middle
+            // of those the points say. When the points do not all lie on that circle (the corner
+            // moves with any error in where the edges were traced, and a radius worked out from
+            // it through the bend's middle 2.4 times as much), the circle through the bend's
+            // inner points fitted freely, when there are three or more (the end points are where
+            // something else meets the fillet, which pulls them in).
+            let r_corner = radii[radii.len() / 2];
+            let free = if bend.len() >= 5 { fit_circle(&bend[1..bend.len() - 1]).map(|f| f.1) } else { None };
+            let on = |r: f64| {
+                let c = [corner[0] + sum[0] * r, corner[1] + sum[1] * r];
+                (r >= tol && r <= dist(corner, far1) && r <= dist(corner, far2) && bend.iter().all(|&p| (dist(p, c) - r).abs() <= 2.0 * tol)).then_some((r, c))
+            };
+            let Some((r, c)) = on(r_corner).or_else(|| free.and_then(on)) else { continue };
             let t1 = [corner[0] + d1[0] * r, corner[1] + d1[1] * r];
             let t2 = [corner[0] + d2[0] * r, corner[1] + d2[1] * r];
-            let c = [corner[0] + (d1[0] + d2[0]) * r, corner[1] + (d1[1] + d2[1]) * r];
             let ang = |p: Point| (p[1] - c[1]).atan2(p[0] - c[0]).to_degrees().rem_euclid(360.0);
             let (a1, a2) = (ang(t1), ang(t2));
             // The quarter turn between them, counter-clockwise.
             let (start, end) = if (a2 - a1).rem_euclid(360.0) <= 180.0 { (a1, a2) } else { (a2, a1) };
-            drop[s1] = true;
-            drop[s2] = true;
+            for &s in &pieces {
+                drop[s] = true;
+            }
             moves.push((e1, p1, t1));
             moves.push((e2, p2, t2));
             arcs.push(Entity { shape: Shape::Arc { centre: c, radius: r, start, end }, layer: "0".into(), style: Style::Solid });
@@ -685,6 +902,36 @@ fn fillets_from_bends(entities: &mut Vec<Entity>, short: f64, tol: f64) {
             if dist(a, b) < short / 4.0 && alone(a) && alone(b) {
                 drop[i] = true;
             }
+        }
+    }
+    // Then scraps hanging by one end, until none are left (a stub of two pieces).
+    for _ in 0..3 {
+        let ends: Vec<Point> = entities.iter().enumerate().filter(|(i, e)| !drop[*i] && thick(e)).flat_map(|(_, e)| geom_ends(&e.shape)).chain(arcs.iter().flat_map(|e| geom_ends(&e.shape))).collect();
+        let mut changed = false;
+        for i in 0..entities.len() {
+            if drop[i] || !thick(&entities[i]) {
+                continue;
+            }
+            if let Some((a, b)) = line(&entities[i]) {
+                let alone = |p: Point| ends.iter().filter(|q| dist(**q, p) < tol).count() <= 1;
+                // On a fillet just made, along it (not at its end): an arrowhead's stub.
+                let on_fillet = |p: Point| {
+                    arcs.iter().any(|e| match e.shape {
+                        Shape::Arc { centre, radius, .. } => (dist(p, centre) - radius).abs() < 2.0 * tol && geom_ends(&e.shape).iter().all(|q| dist(*q, p) >= tol),
+                        _ => false,
+                    })
+                };
+                let len = dist(a, b);
+                let hanging = len < short / 2.0 && (alone(a) || alone(b)) && !arcs.is_empty();
+                let stub = len < short && ((on_fillet(a) && alone(b)) || (on_fillet(b) && alone(a)));
+                if hanging || stub {
+                    drop[i] = true;
+                    changed = true;
+                }
+            }
+        }
+        if !changed {
+            break;
         }
     }
     let mut k = 0;
@@ -1781,8 +2028,10 @@ pub(crate) fn drop_scraps_on_circles(entities: &mut Vec<Entity>, tol: f64) {
 /// A filled arrowhead is thick, so thinning leaves it as short thick stubs carrying on from its
 /// thin leader or dimension line. A thick line shorter than `short` meeting a thin line end to end
 /// (within `tol`: thinning leaves a few pixels between them) and in line with it (within 25
-/// degrees: an arrowhead's skeleton bends a little) goes with the thin line.
-fn arrowheads_with_leaders(entities: &mut [Entity], short: f64, tol: f64) {
+/// degrees: an arrowhead's skeleton bends a little) goes with the thin line. Not a piece of a
+/// longer stroke (`from_long`, by entity): a corner arc fitted as short pieces, an extension line
+/// running on from its end, would go thin piece by piece.
+fn arrowheads_with_leaders(entities: &mut [Entity], from_long: &[bool], short: f64, tol: f64) {
     for _ in 0..3 {
         let thin: Vec<(Point, Point)> = entities.iter().filter(|e| e.layer == THIN).filter_map(|e| match e.shape {
             Shape::Line { a, b } => Some((a, b)),
@@ -1793,9 +2042,9 @@ fn arrowheads_with_leaders(entities: &mut [Entity], short: f64, tol: f64) {
             _ => None,
         }).collect();
         let mut changed = false;
-        for e in entities.iter_mut().filter(|e| e.layer == "0") {
+        for (k, e) in entities.iter_mut().enumerate().filter(|(_, e)| e.layer == "0") {
             let Shape::Line { a, b } = e.shape else { continue };
-            if dist(a, b) >= short {
+            if dist(a, b) >= short || from_long.get(k).copied().unwrap_or(false) {
                 continue;
             }
             let carries_on = thin.iter().any(|&(p, q)| {
@@ -2017,6 +2266,32 @@ mod tests {
         assert_eq!(es.len(), 2);
         let Shape::Circle { centre, radius } = es[1].shape else { panic!("{es:?}") };
         assert!(dist(centre, [10.0, 10.0]) < 0.05 && (radius - 5.0).abs() < 0.05);
+    }
+
+    #[test]
+    fn a_fillet_traced_in_pieces_between_two_edges_is_one_tangent_arc() {
+        // A corner of R8 (mm) between a level edge and an upright one, traced as five short
+        // pieces (extension lines met it near both ends), with an arrowhead's stub hanging off
+        // its middle: one arc, R8, the edges reaching its ends, and the stub gone.
+        let thick = |a: Point, b: Point| Entity { shape: Shape::Line { a, b }, layer: "0".into(), style: Style::Solid };
+        let (c, r) = ([8.0, 8.0], 8.0);
+        let at = |deg: f64| [c[0] + r * deg.to_radians().cos(), c[1] + r * deg.to_radians().sin()];
+        let mut es = vec![thick([8.0, 0.0], [100.0, 0.0]), thick([0.0, 8.0], [0.0, 60.0])];
+        let angles = [270.0, 250.0, 232.0, 214.0, 197.0, 180.0];
+        for w in angles.windows(2) {
+            es.push(thick(at(w[0]), at(w[1])));
+        }
+        es.push(thick(at(223.0), [at(223.0)[0] - 1.5, at(223.0)[1] - 1.5]));
+        fillets_from_bends(&mut es, 4.0, 0.2);
+        let arcs: Vec<(Point, f64)> = es.iter().filter_map(|e| match e.shape {
+            Shape::Arc { centre, radius, .. } => Some((centre, radius)),
+            _ => None,
+        }).collect();
+        assert_eq!(arcs.len(), 1, "{es:?}");
+        assert!((arcs[0].1 - 8.0).abs() < 0.05 && dist(arcs[0].0, c) < 0.05, "{arcs:?}");
+        assert_eq!(es.len(), 3, "the edges and the arc: {es:?}");
+        let ends: Vec<Point> = es.iter().filter(|e| matches!(e.shape, Shape::Line { .. })).flat_map(|e| geom_ends(&e.shape)).collect();
+        assert!(ends.iter().any(|&p| dist(p, [8.0, 0.0]) < 0.05) && ends.iter().any(|&p| dist(p, [0.0, 8.0]) < 0.05), "{ends:?}");
     }
 
     #[test]
