@@ -115,6 +115,7 @@ impl Report {
         let how = match layout.source {
             Source::Setting => "as chosen",
             Source::Note => "as the drawing says",
+            Source::Symbol => "from the projection symbol",
             Source::Layout => "from the layout",
             Source::Assumed => "assumed",
         };

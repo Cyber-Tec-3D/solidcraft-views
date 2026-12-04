@@ -19,7 +19,7 @@ for the whole idea.
 
 ## What it does now
 
-Version 0.17.0 opens a DXF, vector PDF or scanned drawing as a part, driven by the drawing's dimensions. Open it with **File › Open** or drag it onto
+Version 0.18.0 opens a DXF, vector PDF or scanned drawing as a part, driven by the drawing's dimensions. Open it with **File › Open** or drag it onto
 SolidCraft (or use **Plugins › Model from Views › Drawing views** if SolidCraft's own DXF reader
 takes File › Open), choose the projection if the drawing doesn't make it clear, and it opens as a
 new design with:
@@ -120,9 +120,12 @@ group's outline, such as holes in a plate's top view, joins it. Views that line 
 the sheet are projections of each other, and the one lined up both ways is the front.
 
 **Projection** says how the views are laid out. On **auto** the plugin reads a note on the
-drawing ("THIRD ANGLE PROJECTION"), or else where the top view sits: above the front is
-third-angle, below it first-angle. With only two views and no note it assumes first-angle and
-says so.
+drawing ("THIRD ANGLE PROJECTION"), or the projection symbol in the title block (the truncated
+cone and its end view, ISO 5456-2: the end view beside the cone's narrow end is third-angle,
+beside its wide end first-angle), or else where the top view sits: above the front is
+third-angle, below it first-angle. With only two views and neither note nor symbol it assumes
+first-angle and says so. The symbol is found from its shapes, in DXF, PDF and scans alike, and is
+set aside so it is never taken for a view.
 
 ### PDF drawings
 
