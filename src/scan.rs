@@ -35,6 +35,9 @@ pub struct Read {
     /// Dots per inch, and whether the file said so.
     pub dpi: f64,
     pub dpi_from_file: bool,
+    /// A resolution the file gave that is only a screen's default (72 or 96 dpi, as images saved
+    /// for the web say whatever their size), not taken.
+    pub screen_dpi: Option<f64>,
     /// The standard page the image fills, when its resolution was worked out from that.
     pub page: Option<&'static str>,
     /// Solid shaded areas set aside.
@@ -54,6 +57,11 @@ pub fn is_image(bytes: &[u8]) -> bool {
 /// `scale` is the drawing's scale (2 for 1:2); `dpi`, the resolution when the file does not say.
 pub fn read(bytes: &[u8], scale: f64, dpi: Option<f64>) -> Result<(Drawing, Read), ReadError> {
     let (mut w, mut h, mut grey, file_dpi) = decode(bytes)?;
+    // 72 and 96 dpi are screens' defaults, which images saved for the web say whatever their
+    // size: a page at 72 dpi would be 260 x 367 mm for an A4 scan of 736 x 1041 pixels. Such a
+    // resolution is not taken; the page says it, as for a file that gives none.
+    let screen_dpi = file_dpi.filter(|d| (d - 72.0).abs() < 0.5 || (d - 96.0).abs() < 0.5);
+    let file_dpi = file_dpi.filter(|_| screen_dpi.is_none());
     let mut dpi_value = file_dpi.or(dpi).unwrap_or(300.0);
     let dpi_from_file = file_dpi.is_some();
     let dpi_known = file_dpi.is_some() || dpi.is_some();
@@ -228,7 +236,7 @@ pub fn read(bytes: &[u8], scale: f64, dpi: Option<f64>) -> Result<(Drawing, Read
         layers.entry(e.layer.clone()).or_insert(Layer { linetype: "CONTINUOUS".into(), shown: true });
     }
     let precision = fuzz * pdf::MM_PER_PT * scale;
-    Ok((Drawing { units: Units::Millimetres, precision, layers, entities }, Read { width: w, height: h, dpi: dpi_value, dpi_from_file, page, fills, tilt, scale, halved, rounded: 0.0 }))
+    Ok((Drawing { units: Units::Millimetres, precision, layers, entities }, Read { width: w, height: h, dpi: dpi_value, dpi_from_file, screen_dpi, page, fills, tilt, scale, halved, rounded: 0.0 }))
 }
 
 /// The step to round a scan's sizes to: the one asked for, but at least twice the scan's precision

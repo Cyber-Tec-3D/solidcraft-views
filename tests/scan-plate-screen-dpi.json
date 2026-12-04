@@ -1,0 +1,14 @@
+{
+  "entry": "drawing",
+  "description": "The plate scanned at 150 dpi, the JPEG saying 72 dpi (a screen's default, as images saved for the web say whatever their size): read as 72 dpi the page would be far bigger than A3 and the border would be taken for a view. The screen's default is not taken; the A3 page gives the resolution, so the part is its true size.",
+  "file": "drawings/scan/plate-screen-dpi.jpg",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 34793.628
+      }
+    },
+    "tolerance": 0.001
+  }
+}

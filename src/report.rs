@@ -444,9 +444,17 @@ pub fn scan_items(reply: &mut Value, file: &str, info: &crate::scan::Read) {
     if info.dpi_from_file {
         add("info", "Resolution", format!("{} x {} pixels at {} dpi, as the file says{halved}.", info.width, info.height, round(info.dpi)), "scan-dpi");
     } else if let Some(page) = info.page {
-        add("info", "Resolution worked out", format!("The file does not say its resolution. It is the shape of a whole {page} page, and {page} gives its outlines the usual weight, so {} dpi{halved}. If the page was cropped or is another size, give the scan's resolution when you open it.", round(info.dpi)), "scan-dpi-page");
+        let says = match info.screen_dpi {
+            Some(d) => format!("The file says {} dpi, a screen's default, not the scan's.", round(d)),
+            None => "The file does not say its resolution.".to_string(),
+        };
+        add("info", "Resolution worked out", format!("{says} It is the shape of a whole {page} page, and {page} gives its outlines the usual weight, so {} dpi{halved}. If the page was cropped or is another size, give the scan's resolution when you open it.", round(info.dpi)), "scan-dpi-page");
     } else {
-        add("degraded", "Resolution assumed", format!("The file does not say its resolution, so {} dpi was used{halved}. If that is wrong, the part is the wrong size: give the scan's resolution when you open it.", round(info.dpi)), "scan-dpi-assumed");
+        let says = match info.screen_dpi {
+            Some(d) => format!("The file says {} dpi, a screen's default, not the scan's", round(d)),
+            None => "The file does not say its resolution".to_string(),
+        };
+        add("degraded", "Resolution assumed", format!("{says}, so {} dpi was used{halved}. If that is wrong, the part is the wrong size: give the scan's resolution when you open it.", round(info.dpi)), "scan-dpi-assumed");
     }
     if info.tilt.abs() > 0.0 {
         add("info", "Straightened", format!("The scan was turned {}°; it was turned back.", round(info.tilt)), "scan-tilt");
