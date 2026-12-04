@@ -1,0 +1,19 @@
+{
+  "entry": "drawing",
+  "description": "A plate in front and top views stacked, third-angle, which only the projection symbol beside them says (no note; two views lined up down the sheet cannot say it). Read from the symbol, the lower view is the front, so the plate lies flat with its two holes through, and the symbol is not taken for a view.",
+  "file": "drawings/real/symbol-plate.dxf",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 35057.522
+      }
+    },
+    "reply": {
+      "loss_report": {
+        "summary": "Made the part from its front and top views, cut 2 holes and placed 3 dimensions (third-angle, from the projection symbol)."
+      }
+    },
+    "tolerance": 1e-06
+  }
+}

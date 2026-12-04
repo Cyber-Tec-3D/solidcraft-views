@@ -8,8 +8,9 @@
 //! 4. What is left are the views. Views whose outlines line up across or down the sheet are
 //!    projections of one another; the view lined up both ways is the front.
 //! 5. The projection (first- or third-angle) comes from the user's setting, a note on the
-//!    drawing ("THIRD ANGLE PROJECTION"), or where the top view sits; otherwise first-angle,
-//!    the ISO default, is assumed and said so.
+//!    drawing ("THIRD ANGLE PROJECTION"), the projection symbol in the title block, or where the
+//!    top view sits; otherwise first-angle, the ISO default, is assumed and said so. The symbol is
+//!    set aside before the views are grouped, so it is never taken for one.
 
 use crate::map::HashMap;
 
@@ -36,6 +37,8 @@ impl Projection {
 pub enum Source {
     Setting,
     Note,
+    /// The projection symbol (ISO 5456-2): a truncated cone and its end view.
+    Symbol,
     Layout,
     Assumed,
 }
@@ -110,19 +113,29 @@ impl Group {
 }
 
 pub fn find(drawing: &Drawing, setting: Option<Projection>) -> Layout {
-    let mut annotation = drawing.entities.iter().filter(|e| annotation_layer(&e.layer) && !geom::segments(&e.shape).is_empty()).count();
+    let symbol = projection_symbol(drawing);
+    let in_symbol = |i: usize| symbol.as_ref().is_some_and(|(_, ids)| ids.contains(&i));
+    let mut annotation = drawing.entities.iter().enumerate().filter(|&(i, e)| (annotation_layer(&e.layer) || in_symbol(i)) && !geom::segments(&e.shape).is_empty()).count();
     let pieces: Vec<(usize, Vec<Segment>, bool)> = drawing
         .entities
         .iter()
         .enumerate()
-        .filter(|(_, e)| !annotation_layer(&e.layer))
+        .filter(|&(i, e)| !annotation_layer(&e.layer) && !in_symbol(i))
         .filter_map(|(i, e)| {
             let segs = geom::segments(&e.shape);
             let axis = matches!(e.style, Style::Centre | Style::Phantom);
             (!segs.is_empty()).then_some((i, segs, axis))
         })
         .collect();
-    let empty = Layout { views: Vec::new(), border: Vec::new(), projection: Projection::First, source: Source::Assumed, loose: 0, annotation: 0, thickness: None, roles_given: false };
+    let (projection, source) = match setting {
+        Some(p) => (p, Source::Setting),
+        None => match (note(drawing), &symbol) {
+            (Some(p), _) => (p, Source::Note),
+            (None, Some((p, _))) => (*p, Source::Symbol),
+            (None, None) => (Projection::First, Source::Assumed),
+        },
+    };
+    let empty = Layout { views: Vec::new(), border: Vec::new(), projection, source, loose: 0, annotation: 0, thickness: None, roles_given: false };
     let Some(all) = pieces.iter().filter_map(|(_, s, _)| geom::extent_of(s)).reduce(geom::union) else {
         return empty;
     };
@@ -212,13 +225,6 @@ pub fn find(drawing: &Drawing, setting: Option<Projection>) -> Layout {
     });
 
     // 4 and 5.
-    let (projection, source) = match setting {
-        Some(p) => (p, Source::Setting),
-        None => match note(drawing) {
-            Some(p) => (p, Source::Note),
-            None => (Projection::First, Source::Assumed),
-        },
-    };
     let mut layout = Layout { views, border, projection, source, loose, annotation, thickness: None, roles_given: false };
     name_views(&mut layout, tol);
     layout
@@ -400,6 +406,108 @@ fn note(drawing: &Drawing) -> Option<Projection> {
         (false, true) => Some(Projection::Third),
         _ => None,
     }
+}
+
+/// The projection symbol (ISO 5456-2), if the drawing has one, and its entities: two circles
+/// about one centre (the cone's end view) beside a trapezoid (the cone side on) whose two ends
+/// are as long as the circles are across. The end view stands on the side of the cone it is
+/// seen from: by the narrow end in third-angle, by the wide end in first-angle. The lines are
+/// matched from their ends, so the symbol is found in a CAD file, a PDF or a scan alike, on any
+/// layer and in any weight. Two symbols that disagree say nothing.
+fn projection_symbol(drawing: &Drawing) -> Option<(Projection, Vec<usize>)> {
+    let circles: Vec<(usize, Point, f64)> = drawing
+        .entities
+        .iter()
+        .enumerate()
+        .filter_map(|(i, e)| match e.shape {
+            Shape::Circle { centre, radius } if radius > 0.0 => Some((i, centre, radius)),
+            _ => None,
+        })
+        .collect();
+    let lines: Vec<(usize, Point, Point)> = drawing
+        .entities
+        .iter()
+        .enumerate()
+        .filter_map(|(i, e)| match e.shape {
+            Shape::Line { a, b } => Some((i, a, b)),
+            _ => None,
+        })
+        .collect();
+    let mut found: Vec<(Projection, Vec<usize>)> = Vec::new();
+    for &(i, c, big) in &circles {
+        for &(j, c2, small) in &circles {
+            let ratio = big / small;
+            if i == j || !(1.5..=3.0).contains(&ratio) || dist(c, c2) > 0.08 * big {
+                continue;
+            }
+            let near = |p: Point| (p[0] - c[0]).abs() <= 6.0 * big && (p[1] - c[1]).abs() <= 1.4 * big;
+            let tol = 0.2 * big;
+            // The trapezoid's ends: upright lines across the circles' centre line, as long as
+            // each circle is across, on one side of them.
+            let ends = |r: f64| -> Vec<(usize, f64)> {
+                lines
+                    .iter()
+                    .filter(|&&(_, a, b)| near(a) && near(b) && (a[0] - b[0]).abs() <= tol / 2.0)
+                    .filter(|&&(_, a, b)| ((a[1] + b[1]) / 2.0 - c[1]).abs() <= tol && ((a[1] - b[1]).abs() - 2.0 * r).abs() <= 0.25 * 2.0 * r)
+                    .map(|&(k, a, b)| (k, (a[0] + b[0]) / 2.0 - c[0]))
+                    .filter(|&(_, x)| x.abs() > big)
+                    .collect()
+            };
+            for (wide, xw) in ends(big) {
+                for (narrow, xn) in ends(small) {
+                    if wide == narrow || xw.signum() != xn.signum() || (xw - xn).abs() < big {
+                        continue;
+                    }
+                    // A side joining an end of one to an end of the other.
+                    let corners = |k: usize| match drawing.entities[k].shape {
+                        Shape::Line { a, b } => [a, b],
+                        _ => [[f64::NAN; 2]; 2],
+                    };
+                    let (cw, cn) = (corners(wide), corners(narrow));
+                    let sides: Vec<usize> = lines
+                        .iter()
+                        .filter(|&&(k, a, b)| {
+                            k != wide && k != narrow && ((cw.iter().any(|&p| dist(p, a) <= tol) && cn.iter().any(|&p| dist(p, b) <= tol)) || (cw.iter().any(|&p| dist(p, b) <= tol) && cn.iter().any(|&p| dist(p, a) <= tol)))
+                        })
+                        .map(|&(k, _, _)| k)
+                        .collect();
+                    if sides.is_empty() {
+                        continue;
+                    }
+                    let projection = if xn.abs() < xw.abs() { Projection::Third } else { Projection::First };
+                    // With it go its centre lines: level lines along the circles' centre line, and
+                    // upright ones through it, within the symbol.
+                    let reach = xw.abs().max(xn.abs()) + tol;
+                    let axes = lines.iter().filter(|&&(_, a, b)| {
+                        let within = |p: Point| (p[0] - c[0]).abs() <= reach + tol && (p[1] - c[1]).abs() <= big + tol;
+                        within(a) && within(b) && (((a[1] - c[1]).abs() <= tol / 2.0 && (b[1] - c[1]).abs() <= tol / 2.0) || ((a[0] - c[0]).abs() <= tol / 2.0 && (b[0] - c[0]).abs() <= tol / 2.0))
+                    });
+                    let mut ids: Vec<usize> = vec![i, j, wide, narrow];
+                    ids.extend(sides);
+                    ids.extend(axes.map(|&(k, _, _)| k));
+                    ids.sort_unstable();
+                    ids.dedup();
+                    found.push((projection, ids));
+                }
+            }
+        }
+    }
+    let first = found.iter().position(|f| f.0 == Projection::First);
+    let third = found.iter().position(|f| f.0 == Projection::Third);
+    match (first, third) {
+        (Some(_), Some(_)) | (None, None) => None,
+        (Some(k), None) | (None, Some(k)) => {
+            let projection = found[k].0;
+            let mut ids: Vec<usize> = found.into_iter().flat_map(|f| f.1).collect();
+            ids.sort_unstable();
+            ids.dedup();
+            Some((projection, ids))
+        }
+    }
+}
+
+fn dist(a: Point, b: Point) -> f64 {
+    (a[0] - b[0]).hypot(a[1] - b[1])
 }
 
 /// A plate's thickness written on the drawing, in drawing units: "THK 6", "6 THK", "6 MM THICK",
@@ -774,6 +882,33 @@ mod tests {
         assert_eq!(t("FINISH ZINC PLATE"), None);
         assert_eq!(t("T 6"), None);
         assert_eq!(t("4 HOLES DIA 8"), None);
+    }
+
+    #[test]
+    fn the_projection_symbol_says_which_angle_and_is_not_a_view() {
+        use crate::dxf::{Entity, Layer, Units};
+        let line = |a: Point, b: Point| Entity { shape: Shape::Line { a, b }, layer: "0".into(), style: Style::Solid };
+        let circle = |r: f64| Entity { shape: Shape::Circle { centre: [0.0, 0.0], radius: r }, layer: "0".into(), style: Style::Solid };
+        // The cone to the right of its end view, its narrow end (5 across) nearer: third-angle;
+        // its wide end (10 across) nearer: first-angle. Without its sloping sides, no symbol.
+        let symbol = |narrow_x: f64, wide_x: f64, sides: bool| {
+            let mut es = vec![circle(5.0), circle(2.5), line([narrow_x, -2.5], [narrow_x, 2.5]), line([wide_x, -5.0], [wide_x, 5.0])];
+            if sides {
+                es.push(line([narrow_x, -2.5], [wide_x, -5.0]));
+                es.push(line([narrow_x, 2.5], [wide_x, 5.0]));
+            }
+            let mut layers = HashMap::default();
+            layers.insert("0".to_string(), Layer { linetype: "CONTINUOUS".into(), shown: true });
+            Drawing { units: Units::Millimetres, precision: 0.0, layers, entities: es }
+        };
+        let third = projection_symbol(&symbol(10.0, 22.0, true)).unwrap();
+        assert_eq!(third.0, Projection::Third);
+        assert_eq!(third.1, vec![0, 1, 2, 3, 4, 5]);
+        assert_eq!(projection_symbol(&symbol(22.0, 10.0, true)).unwrap().0, Projection::First);
+        assert!(projection_symbol(&symbol(10.0, 22.0, false)).is_none());
+        let l = find(&symbol(10.0, 22.0, true), None);
+        assert!(l.views.is_empty());
+        assert_eq!((l.projection, l.source), (Projection::Third, Source::Symbol));
     }
 
     fn layout(name: &str, setting: Option<Projection>) -> Layout {

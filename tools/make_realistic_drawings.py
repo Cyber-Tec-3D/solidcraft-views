@@ -14,6 +14,7 @@ from pathlib import Path
 
 import ezdxf
 
+OUT = Path(__file__).resolve().parent.parent / "tests" / "drawings" / "real"
 
 def true_values(doc, mm=1.0):
     """Dimension styles as a CAD program's drawing has them (see make_test_drawings.true_values),
@@ -482,6 +483,38 @@ def two_bosses():
     return doc
 
 
+def projection_symbol(msp, x, y, third=True, layer="0"):
+    """The ISO 5456-2 projection symbol at (x, y), 10 mm high: the end view (two circles) on the
+    side of the cone's narrow end for third-angle, of its wide end for first-angle."""
+    s = 1 if third else -1
+    msp.add_circle((x, y), 5, dxfattribs={"layer": layer})
+    msp.add_circle((x, y), 2.5, dxfattribs={"layer": layer})
+    near, far = x + s * 10, x + s * 22
+    line(msp, (near, y - 2.5), (near, y + 2.5), layer)
+    line(msp, (far, y - 5), (far, y + 5), layer)
+    line(msp, (near, y - 2.5), (far, y - 5), layer)
+    line(msp, (near, y + 2.5), (far, y + 5), layer)
+    line(msp, (x - s * 7, y), (far + s * 2, y), "CENTER")
+
+
+def symbol_plate():
+    """A plate 100 x 60 x 6 with two 10 mm holes, in front and top views stacked, third-angle,
+    which only its projection symbol says: no note, and two views lined up down the sheet cannot
+    say it. Third-angle, the lower view is the front (100 x 6) and the upper one the top; taken as
+    first-angle (the default), the plate would stand on its edge."""
+    doc, msp = setup(layers=[("OBJECT", "CONTINUOUS", 7), ("CENTER", "CENTER", 3)])
+    box_lines(msp, 0, 0, 100, 6, "OBJECT")
+    ty = 25
+    box_lines(msp, 0, ty, 100, ty + 60, "OBJECT")
+    for x in (25, 75):
+        msp.add_circle((x, ty + 30), 5, dxfattribs={"layer": "OBJECT"})
+    dim(msp, (0, -10), (0, 0), (100, 0), layer="0")
+    dim(msp, (-10, 0), (0, 0), (0, 6), angle=90, layer="0")
+    dim(msp, (-10, ty), (0, ty), (0, ty + 60), angle=90, layer="0")
+    projection_symbol(msp, 140, -20, third=True)
+    return doc
+
+
 DRAWINGS = {
     "mounting-bracket": mounting_bracket,
     "flange-plate-inch": flange_plate_inch,
@@ -496,6 +529,7 @@ DRAWINGS = {
     "inch-no-units": inch_no_units,
     "boss-plate": boss_plate,
     "two-bosses": two_bosses,
+    "symbol-plate": symbol_plate,
 }
 
 

@@ -1,6 +1,6 @@
 {
   "entry": "drawing",
-  "description": "A sheet in a textbook's style, as such sheets come off the web: A4 at 89 dpi, JPEG, no resolution in the file, outlines and thin lines close in weight, a shaded pictorial with edges heavier than the outlines, a border, a title block, and a bracket at 1:2 in three views with its front view a hatched half section. The shaded picture's edges are not taken for the outline weight; the half section's inside edges (the bore's wall, the holes' sides) are taken as hidden lines on both sides of its centre line, so the bore and holes are cut and the boss is made round. True volume 205623.360; it is within 0.1%: the corner the R10 leader touches reads R8 (issue 12).",
+  "description": "A sheet in a textbook's style, as such sheets come off the web: A4 at 89 dpi, JPEG, no resolution in the file, outlines and thin lines close in weight, a shaded pictorial with edges heavier than the outlines, a border, a title block, and a bracket at 1:2 in three views with its front view a hatched half section. The shaded picture's edges are not taken for the outline weight; the half section's inside edges (the bore's wall, the holes' sides) are taken as hidden lines on both sides of its centre line, so the bore and holes are cut and the boss is made round. The projection is read from the symbol in the title block. True volume 205623.360; it is within 0.1%: the corner the R10 leader touches reads R8 (issue 12).",
   "file": "drawings/scan/textbook-bracket.jpg",
   "params": {
     "scale": "1:2"
@@ -12,6 +12,11 @@
         "volume_mm3": 205623.36
       }
     },
-    "tolerance": 0.001
+    "tolerance": 0.001,
+    "reply": {
+      "loss_report": {
+        "summary": "Made the part from its front, top and right views, cut 3 holes and made 1 boss round (third-angle, from the projection symbol)."
+      }
+    }
   }
 }
