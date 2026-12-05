@@ -184,6 +184,7 @@ pub fn read(bytes: &[u8], scale: f64, dpi: Option<f64>) -> Result<(Drawing, Read
     square_corners(&mut out, 4.0 * pt_per_px, false);
     square_up(&mut out, 1.5 * pt_per_px);
     join_straight(&mut out, 1.5 * pt_per_px);
+    dashes_from_ink(&mut out, &centring.0, w, h, black, white, pt_per_px);
     if weights.is_none() {
         centre_lines_across(&mut out, 6.0 * pt_per_px);
     }
@@ -2591,6 +2592,103 @@ fn leaders_to_circles(entities: &mut [Entity], tol: f64) {
     }
 }
 
+/// Dashes the ink ran together: at a web page's 90 dpi, with JPEG's smear, a hidden line's gaps
+/// are a pixel or two of grey, the ink is unbroken and the line traces whole. Along each straight
+/// solid line (over 4 mm long), the grey image shows them: where the line is lighter than halfway
+/// to the paper for a pixel or more. Two gaps or more between dashes make it a hidden line, or a
+/// centre line when some are dots a third the length of the rest or less. (A thick line needs
+/// three gaps: an outline's ink is never broken so evenly.)
+fn dashes_from_ink(entities: &mut [Entity], grey: &[u8], w: usize, h: usize, black: f64, white: f64, pt_per_px: f64) {
+    let mid = (black + white) / 2.0;
+    let at = |x: f64, y: f64| -> f64 {
+        // The darkest pixel at this point and its neighbours across the line's width.
+        let (xi, yi) = (x.round() as i64, y.round() as i64);
+        if xi < 0 || yi < 0 || xi as usize >= w || yi as usize >= h {
+            return white;
+        }
+        grey[yi as usize * w + xi as usize] as f64
+    };
+    for e in entities.iter_mut() {
+        let Shape::Line { a, b } = e.shape else { continue };
+        if e.style != Style::Solid {
+            continue;
+        }
+        let len_pt = dist(a, b);
+        if len_pt < 4.0 / pdf::MM_PER_PT {
+            continue;
+        }
+        let to_px = |p: Point| [p[0] / pt_per_px, h as f64 - 1.0 - p[1] / pt_per_px];
+        let (pa, pb) = (to_px(a), to_px(b));
+        let n = (dist(pa, pb) * 2.0).ceil() as usize;
+        if n < 8 {
+            continue;
+        }
+        // Along the line, half a pixel at a time: lighter than halfway or not, taking the darkest
+        // of the line's middle and a pixel to each side (the fit can be half a pixel off).
+        let normal = {
+            let d = [pb[0] - pa[0], pb[1] - pa[1]];
+            let l = (d[0] * d[0] + d[1] * d[1]).sqrt();
+            [-d[1] / l, d[0] / l]
+        };
+        let light: Vec<bool> = (0..=n)
+            .map(|k| {
+                let t = k as f64 / n as f64;
+                let (x, y) = (pa[0] + t * (pb[0] - pa[0]), pa[1] + t * (pb[1] - pa[1]));
+                let v = [-1.0, 0.0, 1.0].iter().map(|o| at(x + o * normal[0], y + o * normal[1])).fold(white, f64::min);
+                v > mid
+            })
+            .collect();
+        // Runs of dark (dashes) and light (gaps), ignoring the line's two ends.
+        let mut runs: Vec<(bool, usize)> = Vec::new();
+        for &l in &light {
+            match runs.last_mut() {
+                Some((v, c)) if *v == l => *c += 1,
+                _ => runs.push((l, 1)),
+            }
+        }
+        while runs.first().is_some_and(|r| r.0) {
+            runs.remove(0);
+        }
+        while runs.last().is_some_and(|r| r.0) {
+            runs.pop();
+        }
+        // A gap is a pixel or more (two samples); shorter lightness is noise.
+        let gaps = runs.iter().filter(|r| r.0 && r.1 >= 2).count();
+        let thick = e.layer != THIN;
+        if gaps < if thick { 3 } else { 2 } {
+            continue;
+        }
+        // Dashes between real gaps (merging a dash split by noise), the ends' dashes left out.
+        let mut dashes: Vec<usize> = Vec::new();
+        let mut cur = 0usize;
+        for r in &runs {
+            if r.0 && r.1 >= 2 {
+                dashes.push(cur);
+                cur = 0;
+            } else {
+                cur += r.1;
+            }
+        }
+        dashes.push(cur);
+        // The first and last dashes are often cut short: the pattern is in those between.
+        let inner: Vec<usize> = if dashes.len() >= 3 { dashes[1..dashes.len() - 1].to_vec() } else { dashes.clone() };
+        let (lo, hi) = inner.iter().fold((usize::MAX, 0usize), |(l, h), d| (l.min(*d), h.max(*d)));
+        // Gaps short beside the dashes (a dash at least twice a gap): not a line of dots, nor
+        // two lines in a row.
+        let longest_gap = runs.iter().filter(|r| r.0).map(|r| r.1).max().unwrap_or(0);
+        if lo == 0 || longest_gap * 2 > dashes.iter().copied().max().unwrap_or(0) {
+            continue;
+        }
+        // A centre line's dots are short beside its dashes (a third of them or less); a hidden
+        // line's dashes are alike, but two run together where another line crosses the gap.
+        if inner.len() < 2 || lo as f64 > hi as f64 * 0.35 {
+            e.style = Style::Hidden;
+        } else if !thick {
+            e.style = Style::Centre;
+        }
+    }
+}
+
 /// Where a corner of the part ends partway along another edge (a T: a boss's side meeting a
 /// web's edge that runs on into a fillet's hook), that edge is split there, so the outline's
 /// pieces meet end to end as views and loops are found. Lines of the part only; ends within `tol`
@@ -3139,6 +3237,38 @@ pub(crate) fn join_straight(entities: &mut Vec<Entity>, tol: f64) {
             let l = dist(a, b).max(1e-12);
             ((p[0] - a[0]) * (b[1] - a[1]) - (p[1] - a[1]) * (b[0] - a[0])).abs() / l
         };
+        // Lines by the cells they pass through, to see what crosses a gap.
+        let mut through: HashMap<(i64, i64), Vec<usize>> = HashMap::default();
+        for &(i, a, b) in &lines {
+            let (x0, x1) = ((a[0].min(b[0]) / cell).floor() as i64, (a[0].max(b[0]) / cell).floor() as i64);
+            let (y0, y1) = ((a[1].min(b[1]) / cell).floor() as i64, (a[1].max(b[1]) / cell).floor() as i64);
+            if (x1 - x0 + 1) * (y1 - y0 + 1) > 400 {
+                continue;
+            }
+            for x in x0..=x1 {
+                for y in y0..=y1 {
+                    through.entry((x, y)).or_default().push(i);
+                }
+            }
+        }
+        // Two short thin pieces with a clear gap between them, nothing crossing there: dashes of a
+        // hidden line, kept apart for the dashes to be read as one (a line crossed by another is
+        // broken where it crosses, and the crossing line runs through the gap).
+        let short = 6.0 / pdf::MM_PER_PT;
+        let dashes = |i: usize, j: usize, p: Point, q: Point| {
+            let len = |k: usize| match entities[k].shape {
+                Shape::Line { a, b } => dist(a, b),
+                _ => f64::INFINITY,
+            };
+            if layer_of(i) != THIN || len(i) > short || len(j) > short || dist(p, q) < tol {
+                return false;
+            }
+            let m = [(p[0] + q[0]) / 2.0, (p[1] + q[1]) / 2.0];
+            let key = ((m[0] / cell).floor() as i64, (m[1] / cell).floor() as i64);
+            !through.get(&key).is_some_and(|ks| ks.iter().any(|&k| {
+                k != i && k != j && matches!(entities[k].shape, Shape::Line { a, b } if crate::geom::distance([a, b], [m, m]) < dist(p, q) / 2.0 + tol)
+            }))
+        };
         // Every merge this pass finds, each line in one at most; then the next pass, until none.
         // (One merge and a fresh scan each time took quadratic time on busy drawings.)
         let mut used = vec![false; entities.len()];
@@ -3161,7 +3291,7 @@ pub(crate) fn join_straight(entities: &mut Vec<Entity>, tol: f64) {
                             let cos = (u[0] * v[0] + u[1] * v[1]) / (lu * lv);
                             let allowed = 3.0f64.to_radians().max((tol * 1.5 / lu.min(lv)).atan()).min(15.0f64.to_radians());
                             // Opposite ways from the joint, and each end in line with the other line.
-                            if cos < -allowed.cos() && off(end_j, end_i, far_i) < tol * 1.5 && off(end_i, end_j, far_j) < tol * 1.5 {
+                            if cos < -allowed.cos() && off(end_j, end_i, far_i) < tol * 1.5 && off(end_i, end_j, far_j) < tol * 1.5 && !dashes(i, j, end_i, end_j) {
                                 used[i] = true;
                                 used[j] = true;
                                 merges.push((i, j, far_i, far_j));
@@ -3490,6 +3620,46 @@ mod tests {
         drop_hanging_stubs(&mut es, 0.6);
         assert_eq!(es.len(), 4, "{es:?}");
         assert!(es.iter().any(|e| matches!(e.shape, Shape::Line { a, b } if a == [100.0, 0.0] && b == [101.0, 1.0])));
+    }
+
+    #[test]
+    fn dashes_the_ink_ran_together_are_read_from_the_grey() {
+        // A thin vertical line at 89 dpi, 60 pixels long: dashes of 16 pixels with gaps of a pixel
+        // and a half of light grey (JPEG's smear), as a textbook's hidden line comes; beside it a
+        // centre line, long dashes with a dot between; and a solid line.
+        let (w, h) = (40usize, 80usize);
+        let mut grey = vec![250u8; w * h];
+        for y in 10..70 {
+            let dash = (y - 10) % 18 >= 16;
+            grey[y * w + 10] = if dash { 170 } else { 0 };
+            let c = (y - 10) % 30;
+            grey[y * w + 20] = if (22..24).contains(&c) || (26..28).contains(&c) { 240 } else { 0 };
+            grey[y * w + 30] = 0;
+        }
+        let px = 72.0 / 89.0;
+        let line = |x: f64| Entity { shape: Shape::Line { a: [x * px, (h as f64 - 1.0 - 10.0) * px], b: [x * px, (h as f64 - 1.0 - 69.0) * px] }, layer: THIN.into(), style: Style::Solid };
+        let mut es = vec![line(10.0), line(20.0), line(30.0)];
+        dashes_from_ink(&mut es, &grey, w, h, 0.0, 250.0, px);
+        assert_eq!(es[0].style, Style::Hidden);
+        assert_eq!(es[1].style, Style::Centre);
+        assert_eq!(es[2].style, Style::Solid);
+    }
+
+    #[test]
+    fn dashes_are_not_rejoined_but_a_crossed_line_is() {
+        let thin = |a: Point, b: Point| Entity { shape: Shape::Line { a, b }, layer: THIN.into(), style: Style::Solid };
+        let mut es = vec![
+            // Two dashes with a clear gap: they stay apart.
+            thin([0.0, 0.0], [0.0, 10.0]),
+            thin([0.0, 12.0], [0.0, 22.0]),
+            // A line broken where another crosses it: one again.
+            thin([20.0, 0.0], [20.0, 10.0]),
+            thin([20.0, 12.0], [20.0, 22.0]),
+            thin([15.0, 11.0], [25.0, 11.0]),
+        ];
+        join_straight(&mut es, 1.0);
+        assert_eq!(es.len(), 4, "{es:?}");
+        assert!(es.iter().any(|e| matches!(e.shape, Shape::Line { a, b } if a[0] == 20.0 && (dist(a, b) - 22.0).abs() < 1e-9)));
     }
 
     #[test]

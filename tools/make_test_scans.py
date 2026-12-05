@@ -27,7 +27,8 @@ edges and true widths, as a scanner gives. Variants:
   link-web.jpg              a link as textbook modelling exercises draw it (two bosses, a web
                             whose arcs run smoothly into them, a slot, the bosses' circles drawn
                             whole), top and front views at 1:1.25, outlines 0.8 mm and thin
-                            lines 0.3 and ISO dashes (3 mm) as textbooks print them, 89 dpi,
+                            lines 0.3, hidden lines in long dashes with gaps of 0.6 mm (a pixel
+                            or two, run together by the ink), as textbooks print them, 89 dpi,
                             JPEG: where an arc
                             runs into a boss the two lines are one smudge for a long way
   one-weight-plate.png      the plate at 200 dpi with every line printed 0.35 mm (outlines,
@@ -353,7 +354,7 @@ def main():
         web = render(Path(tmp) / "corner-plate-web.pdf", 150)
         box = Image.eval(web.convert("L"), lambda v: 255 - v).getbbox()
         web.crop((box[0] - 20, box[1] - 20, box[2] + 20, box[3] + 20)).save(OUT / "corner-plate-web.png", dpi=(150, 150))
-        print_pdf(drawings / "real" / "link.dxf", Path(tmp) / "link-web.pdf", scale=1.25, weights=(0.8, 0.3), dash=PT)
+        print_pdf(drawings / "real" / "link.dxf", Path(tmp) / "link-web.pdf", scale=1.25, weights=(0.8, 0.3), dash=PT, hidden=(4.5, 0.6))
         web = render(Path(tmp) / "link-web.pdf", 89)
         box = Image.eval(web.convert("L"), lambda v: 255 - v).getbbox()
         web.crop((box[0] - 15, box[1] - 15, box[2] + 15, box[3] + 15)).save(OUT / "link-web.jpg", quality=75, dpi=(89, 89))

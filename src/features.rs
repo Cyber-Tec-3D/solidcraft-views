@@ -127,7 +127,8 @@ pub fn find(drawing: &Drawing, layout: &Layout) -> Found {
                 }) else {
                     continue;
                 };
-                let edges = sides(drawing, other, d, side, ranges[k], tol);
+                // A scan's sizes, each rounded on its own, can be a step apart between views.
+                let edges = sides(drawing, other, d, side, ranges[k], tol + 2.0 * drawing.precision);
                 if let Some((span, ids)) = edges.hidden {
                     spans.push(span);
                     hidden_used.extend(ids);

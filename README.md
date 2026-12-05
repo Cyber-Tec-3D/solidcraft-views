@@ -178,6 +178,11 @@ Scanned or flat-photographed drawings, as PNG or JPEG, open too. No AI: classic 
   edges of shading do not move it, even when the outlines are only half as heavy again as the
   thin lines (as a textbook page off the web comes) and a shaded picture's edges are heavier
   than either.
+- **Hidden lines whose gaps the ink closed**: textbooks draw hidden lines in long dashes with
+  short gaps, which at a web page's 90 dpi and with JPEG's smear are a pixel or two of grey, so
+  the line traces whole. Along each line the grey image is read for its gaps: even dashes make a
+  hidden line, long dashes with dots a centre line. Dashes are not rejoined across a clear gap,
+  and a long dash a centre line crosses is still a dash among others.
 - **Busy sheets**: solid shading (a shaded picture, a filled area) is set aside before the ink is
   thinned, and dashes are only joined across gaps like their own, so an extension line beside one
   view does not join the next view's hidden line. A fillet traced in pieces (where a leader's

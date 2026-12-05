@@ -52,11 +52,12 @@ def linetype(doc, e):
 
 
 class Printer:
-    def __init__(self, c, scale, origin, broken_dashes=False, one_weight=None, weights=(0.5, 0.25), dash=1.0):
+    def __init__(self, c, scale, origin, broken_dashes=False, one_weight=None, weights=(0.5, 0.25), dash=1.0, hidden=None):
         self.c, self.k, self.origin, self.broken = c, PT / scale, origin, broken_dashes
         self.one_weight = one_weight
         self.weights = weights
         self.dash = dash
+        self.hidden = hidden
 
     def p(self, x, y):
         return (x - self.origin[0]) * self.k + 20 * PT, (y - self.origin[1]) * self.k + 20 * PT
@@ -66,7 +67,8 @@ class Printer:
         # hidden and centre lines, and dimensions ("THIN"); or the weights given.
         # Or every line one weight (mm), as many hand drawings and some CAD prints come.
         self.c.setLineWidth((self.one_weight or (self.weights[0] if kind == "CONTINUOUS" else self.weights[1])) * PT)
-        self.c.setDash([v * self.dash for v in DASHES[kind]] if kind in DASHES and not self.broken else [])
+        pattern = list(self.hidden) if kind == "HIDDEN" and self.hidden else DASHES.get(kind)
+        self.c.setDash([v * self.dash for v in pattern] if pattern and not self.broken else [])
 
     def line(self, a, b, kind):
         if self.broken and kind in DASHES:
@@ -139,16 +141,17 @@ class Printer:
                 self.entity(doc, v, None if t == "INSERT" else "THIN")
 
 
-def print_pdf(dxf, pdf, scale=1.0, notes=(), broken_dashes=False, rotate=False, one_weight=None, weights=(0.5, 0.25), dash=1.0):
+def print_pdf(dxf, pdf, scale=1.0, notes=(), broken_dashes=False, rotate=False, one_weight=None, weights=(0.5, 0.25), dash=1.0, hidden=None):
     """`dash`: the dash patterns' unit, in points (1: the patterns' numbers are points; PT: they
-    are millimetres, as ISO 128 dashes on a printed page are)."""
+    are millimetres, as ISO 128 dashes on a printed page are). `hidden`: the hidden lines' own
+    pattern (dash, gap), in the same unit, in place of the usual."""
     doc = ezdxf.readfile(dxf)
     msp = doc.modelspace()
     # The drawing's lower-left corner on the paper's.
     box = bbox.extents(msp)
     origin = (box.extmin.x, box.extmin.y)
     c = canvas.Canvas(str(pdf), pagesize=landscape(A3))
-    printer = Printer(c, scale, origin, broken_dashes, one_weight, weights, dash)
+    printer = Printer(c, scale, origin, broken_dashes, one_weight, weights, dash, hidden)
     for e in msp:
         printer.entity(doc, e)
     for i, note in enumerate(notes):
