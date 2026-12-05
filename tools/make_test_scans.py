@@ -21,6 +21,9 @@ edges and true widths, as a scanner gives. Variants:
                             its dimensions' extension lines touch
   plate-screen-dpi.jpg      the plate at 150 dpi saved saying 72 dpi, as images saved for the
                             web say whatever their size: the page, not the file, gives its size
+  corner-plate-web.png      a plate in one view as dimensioning exercises come off the web: every
+                            line 0.3 mm, drawn at 1:2.9, 150 dpi, cropped to the drawing (no
+                            border), 336 x 596 pixels; radius leaders touch its corners
   one-weight-plate.png      the plate at 200 dpi with every line printed 0.35 mm (outlines,
                             dimensions, centre lines), as many hand drawings and some CAD prints
                             come: no weights to tell the part from its dimensions
@@ -340,6 +343,10 @@ def main():
         render(Path(tmp) / "one-weight-plate.pdf", 200).save(OUT / "one-weight-plate.png", dpi=(200, 200))
         print_pdf(drawings / "real" / "mounting-bracket.dxf", Path(tmp) / "one-weight-bracket.pdf", one_weight=0.35)
         render(Path(tmp) / "one-weight-bracket.pdf", 200).save(OUT / "one-weight-bracket.png", dpi=(200, 200))
+        print_pdf(drawings / "real" / "corner-plate.dxf", Path(tmp) / "corner-plate-web.pdf", scale=2.9, one_weight=0.3)
+        web = render(Path(tmp) / "corner-plate-web.pdf", 150)
+        box = Image.eval(web.convert("L"), lambda v: 255 - v).getbbox()
+        web.crop((box[0] - 20, box[1] - 20, box[2] + 20, box[3] + 20)).save(OUT / "corner-plate-web.png", dpi=(150, 150))
         textbook_pdf(Path(tmp) / "textbook-bracket.pdf")
         render(Path(tmp) / "textbook-bracket.pdf", 89).save(OUT / "textbook-bracket.jpg", quality=75)
     roughen(render(PDFS / "field-sketch.pdf", 150), 0.8, seed=3).save(OUT / "field-sketch.jpg", quality=80, dpi=(150, 150))

@@ -1,0 +1,18 @@
+{
+  "entry": "drawing",
+  "description": "The corner plate as dimensioning exercises come off the web: every line 0.3 mm, drawn at 1:2.9, 150 dpi, cropped to the drawing, 336 x 596 pixels; scale 1:2.9 and 10 mm given. Its extension lines run only half a millimetre past their dimension lines (the drawing shrunk), cross the outline on their way from the holes' centres, and end by arrowheads' crumbs; its 15 mm holes, 30 pixels across, are cut in four by their centre marks.",
+  "file": "drawings/scan/corner-plate-web.png",
+  "params": {
+    "thickness": 10,
+    "scale": "1:2.9"
+  },
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 223779.805
+      }
+    },
+    "tolerance": 0.02
+  }
+}

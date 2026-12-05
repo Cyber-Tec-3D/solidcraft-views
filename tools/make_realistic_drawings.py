@@ -515,6 +515,72 @@ def symbol_plate():
     return doc
 
 
+def filleted_polygon(msp, pts, radii, layer="0"):
+    """A polygon (corners anticlockwise) with each corner rounded to its radius, as separate lines
+    and arcs. Returns its area."""
+    n = len(pts)
+    tangents = []  # (point leaving the previous edge, point joining the next edge) per corner
+    for i in range(n):
+        p, c, q = pts[i - 1], pts[i], pts[(i + 1) % n]
+        u = (p[0] - c[0], p[1] - c[1])
+        v = (q[0] - c[0], q[1] - c[1])
+        lu, lv = math.hypot(*u), math.hypot(*v)
+        u, v = (u[0] / lu, u[1] / lu), (v[0] / lv, v[1] / lv)
+        half = math.acos(max(-1.0, min(1.0, u[0] * v[0] + u[1] * v[1]))) / 2
+        t = radii[i] / math.tan(half)
+        a = (c[0] + u[0] * t, c[1] + u[1] * t)
+        b = (c[0] + v[0] * t, c[1] + v[1] * t)
+        bis = (u[0] + v[0], u[1] + v[1])
+        lb = math.hypot(*bis)
+        d = radii[i] / math.sin(half)
+        centre = (c[0] + bis[0] / lb * d, c[1] + bis[1] / lb * d)
+        start = math.degrees(math.atan2(a[1] - centre[1], a[0] - centre[0]))
+        end = math.degrees(math.atan2(b[1] - centre[1], b[0] - centre[0]))
+        msp.add_arc(centre, radii[i], start, end, dxfattribs={"layer": layer})
+        tangents.append((a, b, 2 * half, radii[i]))
+    area = 0.0
+    for i in range(n):
+        b = tangents[i][1]
+        a = tangents[(i + 1) % n][0]
+        line(msp, b, a, layer)
+    # The polygon's area, less what each round corner cuts off.
+    for i in range(n):
+        p, q = pts[i], pts[(i + 1) % n]
+        area += p[0] * q[1] - q[0] * p[1]
+    area /= 2
+    for _, _, angle, r in tangents:
+        turn = math.pi - angle
+        area -= r * r * (1 / math.tan(angle / 2) - turn / 2)
+    return area
+
+
+def corner_plate():
+    """A plate in one view, as dimensioning exercises are drawn: 110 x 240 with its bottom left
+    corner cut off at 45 degrees (70 along each side), the cut's ends rounded R20 and R15 and the
+    other corners R15, four 15 mm holes and a 30 mm bore, each with its centre marks; hole
+    positions dimensioned from the holes' centres, so extension lines cross the outline. 10 thick.
+    Volume: the plate less the holes, 10 thick."""
+    doc, msp = setup(layers=[("OBJECT", "CONTINUOUS", 7), ("CENTER", "CENTER", 3)])
+    area = filleted_polygon(msp, [(0, 70), (70, 0), (110, 0), (110, 240), (0, 240)], [20, 15, 15, 15, 15], "OBJECT")
+    holes = [((20, 225), 7.5), ((20, 135), 7.5), ((95, 225), 7.5), ((95, 75), 7.5), ((55, 150), 15)]
+    for (x, y), r in holes:
+        msp.add_circle((x, y), r, dxfattribs={"layer": "OBJECT"})
+        line(msp, (x - r - 3.5, y), (x + r + 3.5, y), "CENTER")
+        line(msp, (x, y - r - 3.5), (x, y + r + 3.5), "CENTER")
+        area -= math.pi * r * r
+    dim(msp, (0, -14), (0, 70), (110, 0), layer="0")
+    dim(msp, (20, 252), (20, 225), (95, 225), layer="0")
+    dim(msp, (124, 0), (110, 0), (110, 240), angle=90, layer="0")
+    dim(msp, (-14, 135), (20, 135), (20, 225), angle=90, layer="0")
+    dim(msp, (117, 75), (95, 75), (55, 150), angle=90, layer="0")
+    diameter(msp, (20, 225), 7.5, text="4X %%c15", layer="0")
+    diameter(msp, (55, 150), 15, text="%%c30", layer="0")
+    msp.add_radius_dim(center=(15, 225), radius=15, angle=135, dxfattribs={"layer": "0"}).render()
+    msp.add_radius_dim(center=(95, 15), radius=15, angle=-45, dxfattribs={"layer": "0"}).render()
+    print(f"corner-plate volume {area * 10:.3f}")
+    return doc
+
+
 DRAWINGS = {
     "mounting-bracket": mounting_bracket,
     "flange-plate-inch": flange_plate_inch,
@@ -530,6 +596,7 @@ DRAWINGS = {
     "boss-plate": boss_plate,
     "two-bosses": two_bosses,
     "symbol-plate": symbol_plate,
+    "corner-plate": corner_plate,
 }
 
 
