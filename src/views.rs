@@ -144,6 +144,15 @@ pub fn find(drawing: &Drawing, setting: Option<Projection>) -> Layout {
     let tol = (size * 1e-5).max(1e-9).max(drawing.precision);
 
     let mut groups = touching_groups(&pieces, all, tol);
+    // A hidden edge lies within the part's visible outline, always: a view's size is its visible
+    // lines' box. (A dash of a centre line past the part, read as a hidden line on a coarse scan,
+    // would make the view wider and keep it from lining up with the others.)
+    for g in groups.iter_mut().filter(|g| g.outline.is_some()) {
+        let visible = g.entities.iter().map(|&i| &drawing.entities[i]).filter(|e| e.style == Style::Solid).filter_map(|e| geom::extent_of(&geom::segments(&e.shape))).reduce(geom::union);
+        if visible.is_some() {
+            g.outline = visible;
+        }
+    }
 
     // 2. The border, with whatever touches it.
     let mut border = Vec::new();

@@ -24,6 +24,12 @@ edges and true widths, as a scanner gives. Variants:
   corner-plate-web.png      a plate in one view as dimensioning exercises come off the web: every
                             line 0.3 mm, drawn at 1:2.9, 150 dpi, cropped to the drawing (no
                             border), 336 x 596 pixels; radius leaders touch its corners
+  link-web.jpg              a link as textbook modelling exercises draw it (two bosses, a web
+                            whose arcs run smoothly into them, a slot, the bosses' circles drawn
+                            whole), top and front views at 1:1.25, outlines 0.8 mm and thin
+                            lines 0.3 and ISO dashes (3 mm) as textbooks print them, 89 dpi,
+                            JPEG: where an arc
+                            runs into a boss the two lines are one smudge for a long way
   one-weight-plate.png      the plate at 200 dpi with every line printed 0.35 mm (outlines,
                             dimensions, centre lines), as many hand drawings and some CAD prints
                             come: no weights to tell the part from its dimensions
@@ -337,7 +343,7 @@ def main():
     render(PDFS / "plate-with-holes.pdf", 150).save(OUT / "plate-no-dpi.png")
     render(PDFS / "plate-with-holes.pdf", 150).save(OUT / "plate-screen-dpi.jpg", quality=90, dpi=(72, 72))
     with tempfile.TemporaryDirectory() as tmp:
-        from make_test_pdfs import print_pdf
+        from make_test_pdfs import PT, print_pdf
         drawings = ROOT / "tests" / "drawings"
         print_pdf(drawings / "plate-with-holes.dxf", Path(tmp) / "one-weight-plate.pdf", notes=["SCALE 1:1"], one_weight=0.35)
         render(Path(tmp) / "one-weight-plate.pdf", 200).save(OUT / "one-weight-plate.png", dpi=(200, 200))
@@ -347,6 +353,10 @@ def main():
         web = render(Path(tmp) / "corner-plate-web.pdf", 150)
         box = Image.eval(web.convert("L"), lambda v: 255 - v).getbbox()
         web.crop((box[0] - 20, box[1] - 20, box[2] + 20, box[3] + 20)).save(OUT / "corner-plate-web.png", dpi=(150, 150))
+        print_pdf(drawings / "real" / "link.dxf", Path(tmp) / "link-web.pdf", scale=1.25, weights=(0.8, 0.3), dash=PT)
+        web = render(Path(tmp) / "link-web.pdf", 89)
+        box = Image.eval(web.convert("L"), lambda v: 255 - v).getbbox()
+        web.crop((box[0] - 15, box[1] - 15, box[2] + 15, box[3] + 15)).save(OUT / "link-web.jpg", quality=75, dpi=(89, 89))
         textbook_pdf(Path(tmp) / "textbook-bracket.pdf")
         render(Path(tmp) / "textbook-bracket.pdf", 89).save(OUT / "textbook-bracket.jpg", quality=75)
     roughen(render(PDFS / "field-sketch.pdf", 150), 0.8, seed=3).save(OUT / "field-sketch.jpg", quality=80, dpi=(150, 150))

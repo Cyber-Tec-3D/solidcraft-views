@@ -483,18 +483,19 @@ def two_bosses():
     return doc
 
 
-def projection_symbol(msp, x, y, third=True, layer="0"):
-    """The ISO 5456-2 projection symbol at (x, y), 10 mm high: the end view (two circles) on the
-    side of the cone's narrow end for third-angle, of its wide end for first-angle."""
+def projection_symbol(msp, x, y, third=True, layer="0", k=1.0):
+    """The ISO 5456-2 projection symbol at (x, y), 10 mm high (times k, for a drawing printed at
+    1:k, so it prints 10 mm): the end view (two circles) on the side of the cone's narrow end for
+    third-angle, of its wide end for first-angle."""
     s = 1 if third else -1
-    msp.add_circle((x, y), 5, dxfattribs={"layer": layer})
-    msp.add_circle((x, y), 2.5, dxfattribs={"layer": layer})
-    near, far = x + s * 10, x + s * 22
-    line(msp, (near, y - 2.5), (near, y + 2.5), layer)
-    line(msp, (far, y - 5), (far, y + 5), layer)
-    line(msp, (near, y - 2.5), (far, y - 5), layer)
-    line(msp, (near, y + 2.5), (far, y + 5), layer)
-    line(msp, (x - s * 7, y), (far + s * 2, y), "CENTER")
+    msp.add_circle((x, y), 5 * k, dxfattribs={"layer": layer})
+    msp.add_circle((x, y), 2.5 * k, dxfattribs={"layer": layer})
+    near, far = x + s * 10 * k, x + s * 22 * k
+    line(msp, (near, y - 2.5 * k), (near, y + 2.5 * k), layer)
+    line(msp, (far, y - 5 * k), (far, y + 5 * k), layer)
+    line(msp, (near, y - 2.5 * k), (far, y - 5 * k), layer)
+    line(msp, (near, y + 2.5 * k), (far, y + 5 * k), layer)
+    line(msp, (x - s * 7 * k, y), (far + s * 2 * k, y), "CENTER")
 
 
 def symbol_plate():
@@ -581,6 +582,165 @@ def corner_plate():
     return doc
 
 
+def arc_through(msp, centre, r, p, q, ccw, layer):
+    """The arc of the circle (centre, r) from point p to point q, going anticlockwise or not."""
+    a = math.degrees(math.atan2(p[1] - centre[1], p[0] - centre[0]))
+    b = math.degrees(math.atan2(q[1] - centre[1], q[0] - centre[0]))
+    start, end = (a, b) if ccw else (b, a)
+    msp.add_arc(centre, r, start, end, dxfattribs={"layer": layer})
+    return start, end
+
+
+def arc_points(centre, r, start, end, n=400):
+    sweep = (end - start) % 360
+    return [(centre[0] + r * math.cos(math.radians(start + sweep * k / n)), centre[1] + r * math.sin(math.radians(start + sweep * k / n))) for k in range(n + 1)]
+
+
+def shoelace(pts):
+    return abs(sum(p[0] * q[1] - q[0] * p[1] for p, q in zip(pts, pts[1:] + pts[:1]))) / 2
+
+
+def towards(o, r, c):
+    """The point at distance r from o towards c."""
+    d = math.dist(o, c)
+    return (o[0] + r * (c[0] - o[0]) / d, o[1] + r * (c[1] - o[1]) / d)
+
+
+def meet(c1, r1, c2, r2, upper=True):
+    """Where two circles cross: the crossing with the greater y, or the lesser."""
+    d = math.dist(c1, c2)
+    a = (r1 * r1 - r2 * r2 + d * d) / (2 * d)
+    h = math.sqrt(r1 * r1 - a * a)
+    m = (c1[0] + a * (c2[0] - c1[0]) / d, c1[1] + a * (c2[1] - c1[1]) / d)
+    ps = [(m[0] + h * (c2[1] - c1[1]) / d, m[1] - h * (c2[0] - c1[0]) / d), (m[0] - h * (c2[1] - c1[1]) / d, m[1] + h * (c2[0] - c1[0]) / d)]
+    return max(ps, key=lambda p: p[1]) if upper else min(ps, key=lambda p: p[1])
+
+
+def clip(pts, x, right):
+    """The part of a polygon left (or right) of x."""
+    inside = (lambda p: p[0] >= x) if right else (lambda p: p[0] <= x)
+    out = []
+    for p, q in zip(pts, pts[1:] + pts[:1]):
+        if inside(p):
+            out.append(p)
+        if inside(p) != inside(q):
+            t = (x - p[0]) / (q[0] - p[0])
+            out.append((x, p[1] + t * (q[1] - p[1])))
+    return out if len(out) > 2 else [(0, 0)] * 3
+
+
+def link():
+    """A link, as textbook modelling exercises draw it, top view over front view (third-angle,
+    with the symbol): bosses 60 and 42 across, 105 apart, 20 tall; between them a web 10 thick,
+    its upper edge an R115 arc and its lower edge an R60 arc, each running smoothly into both
+    bosses; a slot through the web 8 in from both edges, ending on the bosses, its corners R8. The
+    bosses' circles are drawn whole, through the web and up to the slot, as the textbook draws
+    them. A 30 mm bore with an 8 mm keyway (33 from the bore's bottom to its top) and a 20 mm hole.
+    Volume: the bosses 20 tall and the web outside them 10 tall, less the slot, bore and hole;
+    and, as two views show it, the web beside the bosses as tall as they are."""
+    doc, msp = setup(layers=[("OBJECT", "CONTINUOUS", 7), ("HIDDEN", "HIDDEN", 1), ("CENTER", "CENTER", 3)])
+    L, R = (0.0, 0.0), (105.0, 0.0)
+    rl, rr = 30.0, 21.0
+    ty = 0.0  # the top view's bosses on y = 0; the front view below it
+    O = meet(L, 115 - rl, R, 115 - rr, upper=False)  # the R115 arc's centre
+    P = meet(L, 60 + rl, R, 60 + rr, upper=False)  # the R60 arc's centre
+    # The bosses, whole.
+    msp.add_circle(L, rl, dxfattribs={"layer": "OBJECT"})
+    msp.add_circle(R, rr, dxfattribs={"layer": "OBJECT"})
+    # The web's edges, from one boss to the other.
+    top_l, top_r = towards(O, 115, L), towards(O, 115, R)
+    bot_l, bot_r = towards(P, 60, L), towards(P, 60, R)
+    s1, e1 = arc_through(msp, O, 115, top_r, top_l, True, "OBJECT")
+    s2, e2 = arc_through(msp, P, 60, bot_r, bot_l, True, "OBJECT")
+    # The web outside the bosses: its outline, round.
+    web = arc_points(O, 115, s1, e1)
+    a = math.degrees(math.atan2(top_l[1], top_l[0])); b = math.degrees(math.atan2(bot_l[1], bot_l[0]))
+    web += arc_points(L, rl, b, a)[::-1]  # down the left boss's right side (clockwise)
+    web += arc_points(P, 60, s2, e2)[::-1]
+    a = math.degrees(math.atan2(bot_r[1], bot_r[0] - 105)); b = math.degrees(math.atan2(top_r[1], top_r[0] - 105))
+    web += arc_points(R, rr, b, a)[::-1]  # up the right boss's left side
+    web_area = shoelace(web)
+    # The slot: R107 above (from O), R68 below (from P), the bosses at its ends, corners R8.
+    f = 8.0
+    corners = []
+    for boss, rb in ((L, rl), (R, rr)):
+        ft = meet(O, 107 - f, boss, rb + f, upper=True)  # a corner against the R107 edge
+        fb = meet(P, 68 + f, boss, rb + f, upper=True)  # and against the R68 edge
+        corners.append((ft, fb, boss, rb))
+    slot = []
+    (ftl, fbl, _, _), (ftr, fbr, _, _) = corners
+    # Top edge from the right corner to the left one (anticlockwise about O).
+    t_r, t_l = towards(O, 107, ftr), towards(O, 107, ftl)
+    st, en = arc_through(msp, O, 107, t_r, t_l, True, "OBJECT")
+    slot += arc_points(O, 107, st, en)
+    # Left top corner: from the top edge to the boss (anticlockwise about the corner's centre).
+    bl_t = towards(ftl, f, L)
+    st, en = arc_through(msp, ftl, f, t_l, bl_t, True, "OBJECT")
+    slot += arc_points(ftl, f, st, en)
+    # Down the left boss (clockwise about it) to the bottom corner.
+    bl_b = towards(fbl, f, L)
+    st, en = arc_through(msp, L, rl, bl_t, bl_b, False, "OBJECT")
+    slot += arc_points(L, rl, st, en)[::-1]
+    b_l = towards(P, 68, fbl)
+    st, en = arc_through(msp, fbl, f, bl_b, b_l, True, "OBJECT")
+    slot += arc_points(fbl, f, st, en)
+    b_r = towards(P, 68, fbr)
+    st, en = arc_through(msp, P, 68, b_l, b_r, False, "OBJECT")
+    slot += arc_points(P, 68, st, en)[::-1]
+    br_b = towards(fbr, f, R)
+    st, en = arc_through(msp, fbr, f, b_r, br_b, True, "OBJECT")
+    slot += arc_points(fbr, f, st, en)
+    br_t = towards(ftr, f, R)
+    st, en = arc_through(msp, R, rr, br_b, br_t, False, "OBJECT")
+    slot += arc_points(R, rr, st, en)[::-1]
+    st, en = arc_through(msp, ftr, f, br_t, t_r, True, "OBJECT")
+    slot += arc_points(ftr, f, st, en)
+    slot_area = shoelace(slot)
+    # The bore and its keyway, 8 wide, up to 33 above the bore's bottom; the hole.
+    k = math.sqrt(15 * 15 - 4 * 4)
+    a = math.degrees(math.atan2(k, 4))
+    msp.add_arc(L, 15, 180 - a, a, dxfattribs={"layer": "OBJECT"})  # all but the keyway's gap
+    msp.add_lwpolyline([(4, k), (4, 18), (-4, 18), (-4, k)], dxfattribs={"layer": "OBJECT"})
+    keyway = sum(18 - math.sqrt(225 - x * x) for x in [(-4 + 8 * (i + 0.5) / 2000) for i in range(2000)]) * 8 / 2000
+    msp.add_circle(R, 10, dxfattribs={"layer": "OBJECT"})
+    for c, r in ((L, rl), (R, rr)):
+        line(msp, (c[0] - r - 4, c[1]), (c[0] + r + 4, c[1]), "CENTER")
+        line(msp, (c[0], c[1] - r - 4), (c[0], c[1] + r + 4), "CENTER")
+    # The front view, below: bosses full height, the web between them 5 to 15 up.
+    fy = -75.0
+    msp.add_lwpolyline([(-30, fy), (30, fy), (30, fy + 5), (84, fy + 5), (84, fy), (126, fy), (126, fy + 20), (84, fy + 20), (84, fy + 15), (30, fy + 15), (30, fy + 20), (-30, fy + 20)], close=True, dxfattribs={"layer": "OBJECT"})
+    for x in (-15, 15, -4, 4, 95, 115):
+        line(msp, (x, fy), (x, fy + 20), "HIDDEN")
+    # The slot's ends, through the web.
+    for x in (min(p[0] for p in slot), max(p[0] for p in slot)):
+        line(msp, (x, fy + 5), (x, fy + 15), "HIDDEN")
+    line(msp, (-34, fy + 10), (130, fy + 10), "CENTER")
+    for x in (0, 105):
+        line(msp, (x, fy - 4), (x, fy + 24), "CENTER")
+    # Dimensions, as the textbook places them.
+    dim(msp, (0, -50), (0, 0), (105, 0), layer="0")
+    dim(msp, (-42, 0), (0, -15), (0, 18), angle=90, layer="0")
+    dim(msp, (-42, fy), (-30, fy), (-30, fy + 20), angle=90, layer="0")
+    dim(msp, (60, fy + 28), (60, fy + 15), (60, fy + 5), angle=90, layer="0")
+    dim(msp, (-4, 30), (-4, 18), (4, 18), layer="0")
+    diameter(msp, L, rl, angle=225, layer="0")
+    diameter(msp, L, 15, angle=-45, layer="0")
+    diameter(msp, R, rr, angle=-30, layer="0")
+    diameter(msp, R, 10, angle=40, layer="0")
+    msp.add_radius_dim(center=O, radius=115, angle=80, dxfattribs={"layer": "0"}).render()
+    msp.add_radius_dim(center=P, radius=60, angle=95, dxfattribs={"layer": "0"}).render()
+    projection_symbol(msp, -20, fy - 30, third=True, k=1.25)
+    discs = math.pi * (rl * rl + rr * rr) - math.pi * (15 * 15 + 10 * 10) - keyway
+    volume = 20 * discs + 10 * (web_area - slot_area)
+    # Two views cannot say the web stays 10 thick where it passes the bosses: there the front view
+    # shows the boss's full height. Read from the views, the web beside the bosses (left of x =
+    # 30, right of x = 84) is 20 tall; the slot is cut 10 deep, there as everywhere.
+    beside = shoelace(clip(web, 30, False)) + shoelace(clip(web, 84, True))
+    as_drawn = volume + 10 * beside
+    print(f"link volume {volume:.3f}, as the views show it {as_drawn:.3f}")
+    return doc
+
+
 DRAWINGS = {
     "mounting-bracket": mounting_bracket,
     "flange-plate-inch": flange_plate_inch,
@@ -597,6 +757,7 @@ DRAWINGS = {
     "two-bosses": two_bosses,
     "symbol-plate": symbol_plate,
     "corner-plate": corner_plate,
+    "link": link,
 }
 
 

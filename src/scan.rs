@@ -200,10 +200,14 @@ pub fn read(bytes: &[u8], scale: f64, dpi: Option<f64>) -> Result<(Drawing, Read
         leader_stubs_on_circles(&mut out, 3.0 / pdf::MM_PER_PT, 4.0 * pt_per_px);
     }
     drop_scraps_on_circles(&mut out, 1.5 * pt_per_px);
+    ends_onto_circles(&mut out, 4.0 * pt_per_px, 1.5 * pt_per_px);
     if weights.is_some() {
         bridge_gaps(&mut out, 4.0 * pt_per_px, 1.5 * pt_per_px);
     }
     level_dashes(&mut out, 3.0 / pdf::MM_PER_PT, pt_per_px);
+    split_at_tees(&mut out, 1.5 * pt_per_px);
+    drop_hanging_stubs(&mut out, 1.5 * pt_per_px);
+    close_slots_on_circles(&mut out, 1.5 * pt_per_px);
     // Closed loops far smaller than lettering are letters (an O, a 0, the holes of an 8).
     let letter = 1.0 / pdf::MM_PER_PT;
     for e in out.iter_mut() {
@@ -266,6 +270,26 @@ pub fn round_views(drawing: &mut Drawing, layout: &crate::views::Layout, step: f
         return;
     }
     let snap = |v: f64, o: f64| o + ((v - o) / step).round() * step;
+    // Ends lying on a circle (an edge run smoothly into a boss, put there by `ends_onto_circles`):
+    // which circle, to put them back on it once both are rounded.
+    let circles: Vec<usize> = drawing.entities.iter().enumerate().filter(|(_, e)| e.layer == "0" && matches!(e.shape, Shape::Circle { .. })).map(|(i, _)| i).collect();
+    let on_circle = |p: Point, entities: &[Entity]| {
+        circles.iter().copied().find(|&c| matches!(entities[c].shape, Shape::Circle { centre, radius } if (dist(p, centre) - radius).abs() < 0.01))
+    };
+    let mut landed: Vec<(usize, Option<usize>, Option<usize>)> = Vec::new();
+    for (i, e) in drawing.entities.iter().enumerate() {
+        if e.layer != "0" || !matches!(e.shape, Shape::Line { .. } | Shape::Arc { .. }) {
+            continue;
+        }
+        let g = geom_ends(&e.shape);
+        if g.len() == 2 {
+            let (a, b) = (on_circle(g[0], &drawing.entities), on_circle(g[1], &drawing.entities));
+            if a.is_some() || b.is_some() {
+                landed.push((i, a, b));
+            }
+        }
+    }
+    let joints = joints(&drawing.entities, drawing.precision.max(1e-6), step / 2.0);
     for view in &layout.views {
         // From the outline's lowest corner, not the view's: a hidden line's end stopping a
         // little past the outline would move every step with it.
@@ -309,17 +333,132 @@ pub fn round_views(drawing: &mut Drawing, layout: &crate::views::Layout, step: f
                 let q = if is_a { a } else { b };
                 *angle = (q[1] - centre[1]).atan2(q[0] - centre[0]).to_degrees().rem_euclid(360.0);
                 let on = [centre[0] + radius * angle.to_radians().cos(), centre[1] + radius * angle.to_radians().sin()];
-                drawing.entities[j].shape = if is_a { Shape::Line { a: on, b } } else { Shape::Line { a, b: on } };
+                // Every edge end at that corner moves with it (a boss's side and a web's edge
+                // meeting where a fillet starts), or they would part.
+                for e in drawing.entities.iter_mut().filter(|e| e.layer == "0") {
+                    if let Shape::Line { a, b } = e.shape {
+                        e.shape = Shape::Line { a: if a == q { on } else { a }, b: if b == q { on } else { b } };
+                    }
+                }
             }
         }
         drawing.entities[i].shape = Shape::Arc { centre, radius, start: angles[0], end: angles[1] };
     }
+    // Ends that lay on a circle go back onto it: a line's straight out from the centre, an arc's
+    // kept through its other end and its middle.
+    for (i, a, b) in landed {
+        let onto = |p: Point, c: Option<usize>| match c.map(|c| &drawing.entities[c].shape) {
+            Some(&Shape::Circle { centre, radius }) if dist(p, centre) > 1e-9 => {
+                let d = dist(p, centre);
+                [centre[0] + radius * (p[0] - centre[0]) / d, centre[1] + radius * (p[1] - centre[1]) / d]
+            }
+            _ => p,
+        };
+        drawing.entities[i].shape = match drawing.entities[i].shape {
+            Shape::Line { a: p, b: q } => Shape::Line { a: onto(p, a), b: onto(q, b) },
+            Shape::Arc { centre, radius, start, end } => {
+                let at = |t: f64| [centre[0] + radius * t.to_radians().cos(), centre[1] + radius * t.to_radians().sin()];
+                let mid = at(start + (end - start).rem_euclid(360.0) / 2.0);
+                arc_through_three(onto(at(start), a), mid, onto(at(end), b)).unwrap_or(Shape::Arc { centre, radius, start, end })
+            }
+            ref other => other.clone(),
+        };
+    }
+    rejoin(&mut drawing.entities, &joints);
     // A scrap shorter than half a step rounds to nothing, and would be a third end at a corner.
     drawing.entities.retain(|e| !matches!(e.shape, Shape::Line { a, b } if a == b));
     // A corner diagonal small enough to slip through before rounds to a step at 45 degrees: at
     // under one and a half steps it is a rounded corner, not a chamfer (a scan cannot tell a
     // chamfer that small from one).
     square_corners(&mut drawing.entities, step * 1.5, true);
+}
+
+/// The part's joints before rounding: sets of (entity, which end) meeting within `tol`, a line
+/// shorter than `short` (rounding takes it to nothing) joining its two ends' sets into one.
+fn joints(entities: &[Entity], tol: f64, short: f64) -> Vec<Vec<(usize, usize)>> {
+    let mut slots: Vec<(usize, usize, Point)> = Vec::new();
+    for (i, e) in entities.iter().enumerate() {
+        if e.layer != "0" || !matches!(e.shape, Shape::Line { .. } | Shape::Arc { .. }) {
+            continue;
+        }
+        for (k, p) in geom_ends(&e.shape).into_iter().enumerate().take(2) {
+            slots.push((i, k, p));
+        }
+    }
+    // Sorted along x, each end meets those within `tol` after it.
+    let mut order: Vec<usize> = (0..slots.len()).collect();
+    order.sort_by(|&a, &b| slots[a].2[0].total_cmp(&slots[b].2[0]));
+    let mut parent: Vec<usize> = (0..slots.len()).collect();
+    fn root(p: &mut [usize], mut i: usize) -> usize {
+        while p[i] != i {
+            p[i] = p[p[i]];
+            i = p[i];
+        }
+        i
+    }
+    for (n, &a) in order.iter().enumerate() {
+        for &b in &order[n + 1..] {
+            if slots[b].2[0] - slots[a].2[0] > tol {
+                break;
+            }
+            if dist(slots[a].2, slots[b].2) < tol {
+                let (ra, rb) = (root(&mut parent, a), root(&mut parent, b));
+                parent[ra] = rb;
+            }
+        }
+    }
+    // A short line's two ends: one joint.
+    for n in 0..slots.len() {
+        if slots[n].1 == 0 && matches!(entities[slots[n].0].shape, Shape::Line { a, b } if dist(a, b) < short) {
+            if let Some(m) = (0..slots.len()).find(|&m| slots[m].0 == slots[n].0 && slots[m].1 == 1) {
+                let (ra, rb) = (root(&mut parent, n), root(&mut parent, m));
+                parent[ra] = rb;
+            }
+        }
+    }
+    let mut sets: HashMap<usize, Vec<(usize, usize)>> = HashMap::default();
+    for n in 0..slots.len() {
+        let r = root(&mut parent, n);
+        sets.entry(r).or_default().push((slots[n].0, slots[n].1));
+    }
+    let mut out: Vec<Vec<(usize, usize)>> = sets.into_values().filter(|s| s.iter().filter(|(i, _)| matches!(entities[*i].shape, Shape::Arc { .. })).count() >= 1 && s.len() >= 2).collect();
+    out.sort();
+    out
+}
+
+/// After rounding, each joint with an arc in it meets at one point again: the end of its biggest
+/// arc (its radius rounded to a step, as dimensioned), lines' ends moved there and other arcs
+/// bent through it (kept through their other end and middle). Rounded each its own way, a
+/// fillet and the arc beside it miss by up to a step, and the outline would not close.
+fn rejoin(entities: &mut [Entity], joints: &[Vec<(usize, usize)>]) {
+    let end_of = |s: &Shape, k: usize| geom_ends(s).get(k).copied();
+    for set in joints {
+        let anchor = set.iter().filter_map(|&(i, k)| match entities[i].shape {
+            Shape::Arc { radius, .. } => Some((radius, i, k)),
+            _ => None,
+        }).max_by(|a, b| a.0.total_cmp(&b.0));
+        let Some((_, ai, ak)) = anchor else { continue };
+        let Some(target) = end_of(&entities[ai].shape, ak) else { continue };
+        for &(i, k) in set {
+            if i == ai {
+                continue;
+            }
+            entities[i].shape = match entities[i].shape {
+                Shape::Line { a, b } => if k == 0 { Shape::Line { a: target, b } } else { Shape::Line { a, b: target } },
+                Shape::Arc { centre, radius, start, end } => {
+                    let at = |t: f64| [centre[0] + radius * t.to_radians().cos(), centre[1] + radius * t.to_radians().sin()];
+                    let (p0, p1) = (at(start), at(end));
+                    let mid = at(start + (end - start).rem_euclid(360.0) / 2.0);
+                    let (q0, q1) = if k == 0 { (target, p1) } else { (p0, target) };
+                    if dist(q0, p0) + dist(q1, p1) < 1e-9 {
+                        continue;
+                    }
+                    arc_through_three(q0, mid, q1).unwrap_or(Shape::Arc { centre, radius, start, end })
+                }
+                ref other => other.clone(),
+            };
+        }
+    }
 }
 
 /// Grey pixels (0 black to 255 white), with the resolution the file gives, if any.
@@ -2452,6 +2591,345 @@ fn leaders_to_circles(entities: &mut [Entity], tol: f64) {
     }
 }
 
+/// Where a corner of the part ends partway along another edge (a T: a boss's side meeting a
+/// web's edge that runs on into a fillet's hook), that edge is split there, so the outline's
+/// pieces meet end to end as views and loops are found. Lines of the part only; ends within `tol`
+/// of the line and more than `tol` from its ends. Lines are bucketed on a grid, so it costs little
+/// on a busy sheet.
+pub(crate) fn split_at_tees(entities: &mut Vec<Entity>, tol: f64) {
+    let part = |e: &Entity| e.layer == "0" && matches!(e.style, Style::Solid | Style::Hidden);
+    let cell = 40.0 * tol;
+    let key = |p: Point| ((p[0] / cell).floor() as i64, (p[1] / cell).floor() as i64);
+    let mut grid: HashMap<(i64, i64), Vec<usize>> = HashMap::default();
+    for (i, e) in entities.iter().enumerate() {
+        let Shape::Line { a, b } = e.shape else { continue };
+        if !part(e) {
+            continue;
+        }
+        let (lo, hi) = (key([a[0].min(b[0]) - tol, a[1].min(b[1]) - tol]), key([a[0].max(b[0]) + tol, a[1].max(b[1]) + tol]));
+        if (hi.0 - lo.0 + 1) * (hi.1 - lo.1 + 1) > 400 {
+            continue;
+        }
+        for x in lo.0..=hi.0 {
+            for y in lo.1..=hi.1 {
+                grid.entry((x, y)).or_default().push(i);
+            }
+        }
+    }
+    let ends: Vec<Point> = entities.iter().filter(|e| part(e)).flat_map(|e| geom_ends(&e.shape)).collect();
+    // Where each line is cut: how far along it (0 to 1), and the end it is cut at (exactly there,
+    // so the pieces meet that end and not a point beside it).
+    let mut cuts: HashMap<usize, Vec<(f64, Point)>> = HashMap::default();
+    for &p in &ends {
+        let Some(near) = grid.get(&key(p)) else { continue };
+        for &i in near {
+            let Shape::Line { a, b } = entities[i].shape else { continue };
+            let l = dist(a, b);
+            if l < 3.0 * tol || dist(p, a) < tol || dist(p, b) < tol {
+                continue;
+            }
+            let t = ((p[0] - a[0]) * (b[0] - a[0]) + (p[1] - a[1]) * (b[1] - a[1])) / (l * l);
+            let off = ((p[0] - a[0]) * (b[1] - a[1]) - (p[1] - a[1]) * (b[0] - a[0])).abs() / l;
+            if off < tol && t * l > tol && (1.0 - t) * l > tol {
+                cuts.entry(i).or_default().push((t, p));
+            }
+        }
+    }
+    let mut order: Vec<usize> = cuts.keys().copied().collect();
+    order.sort_unstable();
+    for i in order {
+        let Shape::Line { a, b } = entities[i].shape else { continue };
+        let mut ts = cuts[&i].clone();
+        ts.sort_by(|x, y| x.0.total_cmp(&y.0));
+        ts.dedup_by(|x, y| (x.0 - y.0).abs() * dist(a, b) < tol);
+        let mut from = a;
+        let (layer, style) = (entities[i].layer.clone(), entities[i].style.clone());
+        for &(_, p) in &ts {
+            entities.push(Entity { shape: Shape::Line { a: from, b: p }, layer: layer.clone(), style: style.clone() });
+            from = p;
+        }
+        entities[i].shape = Shape::Line { a: from, b };
+    }
+}
+
+/// A scrap of the part's line under two `tol`s long, loose at one end and hanging off a joint
+/// where two other lines already meet (an arrow's stem left on the edge it points at), is
+/// dropped: it would make that joint three-way, and the loop through it would not be found. So
+/// are a tiny triangle's two shorter sides.
+pub(crate) fn drop_hanging_stubs(entities: &mut Vec<Entity>, tol: f64) {
+    let solid = |e: &Entity| e.layer == "0" && e.style == Style::Solid;
+    let ends: Vec<(usize, Point)> = entities.iter().enumerate().filter(|(_, e)| solid(e)).flat_map(|(i, e)| geom_ends(&e.shape).into_iter().map(move |p| (i, p))).collect();
+    let count = |p: Point, not: usize| ends.iter().filter(|&&(j, q)| j != not && dist(p, q) < tol).count();
+    let stubs: Vec<usize> = entities.iter().enumerate().filter(|(_, e)| solid(e)).filter_map(|(i, e)| match e.shape {
+        Shape::Line { a, b } if dist(a, b) < 2.0 * tol => {
+            let (na, nb) = (count(a, i), count(b, i));
+            ((na == 0 && nb >= 2) || (nb == 0 && na >= 2)).then_some(i)
+        }
+        _ => None,
+    }).collect();
+    // A corner traced as a tiny triangle (three scraps, each under three `tol`s, end to end): a
+    // fork in the edge either way, so only its longest side, the direct way, stays.
+    let short: Vec<(usize, Point, Point)> = entities.iter().enumerate().filter(|(_, e)| solid(e)).filter_map(|(i, e)| match e.shape {
+        Shape::Line { a, b } if dist(a, b) < 3.0 * tol => Some((i, a, b)),
+        _ => None,
+    }).collect();
+    let mut stubs = stubs;
+    let meets = |x: (usize, Point, Point), y: (usize, Point, Point)| [x.1, x.2].iter().any(|p| dist(*p, y.1) < tol || dist(*p, y.2) < tol);
+    for (n, &x) in short.iter().enumerate() {
+        for (m, &y) in short.iter().enumerate().skip(n + 1) {
+            if !meets(x, y) {
+                continue;
+            }
+            for &z in &short[m + 1..] {
+                // Three pieces, each meeting the other two, at three different corners.
+                let corners = [x.1, x.2, y.1, y.2, z.1, z.2];
+                let mut distinct: Vec<Point> = Vec::new();
+                for c in corners {
+                    if !distinct.iter().any(|d| dist(*d, c) < tol) {
+                        distinct.push(c);
+                    }
+                }
+                if meets(x, z) && meets(y, z) && distinct.len() == 3 {
+                    let mut tri = [x, y, z];
+                    tri.sort_by(|a, b| dist(a.1, a.2).total_cmp(&dist(b.1, b.2)));
+                    stubs.push(tri[0].0);
+                    stubs.push(tri[1].0);
+                }
+            }
+        }
+    }
+    let mut k = 0;
+    entities.retain(|_| {
+        let keep = !stubs.contains(&k);
+        k += 1;
+        keep
+    });
+}
+
+/// A slot whose ends are bosses' own circles (drawn as one line with them, so traced as the
+/// circles) has edges that end on the circles and nothing closing it. An arc of the circle is added
+/// between two edges that land side by side on it and run to the same other circle, where they
+/// land side by side too: the slot's end, as a CAD drawing would have it, the circle kept whole.
+/// Which pairs: going round a circle from its back (the widest stretch with nothing landing), the
+/// edges alternate the part's outline and a slot's sides: the second with the third, the fourth
+/// with the fifth, and so on. `tol`: how near ends meet.
+pub(crate) fn close_slots_on_circles(entities: &mut Vec<Entity>, tol: f64) {
+    let circles: Vec<(Point, f64)> = entities.iter().filter(|e| e.layer == "0" && e.style == Style::Solid).filter_map(|e| match e.shape {
+        Shape::Circle { centre, radius } => Some((centre, radius)),
+        _ => None,
+    }).collect();
+    if circles.len() < 2 {
+        return;
+    }
+    let pieces: Vec<(usize, Point, Point)> = entities.iter().enumerate().filter(|(_, e)| e.layer == "0" && e.style == Style::Solid).filter_map(|(i, e)| {
+        let g = geom_ends(&e.shape);
+        (g.len() == 2 && matches!(e.shape, Shape::Line { .. } | Shape::Arc { .. })).then(|| (i, g[0], g[1]))
+    }).collect();
+    let on = |p: Point| circles.iter().position(|&(c, r)| (dist(p, c) - r).abs() < 1e-6 * r.max(1.0));
+    let meeting = |p: Point, not: usize| -> Vec<usize> { (0..pieces.len()).filter(|&k| k != not && (dist(pieces[k].1, p) < tol || dist(pieces[k].2, p) < tol)).collect() };
+    // From an end on a circle, along its chain (each joint two pieces) to where it lands again.
+    let walk = |start: usize, from: Point| -> Option<(usize, Point)> {
+        let (mut k, mut p) = (start, from);
+        for _ in 0..pieces.len() {
+            let q = if dist(pieces[k].1, p) < dist(pieces[k].2, p) { pieces[k].2 } else { pieces[k].1 };
+            if let Some(c) = on(q) {
+                return Some((c, q));
+            }
+            // Not counting a scrap hanging off the joint (an arrow's stem left on the edge).
+            let next: Vec<usize> = meeting(q, k)
+                .into_iter()
+                .filter(|&m| {
+                    let (_, a, b) = pieces[m];
+                    let far = if dist(a, q) < dist(b, q) { b } else { a };
+                    !(dist(a, b) < 2.0 * tol && meeting(far, m).is_empty() && on(far).is_none())
+                })
+                .collect();
+            if next.len() != 1 {
+                            return None;
+            }
+            (k, p) = (next[0], q);
+        }
+        None
+    };
+    // Landings on each circle: (angle, the point, the circle and point at the chain's other end).
+    let mut landings: Vec<Vec<(f64, Point, usize, Point)>> = vec![Vec::new(); circles.len()];
+    for (k, &(_, a, b)) in pieces.iter().enumerate() {
+        for p in [a, b] {
+            let Some(c) = on(p) else { continue };
+            if !meeting(p, k).is_empty() {
+                continue;
+            }
+            if let Some((c2, q)) = walk(k, p) {
+                if c2 != c {
+                    let (centre, _) = circles[c];
+                    landings[c].push(((p[1] - centre[1]).atan2(p[0] - centre[0]).to_degrees().rem_euclid(360.0), p, c2, q));
+                }
+            }
+        }
+    }
+    // In order from each circle's back.
+    let ordered = |c: usize| -> Vec<(f64, Point, usize, Point)> {
+        let mut l = landings[c].clone();
+        l.sort_by(|a, b| a.0.total_cmp(&b.0));
+        if l.len() < 2 {
+            return l;
+        }
+        let gap = |k: usize| (l[(k + 1) % l.len()].0 - l[k].0).rem_euclid(360.0);
+        let back = (0..l.len()).max_by(|&a, &b| gap(a).total_cmp(&gap(b))).unwrap();
+        let n = l.len();
+        l.rotate_left((back + 1) % n);
+        l
+    };
+    let mut added = Vec::new();
+    for c in 0..circles.len() {
+        let l = ordered(c);
+        if l.len() < 4 || l.len() % 2 == 1 {
+            continue;
+        }
+        for k in (1..l.len() - 1).step_by(2) {
+            let (x, y) = (&l[k], &l[k + 1]);
+            if x.2 != y.2 || x.2 < c {
+                continue; // each pair once, from the lower-numbered circle
+            }
+            // Side by side on the other circle too.
+            let other = ordered(x.2);
+            let at = |q: Point| other.iter().position(|o| dist(o.1, q) < 1e-9);
+            let (Some(i), Some(j)) = (at(x.3), at(y.3)) else { continue };
+            if i.abs_diff(j) != 1 || i.min(j) % 2 == 0 {
+                continue;
+            }
+            for (circle, p, q) in [(c, x.1, y.1), (x.2, x.3, y.3)] {
+                let (centre, radius) = circles[circle];
+                let ang = |p: Point| (p[1] - centre[1]).atan2(p[0] - centre[0]).to_degrees().rem_euclid(360.0);
+                let (a, b) = (ang(p), ang(q));
+                // The shorter way round: the side facing the slot, not the circle's back.
+                let (start, end) = if (b - a).rem_euclid(360.0) <= 180.0 { (a, b) } else { (b, a) };
+                added.push(Entity { shape: Shape::Arc { centre, radius, start, end }, layer: "0".into(), style: Style::Solid });
+            }
+        }
+    }
+    entities.extend(added);
+}
+
+/// Where an edge runs smoothly into a circle (a link's web into its boss), the two lines are one
+/// stroke for a long way, and that stretch traces as the circle: the edge stops where the strokes
+/// part, a few pixels off the circle, short of where it truly meets it. A loose end of the part's
+/// line or arc within `reach` of a circle, coming in along it (within 60 degrees: a line ending
+/// square on a hole a hair short is carried on to it below), moves onto the circle: a line's end
+/// straight to it, an arc kept through its other end and its middle. Further off (up to three
+/// times `reach`), an end carried straight on that meets a circle moves to where it meets it (a
+/// slot's corner merged into a boss leaves its edge heading into it at any angle). Leaders and
+/// dimension lines are set aside before this, so only the part's lines are moved. `tol`: how near
+/// ends meet.
+pub(crate) fn ends_onto_circles(entities: &mut [Entity], reach: f64, tol: f64) {
+    let circles: Vec<(Point, f64)> = entities.iter().filter(|e| e.layer == "0").filter_map(|e| match e.shape {
+        Shape::Circle { centre, radius } => Some((centre, radius)),
+        _ => None,
+    }).collect();
+    if circles.is_empty() {
+        return;
+    }
+    // Loose among the part's lines: a leader's thin end by it joins nothing.
+    let ends: Vec<Point> = entities.iter().filter(|e| e.layer == "0").flat_map(|e| geom_ends(&e.shape)).collect();
+    let loose = |p: Point| ends.iter().filter(|q| dist(**q, p) < tol).count() <= 1;
+    let unit = |v: Point| {
+        let l = (v[0] * v[0] + v[1] * v[1]).sqrt();
+        [v[0] / l, v[1] / l]
+    };
+    // Where an end lands on a circle it lies by, coming in along it; or, further off, where it
+    // would meet one carried straight on (a slot's corner merged with a boss for longer).
+    let landing = |p: Point, dir: Point, out: Point| -> Option<Point> {
+        let near = circles.iter().filter(|(c, r)| (dist(p, *c) - r).abs() < reach && dist(p, *c) > 1e-9).find_map(|&(c, r)| {
+            let radial = unit([p[0] - c[0], p[1] - c[1]]);
+            let along = (dir[0] * radial[0] + dir[1] * radial[1]).abs();
+            (along < 0.87).then(|| [c[0] + r * radial[0], c[1] + r * radial[1]])
+        });
+        near.or_else(|| {
+            // `out`: the way the end points, away from the rest of its line.
+            circles.iter().filter_map(|&(c, r)| {
+                let f = [p[0] - c[0], p[1] - c[1]];
+                let b = f[0] * out[0] + f[1] * out[1];
+                let disc = b * b - (f[0] * f[0] + f[1] * f[1] - r * r);
+                if disc < 0.0 {
+                    return None;
+                }
+                let t = -b - disc.sqrt();
+                let t = if t > 1e-9 { t } else { -b + disc.sqrt() };
+                let hit = [p[0] + t * out[0], p[1] + t * out[1]];
+                (t > 1e-9 && t < 3.0 * reach).then_some((t, hit))
+            }).min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, hit)| hit)
+        })
+    };
+    for i in 0..entities.len() {
+        if entities[i].layer != "0" || entities[i].style != Style::Solid {
+            continue;
+        }
+        match entities[i].shape {
+            Shape::Line { a, b } => {
+                let dir = unit([b[0] - a[0], b[1] - a[1]]);
+                let (mut na, mut nb) = (a, b);
+                if loose(a) {
+                    if let Some(q) = landing(a, dir, [-dir[0], -dir[1]]) {
+                        na = q;
+                    }
+                }
+                if loose(b) {
+                    if let Some(q) = landing(b, dir, dir) {
+                        nb = q;
+                    }
+                }
+                if dist(na, nb) > tol {
+                    entities[i].shape = Shape::Line { a: na, b: nb };
+                }
+            }
+            Shape::Arc { centre, radius, start, end } => {
+                let at = |t: f64| [centre[0] + radius * t.to_radians().cos(), centre[1] + radius * t.to_radians().sin()];
+                let sweep = (end - start).rem_euclid(360.0);
+                let (p0, pm, p1) = (at(start), at(start + sweep / 2.0), at(end));
+                // An arc's direction at an end: along its tangent there (anticlockwise, so out of
+                // its end and back out of its start).
+                let tangent = |p: Point| unit([-(p[1] - centre[1]), p[0] - centre[0]]);
+                let (mut q0, mut q1) = (p0, p1);
+                if loose(p0) {
+                    let t = tangent(p0);
+                    if let Some(q) = landing(p0, t, [-t[0], -t[1]]) {
+                        q0 = q;
+                    }
+                }
+                if loose(p1) {
+                    if let Some(q) = landing(p1, tangent(p1), tangent(p1)) {
+                        q1 = q;
+                    }
+                }
+                if (q0 != p0 || q1 != p1) && dist(q0, q1) > tol {
+                    if let Some(arc) = arc_through_three(q0, pm, q1) {
+                        entities[i].shape = arc;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// The arc from `a` through `m` to `b`.
+fn arc_through_three(a: Point, m: Point, b: Point) -> Option<Shape> {
+    let d = 2.0 * (a[0] * (m[1] - b[1]) + m[0] * (b[1] - a[1]) + b[0] * (a[1] - m[1]));
+    if d.abs() < 1e-12 {
+        return None;
+    }
+    let sq = |p: Point| p[0] * p[0] + p[1] * p[1];
+    let c = [
+        (sq(a) * (m[1] - b[1]) + sq(m) * (b[1] - a[1]) + sq(b) * (a[1] - m[1])) / d,
+        (sq(a) * (b[0] - m[0]) + sq(m) * (a[0] - b[0]) + sq(b) * (m[0] - a[0])) / d,
+    ];
+    let ang = |p: Point| (p[1] - c[1]).atan2(p[0] - c[0]).to_degrees();
+    let (ta, tm, tb) = (ang(a), ang(m), ang(b));
+    let ccw = (tm - ta).rem_euclid(360.0) < (tb - ta).rem_euclid(360.0);
+    let (start, end) = if ccw { (ta, tb) } else { (tb, ta) };
+    Some(Shape::Arc { centre: c, radius: dist(a, c), start, end })
+}
+
 /// In a drawing of one weight, what is left of a leader once its note and the rest of it are set
 /// aside: a slanted stroke shorter than `short` (a drawing shrunk for a web page puts its notes
 /// close to their holes) that meets no other line of the part at either end (within `tol`) and
@@ -2562,8 +3040,13 @@ fn lettering(entities: &mut [Entity], small: f64, tol: f64) {
 /// Small gaps in outlines: where a leader's arrowhead or a dimension's line lands on an outline,
 /// the stroke there is set aside with it, leaving the outline broken by a few pixels, and the view
 /// falls in two. Two thick ends each meeting nothing else (within `tol`), no more than `gap` apart,
-/// are joined by a short thick line. (Thick to thick only: thin lines' gaps are dashes.)
+/// are joined by a short thick line; up to twice that when the lines head for each other, one
+/// straight at the gap (within 20 degrees) and the other near enough (45: an arrowhead landing
+/// square on an edge takes more of it, and leaves that side ragged). A stub shorter than two `tol`s (the
+/// arrow's stem left behind) does not count as meeting an end. (Thick to thick only: thin lines'
+/// gaps are dashes.)
 fn bridge_gaps(entities: &mut Vec<Entity>, gap: f64, tol: f64) {
+    let stub = |e: &Entity| matches!(e.shape, Shape::Line { a, b } if dist(a, b) < 2.0 * tol);
     let ends: Vec<(usize, Point)> = entities
         .iter()
         .enumerate()
@@ -2573,8 +3056,38 @@ fn bridge_gaps(entities: &mut Vec<Entity>, gap: f64, tol: f64) {
     let free: Vec<(usize, Point)> = ends
         .iter()
         .copied()
-        .filter(|&(i, p)| !ends.iter().any(|&(j, q)| j != i && dist(p, q) < tol))
+        .filter(|&(i, _)| !stub(&entities[i]))
+        .filter(|&(i, p)| !ends.iter().any(|&(j, q)| j != i && !stub(&entities[j]) && dist(p, q) < tol))
         .collect();
+    // The way each free end points, out of its line.
+    let out = |i: usize, p: Point| -> Option<Point> {
+        let g = geom_ends(&entities[i].shape);
+        let (a, b) = match entities[i].shape {
+            Shape::Line { a, b } => (a, b),
+            Shape::Arc { centre, .. } => {
+                let t = [-(p[1] - centre[1]), p[0] - centre[0]];
+                let l = (t[0] * t[0] + t[1] * t[1]).sqrt();
+                let t = [t[0] / l, t[1] / l];
+                // Anticlockwise tangent leaves the end; it enters at the start.
+                return Some(if g.first().is_some_and(|q| dist(*q, p) < 1e-9) { [-t[0], -t[1]] } else { t });
+            }
+            _ => return None,
+        };
+        let (from, to) = if dist(b, p) < dist(a, p) { (a, b) } else { (b, a) };
+        let l = dist(from, to);
+        (l > 1e-9).then(|| [(to[0] - from[0]) / l, (to[1] - from[1]) / l])
+    };
+    let facing = |k: (usize, Point), m: (usize, Point)| {
+        let d = dist(k.1, m.1);
+        let v = [(m.1[0] - k.1[0]) / d, (m.1[1] - k.1[1]) / d];
+        match (out(k.0, k.1), out(m.0, m.1)) {
+            (Some(a), Some(b)) => {
+                let (x, y) = (a[0] * v[0] + a[1] * v[1], -(b[0] * v[0] + b[1] * v[1]));
+                x.max(y) > 0.94 && x.min(y) > 0.7
+            }
+            _ => false,
+        }
+    };
     let mut used = vec![false; free.len()];
     let mut bridges = Vec::new();
     for k in 0..free.len() {
@@ -2585,7 +3098,9 @@ fn bridge_gaps(entities: &mut Vec<Entity>, gap: f64, tol: f64) {
         let best = (0..free.len())
             .filter(|&m| m != k && !used[m] && free[m].0 != i)
             .map(|m| (m, dist(p, free[m].1)))
-            .filter(|&(_, d)| d <= gap)
+            .filter(|&(m, d)| d <= gap || (d <= 2.0 * gap && facing(free[k], free[m])))
+            // Not two ends a short piece already joins.
+            .filter(|&(m, _)| !entities.iter().any(|e| e.layer == "0" && stub(e) && { let g = geom_ends(&e.shape); g.iter().any(|q| dist(*q, p) < tol) && g.iter().any(|q| dist(*q, free[m].1) < tol) }))
             .min_by(|a, b| a.1.total_cmp(&b.1));
         if let Some((m, _)) = best {
             used[k] = true;
@@ -2909,6 +3424,74 @@ mod tests {
         }
     }
 
+    fn solid(shape: Shape) -> Entity {
+        Entity { shape, layer: "0".into(), style: Style::Solid }
+    }
+
+    #[test]
+    fn an_edge_stopping_short_of_the_boss_it_runs_into_lands_on_it() {
+        // A boss of radius 30 and a web's edge running in along it, stopping a pixel and a half
+        // off (where the two strokes parted); and a line ending square on it, a hair short.
+        let mut es = vec![
+            solid(Shape::Circle { centre: [0.0, 0.0], radius: 30.0 }),
+            solid(Shape::Line { a: [-40.0, 31.5], b: [0.0, 31.5] }),
+            solid(Shape::Line { a: [60.0, 0.0], b: [31.0, 0.0] }),
+        ];
+        ends_onto_circles(&mut es, 4.0, 1.0);
+        let Shape::Line { b, .. } = es[1].shape else { panic!() };
+        assert!((dist(b, [0.0, 0.0]) - 30.0).abs() < 1e-9, "{b:?}");
+        let Shape::Line { b, .. } = es[2].shape else { panic!() };
+        assert!(dist(b, [30.0, 0.0]) < 1e-9, "{b:?}");
+    }
+
+    #[test]
+    fn a_corner_ending_partway_along_an_edge_splits_it() {
+        let mut es = vec![
+            solid(Shape::Line { a: [0.0, 0.0], b: [100.0, 0.0] }),
+            solid(Shape::Line { a: [40.0, 20.0], b: [40.0, 0.3] }),
+        ];
+        split_at_tees(&mut es, 1.0);
+        assert_eq!(es.len(), 3);
+        // Cut exactly at the corner's end.
+        assert!(es.iter().filter(|e| matches!(e.shape, Shape::Line { a, b } if a == [40.0, 0.3] || b == [40.0, 0.3])).count() == 3);
+    }
+
+    #[test]
+    fn a_slot_ending_on_two_bosses_is_closed_by_arcs_and_the_web_is_not() {
+        // Bosses at x = 0 and 100; the web's outline above and below, the slot's sides between,
+        // each running from one boss to the other.
+        let (l, r) = (([0.0, 0.0], 30.0), ([100.0, 0.0], 20.0));
+        let on = |c: (Point, f64), deg: f64| [c.0[0] + c.1 * deg.to_radians().cos(), c.0[1] + c.1 * deg.to_radians().sin()];
+        let mut es = vec![solid(Shape::Circle { centre: l.0, radius: l.1 }), solid(Shape::Circle { centre: r.0, radius: r.1 })];
+        for (a, b) in [(80.0, 110.0), (40.0, 140.0), (-20.0, 200.0), (-70.0, 250.0)] {
+            es.push(solid(Shape::Line { a: on(l, a), b: on(r, b) }));
+        }
+        close_slots_on_circles(&mut es, 0.5);
+        let arcs: Vec<&Shape> = es.iter().map(|e| &e.shape).filter(|s| matches!(s, Shape::Arc { .. })).collect();
+        assert_eq!(arcs.len(), 2, "{arcs:?}");
+        // On the left boss, between the slot's sides (-20 to 40 degrees), facing the slot.
+        assert!(arcs.iter().any(|s| matches!(s, Shape::Arc { radius, start, end, .. } if *radius == 30.0 && (*start - 340.0).abs() < 1e-6 && (*end - 40.0).abs() < 1e-6)), "{arcs:?}");
+        assert!(arcs.iter().any(|s| matches!(s, Shape::Arc { radius, start, end, .. } if *radius == 20.0 && (*start - 140.0).abs() < 1e-6 && (*end - 200.0).abs() < 1e-6)), "{arcs:?}");
+    }
+
+    #[test]
+    fn an_arrows_stem_and_a_tiny_triangle_leave_an_edge_one_line() {
+        let mut es = vec![
+            solid(Shape::Line { a: [0.0, 0.0], b: [50.0, 0.0] }),
+            solid(Shape::Line { a: [50.0, 0.0], b: [100.0, 0.0] }),
+            // An arrow's stem left on the edge.
+            solid(Shape::Line { a: [50.0, 0.0], b: [50.0, 1.0] }),
+            // A corner traced as a tiny triangle.
+            solid(Shape::Line { a: [100.0, 0.0], b: [101.0, 1.0] }),
+            solid(Shape::Line { a: [100.0, 0.0], b: [100.8, 0.0] }),
+            solid(Shape::Line { a: [100.8, 0.0], b: [101.0, 1.0] }),
+            solid(Shape::Line { a: [101.0, 1.0], b: [101.0, 50.0] }),
+        ];
+        drop_hanging_stubs(&mut es, 0.6);
+        assert_eq!(es.len(), 4, "{es:?}");
+        assert!(es.iter().any(|e| matches!(e.shape, Shape::Line { a, b } if a == [100.0, 0.0] && b == [101.0, 1.0])));
+    }
+
     #[test]
     fn a_long_edge_and_its_round_corner_are_not_one_flat_arc() {
         // As a coarse web image traces a plate's side: an edge 122 pixels long running into a
@@ -2976,7 +3559,7 @@ mod debug {
         let name = std::env::var("SCAN").unwrap();
         let path = if name.starts_with('/') { name.clone() } else { format!("{}/tests/drawings/scan/{name}", env!("CARGO_MANIFEST_DIR")) };
         let bytes = std::fs::read(path).unwrap();
-        let scale = if name.contains("block-with-pocket") || name.contains("textbook") { 2.0 } else if name.contains("corner-plate-web") { 2.9 } else { 1.0 };
+        let scale = if name.contains("block-with-pocket") || name.contains("textbook") { 2.0 } else if name.contains("corner-plate-web") { 2.9 } else if name.contains("link-web") { 1.25 } else { 1.0 };
         let dpi = std::env::var("DPI").ok().map(|v| v.parse().unwrap());
         let (d, info) = super::read(&bytes, scale, dpi).unwrap();
         eprintln!("dpi {} page {:?} fills {} scale {}", info.dpi, info.page, info.fills, info.scale);

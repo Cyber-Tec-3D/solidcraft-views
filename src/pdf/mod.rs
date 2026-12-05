@@ -92,7 +92,7 @@ pub fn read(bytes: &[u8]) -> Result<(Drawing, Read), ReadError> {
 /// dashes joined and centre lines found. `fuzz` is how far apart, in points, things that meet
 /// may be drawn: 0 for a PDF's exact geometry, about a pixel and a half for a scan's.
 pub(crate) fn assemble(mut out: Vec<Entity>, arrows: &[[Point; 2]], fills: usize, fuzz: f64, given: Option<f64>, dash_layer: Option<&str>) -> (Vec<Entity>, f64, ScaleSource, Option<f64>) {
-    let marked = mark_dimensions(&mut out, arrows, fuzz);
+    let marked = mark_dimensions(&mut out, arrows, fuzz, dash_layer);
     let found = dimensions(&out, &marked);
 
     // The scale: as given; else what the dimensions say (each number over the length it sits
@@ -838,8 +838,11 @@ struct Marked {
     extensions: Vec<(Point, Point)>,
 }
 
-fn mark_dimensions(entities: &mut [Entity], arrows: &[[Point; 2]], fuzz: f64) -> Marked {
+/// `thin`: with two weights (a scan's), the layer of the thin lines: only they can be dimension,
+/// leader or extension lines (ISO 128), so an outline's edge is never taken for one.
+fn mark_dimensions(entities: &mut [Entity], arrows: &[[Point; 2]], fuzz: f64, thin: Option<&str>) -> Marked {
     let tol = 0.5f64.max(fuzz); // points
+    let heavy = |e: &Entity| thin.is_some_and(|t| e.layer != t);
     // Tick marks (as architectural dimensions use, up to 5 mm long): a short line crossing the end of another
     // line at an angle, its middle on that end. A short chamfer edge meets lines at its ends,
     // not its middle, so it is not one.
@@ -929,7 +932,7 @@ fn mark_dimensions(entities: &mut [Entity], arrows: &[[Point; 2]], fuzz: f64) ->
     let mut extensions: Vec<(Point, Point)> = Vec::new();
     for e in entities.iter_mut() {
         // Ticks and arrowheads' own sides are marks, not lines ending at them.
-        if e.style != Style::Solid || e.layer == DIMENSION_LAYER {
+        if e.style != Style::Solid || e.layer == DIMENSION_LAYER || heavy(e) {
             continue;
         }
         if let Some((a, b)) = ends(&e.shape) {
@@ -960,7 +963,7 @@ fn mark_dimensions(entities: &mut [Entity], arrows: &[[Point; 2]], fuzz: f64) ->
     // Extension lines: square to a dimension line, through (or just past) one of its ends.
     for e in entities.iter_mut() {
         let Shape::Line { a, b } = e.shape else { continue };
-        if e.style != Style::Solid || e.layer == DIMENSION_LAYER {
+        if e.style != Style::Solid || e.layer == DIMENSION_LAYER || heavy(e) {
             continue;
         }
         let d = [b[0] - a[0], b[1] - a[1]];

@@ -19,7 +19,7 @@ for the whole idea.
 
 ## What it does now
 
-Version 0.23.0 opens a DXF, vector PDF or scanned drawing as a part, driven by the drawing's dimensions. Open it with **File › Open** or drag it onto
+Version 0.24.0 opens a DXF, vector PDF or scanned drawing as a part, driven by the drawing's dimensions. Open it with **File › Open** or drag it onto
 SolidCraft (or use **Plugins › Model from Views › Drawing views** if SolidCraft's own DXF reader
 takes File › Open), choose the projection if the drawing doesn't make it clear, and it opens as a
 new design with:
@@ -164,8 +164,8 @@ Scanned or flat-photographed drawings, as PNG or JPEG, open too. No AI: classic 
   and fitted: straight lines, and circles and arcs where the ink follows one. A circle split by
   lines crossing it is one circle again, even in a coarse image where a 15 mm hole is 30 pixels
   across and its centre marks cut it in four. A long edge running into a round corner stays a
-  line and an arc (not one flat arc that fits both roughly). A tilted scan is straightened from
-  its long lines.
+  line and an arc (not one flat arc that fits both roughly). A round corner and the arc beside it
+  meet again after rounding. A tilted scan is straightened from its long lines.
 - **Line weights** sort geometry from annotation, as ISO 128 drawings are drawn: visible outlines
   thick, everything else thin. A stroke's width is measured across it in the grey image, to a
   fraction of a pixel, so even at 90 dpi (where a thick line is two pixels and a thin one one)
@@ -182,7 +182,18 @@ Scanned or flat-photographed drawings, as PNG or JPEG, open too. No AI: classic 
   arrowhead touches it, or extension lines running on from the edges meet it) is made the arc
   tangent to both edges again, and an arrowhead's stub left on it goes. Where an arrowhead or
   a dimension line lands on an outline and leaves a gap of a few pixels, the outline is joined
-  again, so the view does not fall in two.
+  again, so the view does not fall in two (up to twice as far when the edge heads straight for
+  the gap, past the arrow's stem left on it).
+- **Edges running into bosses**: where an arc or line runs smoothly into a circle (a link's web
+  into its bosses, a slot's round corner into a boss), the two lines are one smudge for a long
+  way and that stretch traces as the circle, so the edge stops short of it. A loose end near a
+  circle, or heading into one, is put on it, and kept on it when sizes are rounded. Where a
+  slot's ends are the bosses' own circles (drawn whole, as textbooks do), its sides land on them
+  with nothing between: the arc between them is added, so the slot is cut. A corner ending
+  partway along another edge splits it, and a corner traced as a tiny triangle is one line.
+  A view's size is its visible lines' box (a hidden edge is inside it, always), so a centre line's
+  dash past the part read as a hidden line does not stop views lining up. With two weights, only
+  thin lines are taken for dimension and extension lines.
 - **Outlines placed to their ink**: thinning leaves a thick line's middle up to a pixel or two
   off; each straight outline is moved to the middle of its ink in the grey image (and levelled),
   keeping its corners, so round corners fitted tangent to their edges come out the right size.
