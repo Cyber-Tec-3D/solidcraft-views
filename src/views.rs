@@ -163,7 +163,7 @@ pub fn find(drawing: &Drawing, setting: Option<Projection>) -> Layout {
                 })
             })
         }) {
-            if is_border(drawing, &groups[b]) {
+            if is_border(drawing, &groups[b]) || frames_views(drawing, &groups, b, tol) {
                 border = groups.remove(b).entities;
             }
         }
@@ -374,6 +374,51 @@ fn is_border(drawing: &Drawing, group: &Group) -> bool {
     let scale = drawing.units.to_mm().unwrap_or(1.0);
     let sheet = sheet_size(geom::width(outline) * scale, geom::height(outline) * scale);
     named || dimensioned || sheet
+}
+
+/// Whether group `b`, which holds every other group, is a frame around views though it is no
+/// standard sheet (a drawing opened at another scale than it was printed at, so its border is not
+/// the sheet's size): it is a rectangle, it holds two closed views or more, they fill under half
+/// of it, and a straight line runs from its edge to well inside it (a title block). A plate's outline holding
+/// its windows has none: the windows are groups of their own.
+fn frames_views(drawing: &Drawing, groups: &[Group], b: usize, tol: f64) -> bool {
+    let Some(o) = groups[b].outline else { return false };
+    let views: Vec<Extent> = groups
+        .iter()
+        .enumerate()
+        .filter(|&(k, g)| k != b && g.outline.is_some() && has_loop(drawing, &g.entities, tol))
+        .filter_map(|(_, g)| g.outline)
+        .filter(|e| geom::contains(o, *e, tol) && geom::width(*e).max(geom::height(*e)) > 0.1 * geom::width(o).min(geom::height(o)))
+        .collect();
+    if views.len() < 2 || views.iter().map(|e| area(*e)).sum::<f64>() >= 0.5 * area(o) {
+        return false;
+    }
+    // A title block: a straight line from the frame's edge to well inside it (a round corner's
+    // arc, or a photo's wavering edge, stays by the edge).
+    let size = geom::width(o).max(geom::height(o));
+    let on_edge = |p: Point| {
+        let near = |a: f64, b: f64| (a - b).abs() <= 0.005 * size;
+        near(p[0], o[0][0]) || near(p[0], o[1][0]) || near(p[1], o[0][1]) || near(p[1], o[1][1])
+    };
+    // And a rectangle: lines along its box's edges cover nearly all of them (an L-shaped part's
+    // outline runs inside its box).
+    let along: f64 = groups[b]
+        .entities
+        .iter()
+        .filter_map(|&i| match drawing.entities[i].shape {
+            Shape::Line { a, b } if on_edge(a) && on_edge(b) && ((a[0] - b[0]).abs() <= 0.005 * size || (a[1] - b[1]).abs() <= 0.005 * size) => Some(dist(a, b)),
+            _ => None,
+        })
+        .sum();
+    if along < 0.9 * 2.0 * (geom::width(o) + geom::height(o)) {
+        return false;
+    }
+    let deep = 0.05 * size;
+    let inside = |p: Point| p[0] > o[0][0] + deep && p[0] < o[1][0] - deep && p[1] > o[0][1] + deep && p[1] < o[1][1] - deep;
+    groups[b].entities.iter().any(|&i| match drawing.entities[i].shape {
+        Shape::Line { a, b } => (on_edge(a) && inside(b)) || (on_edge(b) && inside(a)),
+        _ => false,
+    })
 }
 
 /// Whether a rectangle of `w` x `h` mm is a standard sheet, or a border drawn up to 50 mm inside
@@ -882,6 +927,34 @@ mod tests {
         assert_eq!(t("FINISH ZINC PLATE"), None);
         assert_eq!(t("T 6"), None);
         assert_eq!(t("4 HOLES DIA 8"), None);
+    }
+
+    #[test]
+    fn a_frame_with_a_title_block_is_a_border_at_any_size() {
+        use crate::dxf::{Entity, Layer, Units};
+        let line = |a: Point, b: Point| Entity { shape: Shape::Line { a, b }, layer: "0".into(), style: Style::Solid };
+        let rect = |x0: f64, y0: f64, x1: f64, y1: f64| vec![line([x0, y0], [x1, y0]), line([x1, y0], [x1, y1]), line([x1, y1], [x0, y1]), line([x0, y1], [x0, y0])];
+        // A frame 150 x 100 (no standard sheet: a drawing at half size opened at 1:1), its title
+        // block in the corner, and a front and a top view inside it.
+        let mut es = rect(0.0, 0.0, 150.0, 100.0);
+        es.push(line([100.0, 0.0], [100.0, 15.0]));
+        es.push(line([100.0, 15.0], [150.0, 15.0]));
+        es.extend(rect(20.0, 25.0, 60.0, 40.0));
+        es.extend(rect(20.0, 50.0, 60.0, 75.0));
+        let mut layers = HashMap::default();
+        layers.insert("0".to_string(), Layer { linetype: "CONTINUOUS".into(), shown: true });
+        let d = Drawing { units: Units::Millimetres, precision: 0.0, layers, entities: es };
+        let l = find(&d, None);
+        assert_eq!(l.border.len(), 6, "{:?}", l.border);
+        assert_eq!(l.views.len(), 2);
+        // A plate with two windows is not a frame: no title block.
+        let mut es = rect(0.0, 0.0, 150.0, 100.0);
+        es.extend(rect(20.0, 25.0, 60.0, 40.0));
+        es.extend(rect(80.0, 25.0, 120.0, 40.0));
+        let d = Drawing { entities: es, ..d };
+        let l = find(&d, None);
+        assert!(l.border.is_empty());
+        assert_eq!(l.views.len(), 1);
     }
 
     #[test]

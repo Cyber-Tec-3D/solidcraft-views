@@ -19,7 +19,7 @@ for the whole idea.
 
 ## What it does now
 
-Version 0.21.0 opens a DXF, vector PDF or scanned drawing as a part, driven by the drawing's dimensions. Open it with **File › Open** or drag it onto
+Version 0.22.0 opens a DXF, vector PDF or scanned drawing as a part, driven by the drawing's dimensions. Open it with **File › Open** or drag it onto
 SolidCraft (or use **Plugins › Model from Views › Drawing views** if SolidCraft's own DXF reader
 takes File › Open), choose the projection if the drawing doesn't make it clear, and it opens as a
 new design with:
@@ -117,7 +117,9 @@ How it finds the views: entities that touch are one group, so a view's outline, 
 centre lines hang together. The group around everything else is the border when it is on a
 border layer, is a standard sheet size (A4 to A0, ANSI A to E, or a border drawn inside one) or
 has dimensions inside it (unless a dimension measures the outline itself, as on a plate drawn in
-one view); it goes, with the title block drawn against it. A group inside another
+one view), or is a rectangle around two views or more with a title block drawn in it (a drawing
+opened at another scale than it was printed at, so its border is no standard size); it goes,
+with the title block drawn against it. A group inside another
 group's outline, such as holes in a plate's top view, joins it. Views that line up across or down
 the sheet are projections of each other, and the one lined up both ways is the front.
 
