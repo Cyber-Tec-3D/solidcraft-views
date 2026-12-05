@@ -1,6 +1,6 @@
 {
   "entry": "drawing",
-  "description": "The link as textbook pages come off the web: 1:1.25, outlines 0.8 mm and thin lines 0.3, 89 dpi, JPEG; scale given. Where the web's arcs and the slot's corners run into the bosses the lines are one smudge for a long way, so each traces short of the circle; the slot's ends are the bosses' own circles; a dimension's arrowhead takes a bite out of the slot's edge. Within 5%: the slot is cut through beside the bosses, where its hidden lines, ending 4 mm short of the outline, are carried on to it.",
+  "description": "The link as textbook pages come off the web: 1:1.25, outlines 0.8 mm and thin lines 0.3, 89 dpi, JPEG; scale given. Where the web's arcs and the slot's corners run into the bosses the lines are one smudge for a long way, so each traces short of the circle; the slot's ends are the bosses' own circles; a dimension's arrowhead takes a bite out of the slot's edge; a view's sizes, rounded each on its own, can be a step apart from the other view's.",
   "file": "drawings/scan/link-web.jpg",
   "params": {
     "scale": "1:1.25"
@@ -9,9 +9,9 @@
     "model": {
       "body_count": 1,
       "total": {
-        "volume_mm3": 87122.908
+        "volume_mm3": 78571.643
       }
     },
-    "tolerance": 0.05
+    "tolerance": 0.02
   }
 }

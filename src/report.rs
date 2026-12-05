@@ -123,7 +123,7 @@ impl Report {
         let sinks = found.cuts.iter().filter(|c| matches!(c.kind, Kind::Countersink { .. })).count();
         let pockets = found.cuts.iter().filter(|c| matches!(c.kind, Kind::Pocket { .. })).count();
         let cutouts = found.cuts.iter().filter(|c| matches!(c.kind, Kind::Cutout { .. })).count();
-        let bosses: usize = found.cuts.iter().map(|c| if let Kind::AroundBosses { diameters } = &c.kind { diameters.len() } else { 0 }).sum();
+        let bosses: usize = boss_list(found).len();
         let mut cut = Vec::new();
         if holes > 0 {
             cut.push(plural(holes, "hole"));
@@ -254,13 +254,18 @@ impl Report {
         }
         if built.cuts > 0 {
             let mut counts: crate::map::HashMap<&str, usize> = crate::map::HashMap::default();
+            for (n, (role, d, heights)) in boss_list(found).into_iter().enumerate() {
+                let text = if heights.len() == 1 {
+                    format!("{} diameter, {} tall, round from the {} view: the part around it is cut away down to its foot.", self.size(&[d]), self.size(&[heights[0]]), role.name())
+                } else {
+                    // A boss standing both above and below a web (a link's): cut round on each side.
+                    let tall: Vec<String> = heights.iter().map(|h| self.size(&[*h])).collect();
+                    format!("{} diameter, round from the {} view where it stands alone ({} tall): the part around it is cut away there.", self.size(&[d]), role.name(), tall.join(" and "))
+                };
+                item("info", "Bosses made round", format!("Boss {}", n + 1), text, "boss");
+            }
             for c in &found.cuts {
-                if let Kind::AroundBosses { diameters } = &c.kind {
-                    for d in diameters {
-                        let n = counts.entry("Boss").or_insert(0);
-                        *n += 1;
-                        item("info", "Bosses made round", format!("Boss {n}"), format!("{} diameter, {} tall, round from the {} view: the part around it is cut away down to its foot.", self.size(&[*d]), self.size(&[c.depth[1] - c.depth[0]]), c.role.name()), "boss");
-                    }
+                if let Kind::AroundBosses { .. } = &c.kind {
                     continue;
                 }
                 let (what, shape) = match c.kind {
@@ -558,4 +563,20 @@ pub fn section_items(reply: &mut Value, layout: &crate::views::Layout, sections:
             items.push(json!({"severity": "info", "title": "Half section read", "subject": format!("{view} view"), "message": short(&message), "code": "half-section"}));
         }
     }
+}
+
+/// The bosses made round, each once: its view, diameter, and how tall each round cut around it is.
+/// Cuts on one view around the same bosses (a link's, standing above and below its web) are the
+/// same bosses at two heights.
+fn boss_list(found: &Found) -> Vec<(Role, f64, Vec<f64>)> {
+    let mut groups: Vec<(Role, Vec<f64>, Vec<f64>)> = Vec::new();
+    for c in &found.cuts {
+        let Kind::AroundBosses { diameters } = &c.kind else { continue };
+        let h = c.depth[1] - c.depth[0];
+        match groups.iter_mut().find(|(r, ds, _)| *r == c.role && ds == diameters) {
+            Some(g) => g.2.push(h),
+            None => groups.push((c.role, diameters.clone(), vec![h])),
+        }
+    }
+    groups.into_iter().flat_map(|(r, ds, hs)| ds.into_iter().map(move |d| (r, d, hs.clone()))).collect()
 }

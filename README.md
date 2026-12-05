@@ -35,7 +35,9 @@ new design with:
   make it square (or, with no side view, a rib right across the part). When a circle in one view
   has visible lines at its sides in the others, and nothing else in those views stands at its
   height, the part around it is cut away down to its foot ("Round bosses 1"), running from the
-  dimension of the face it stands on to the one of its top when the drawing has both;
+  dimension of the face it stands on to the one of its top when the drawing has both. Bosses
+  drawn as whole circles in the outline (a link's two bosses with a web between them) are made
+  round above and below the web the same way, so the web is its own thickness beside them;
 - the drawing's dimensions on the sketches, as parameters (d1, d2 and on), angles included.
   The sketches are held the way a CAD user would draw them: lines drawn level or upright are
   held so, lines and arcs that meet smoothly are held tangent, arcs and circles drawn the same

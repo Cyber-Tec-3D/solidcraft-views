@@ -616,19 +616,6 @@ def meet(c1, r1, c2, r2, upper=True):
     return max(ps, key=lambda p: p[1]) if upper else min(ps, key=lambda p: p[1])
 
 
-def clip(pts, x, right):
-    """The part of a polygon left (or right) of x."""
-    inside = (lambda p: p[0] >= x) if right else (lambda p: p[0] <= x)
-    out = []
-    for p, q in zip(pts, pts[1:] + pts[:1]):
-        if inside(p):
-            out.append(p)
-        if inside(p) != inside(q):
-            t = (x - p[0]) / (q[0] - p[0])
-            out.append((x, p[1] + t * (q[1] - p[1])))
-    return out if len(out) > 2 else [(0, 0)] * 3
-
-
 def link():
     """A link, as textbook modelling exercises draw it, top view over front view (third-angle,
     with the symbol): bosses 60 and 42 across, 105 apart, 20 tall; between them a web 10 thick,
@@ -636,8 +623,7 @@ def link():
     bosses; a slot through the web 8 in from both edges, ending on the bosses, its corners R8. The
     bosses' circles are drawn whole, through the web and up to the slot, as the textbook draws
     them. A 30 mm bore with an 8 mm keyway (33 from the bore's bottom to its top) and a 20 mm hole.
-    Volume: the bosses 20 tall and the web outside them 10 tall, less the slot, bore and hole;
-    and, as two views show it, the web beside the bosses as tall as they are."""
+    Volume: the bosses 20 tall and the web outside them 10 tall, less the slot, bore and hole."""
     doc, msp = setup(layers=[("OBJECT", "CONTINUOUS", 7), ("HIDDEN", "HIDDEN", 1), ("CENTER", "CENTER", 3)])
     L, R = (0.0, 0.0), (105.0, 0.0)
     rl, rr = 30.0, 21.0
@@ -732,12 +718,7 @@ def link():
     projection_symbol(msp, -20, fy - 30, third=True, k=1.25)
     discs = math.pi * (rl * rl + rr * rr) - math.pi * (15 * 15 + 10 * 10) - keyway
     volume = 20 * discs + 10 * (web_area - slot_area)
-    # Two views cannot say the web stays 10 thick where it passes the bosses: there the front view
-    # shows the boss's full height. Read from the views, the web beside the bosses (left of x =
-    # 30, right of x = 84) is 20 tall; the slot is cut 10 deep, there as everywhere.
-    beside = shoelace(clip(web, 30, False)) + shoelace(clip(web, 84, True))
-    as_drawn = volume + 10 * beside
-    print(f"link volume {volume:.3f}, as the views show it {as_drawn:.3f}")
+    print(f"link volume {volume:.3f}")
     return doc
 
 
