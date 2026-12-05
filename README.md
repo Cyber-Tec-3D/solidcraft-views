@@ -19,7 +19,7 @@ for the whole idea.
 
 ## What it does now
 
-Version 0.22.0 opens a DXF, vector PDF or scanned drawing as a part, driven by the drawing's dimensions. Open it with **File › Open** or drag it onto
+Version 0.23.0 opens a DXF, vector PDF or scanned drawing as a part, driven by the drawing's dimensions. Open it with **File › Open** or drag it onto
 SolidCraft (or use **Plugins › Model from Views › Drawing views** if SolidCraft's own DXF reader
 takes File › Open), choose the projection if the drawing doesn't make it clear, and it opens as a
 new design with:
@@ -162,7 +162,10 @@ Scanned or flat-photographed drawings, as PNG or JPEG, open too. No AI: classic 
 
 - The ink is split from the paper (Otsu's threshold), thinned to lines one pixel wide, traced,
   and fitted: straight lines, and circles and arcs where the ink follows one. A circle split by
-  lines crossing it is one circle again. A tilted scan is straightened from its long lines.
+  lines crossing it is one circle again, even in a coarse image where a 15 mm hole is 30 pixels
+  across and its centre marks cut it in four. A long edge running into a round corner stays a
+  line and an arc (not one flat arc that fits both roughly). A tilted scan is straightened from
+  its long lines.
 - **Line weights** sort geometry from annotation, as ISO 128 drawings are drawn: visible outlines
   thick, everything else thin. A stroke's width is measured across it in the grey image, to a
   fraction of a pixel, so even at 90 dpi (where a thick line is two pixels and a thin one one)
@@ -195,11 +198,13 @@ Scanned or flat-photographed drawings, as PNG or JPEG, open too. No AI: classic 
   0.5 mm, and the report says so. The drawing's scale is given when it is opened (1:1 unless
   changed). A scan's
   numbers are not read yet, so sizes come from the pixels, rounded to 0.5 mm (or 1 mm when the
-  scan is coarse) as drawings are dimensioned in round numbers. Check them against the drawing.
+  scan is coarse) as drawings are dimensioned in round numbers; a round corner and its edges,
+  rounded each their own way, are made to meet again. Check them against the drawing.
 
 - **One line weight** (hand drawings, some CAD prints): with no thin lines to set aside, a
   dimension is told by its shape. Its line ends square on an extension line that runs a little
-  past it (1 to 5 mm) to a free end, and doesn't carry on past it as an outline's edge would.
+  past it (0.4 to 5 mm, as a drawing shrunk for a web page has them) to a free end, and doesn't
+  carry on past it as an outline's edge would.
   Arrowheads mark dimension lines and leaders too. A leader is a slanted line pointing at a
   hole's or fillet's centre, a centre line runs a little past the view it crosses, and lettering
   is a small cluster of strokes. Dashes (hidden and centre lines) are kept and joined.

@@ -110,11 +110,6 @@ pub fn read(bytes: &[u8], scale: f64, dpi: Option<f64>) -> Result<(Drawing, Read
     let on_edge = |c: &Chain| c.points.iter().filter(|&&(x, y)| x < 3 || y < 3 || x + 3 >= w || y + 3 >= h).count() * 2 > c.points.len();
     let inside: Vec<(f64, usize)> = chains.iter().zip(&widths).filter(|(c, _)| !on_edge(c)).map(|(_, &wd)| wd).collect();
     let weights = two_weights(&inside);
-    if std::env::var("WEIGHTS").is_ok() {
-        let mut lh: std::collections::BTreeMap<i64, usize> = Default::default();
-        for wd in inside.iter().filter(|w| w.1 >= 20) { *lh.entry((wd.0 * 4.0).round() as i64).or_insert(0) += wd.1; }
-        eprintln!("WEIGHTS {weights:?} {lh:?}");
-    }
     // A thick outline that runs on into a thin line without a break (an extension line leaving
     // a fillet along its tangent) is traced as one chain: split it where the width changes, so
     // the outline's part is not taken as thin with the rest.
@@ -225,6 +220,7 @@ pub fn read(bytes: &[u8], scale: f64, dpi: Option<f64>) -> Result<(Drawing, Read
     // stroke as well).
     if weights.is_none() {
         lettering(&mut entities, 5.0 * scale, fuzz * pdf::MM_PER_PT * scale);
+        leader_tips(&mut entities, 3.0 * scale, fuzz * pdf::MM_PER_PT * scale);
     }
     // Thin dashes joined into hidden and centre lines are part of the views; thin solid lines are
     // dimensions, leaders and text.
@@ -288,8 +284,9 @@ pub fn round_views(drawing: &mut Drawing, layout: &crate::views::Layout, step: f
         }
     }
     // An arc's ends and the edge ends beside them meet exactly: each arc end takes the direction
-    // of the nearest edge end (within a step), and that edge end moves onto the arc. Without
-    // this, a fillet and its edges miss by a hair and the outline does not close.
+    // of the nearest edge end (within one and a half steps: the centre, the radius and the edge
+    // each rounded half a step their own way part them by up to 1.2), and that edge end moves onto
+    // the arc. Without this, a fillet and its edges miss by a hair and the outline does not close.
     let arcs: Vec<usize> = drawing.entities.iter().enumerate().filter(|(_, e)| matches!(e.shape, Shape::Arc { .. }) && e.layer == "0").map(|(i, _)| i).collect();
     for i in arcs {
         let Shape::Arc { centre, radius, start, end } = drawing.entities[i].shape else { continue };
@@ -301,7 +298,7 @@ pub fn round_views(drawing: &mut Drawing, layout: &crate::views::Layout, step: f
                 if let (Shape::Line { a, b }, "0") = (&e.shape, e.layer.as_str()) {
                     for (is_a, q) in [(true, *a), (false, *b)] {
                         let d = dist(p, q);
-                        if d <= step && best.is_none_or(|x| d < x.2) {
+                        if d <= 1.5 * step && best.is_none_or(|x| d < x.2) {
                             best = Some((j, is_a, d));
                         }
                     }
@@ -1463,18 +1460,19 @@ pub(crate) fn fit(pts: &[Point], closed: bool, px: f64, min_fillet: f64) -> Vec<
     let curved = simple.len() > 3;
     if curved || closed {
         if let Some((c, r, rms)) = fit_circle(pts) {
+            // An arc: from the first point to the last, the way the middle goes.
+            let ang = |p: Point| (p[1] - c[1]).atan2(p[0] - c[0]).to_degrees();
+            let (a0, am, a1) = (ang(pts[0]), ang(pts[pts.len() / 2]), ang(pts[pts.len() - 1]));
+            let ccw = (am - a0).rem_euclid(360.0) < (a1 - a0).rem_euclid(360.0);
+            let (start, end) = if ccw { (a0, a1) } else { (a1, a0) };
+            let sweep = if closed { 360.0 } else { (end - start).rem_euclid(360.0) };
             // Within about a pixel (thinning bends a line a little where others cross it), or
-            // 2% of the radius for big circles.
-            if r > 2.0 * px && rms < (0.9 * px).max(r * 0.02) {
+            // 2% of the radius for big circles: in proportion to how far round an arc goes (a
+            // long straight edge and its round corner, traced as one, fit a flat arc that well).
+            if r > 2.0 * px && rms < (0.9 * px).max(r * 0.02 * (sweep / 180.0).min(1.0)) {
                 if closed {
                     return vec![entity(Shape::Circle { centre: c, radius: r })];
                 }
-                // An arc: from the first point to the last, the way the middle goes.
-                let ang = |p: Point| (p[1] - c[1]).atan2(p[0] - c[0]).to_degrees();
-                let (a0, am, a1) = (ang(pts[0]), ang(pts[pts.len() / 2]), ang(pts[pts.len() - 1]));
-                let ccw = (am - a0).rem_euclid(360.0) < (a1 - a0).rem_euclid(360.0);
-                let (start, end) = if ccw { (a0, a1) } else { (a1, a0) };
-                let sweep = (end - start).rem_euclid(360.0);
                 if sweep > 15.0 && sweep < 345.0 {
                     return vec![entity(Shape::Arc { centre: c, radius: r, start: start.rem_euclid(360.0), end: end.rem_euclid(360.0) })];
                 }
@@ -1954,19 +1952,18 @@ pub(crate) fn merge_arcs(entities: &mut Vec<Entity>, tol: f64) {
             continue;
         }
         let (i, c, r, _) = arcs[k];
-        let near = |m: usize| {
+        // A quarter circle's fit is rough: centres and radii within a tenth of the radius; in a
+        // coarse scan (a hole 30 pixels across, its centre marks cutting it in four) a fifth and
+        // a quarter, if one circle then fits all their points (two circles about one centre, a
+        // counterbore's, do not).
+        let near = |m: usize, f: f64| {
             let (j, c2, r2, _) = arcs[m];
-            // A quarter circle's fit is rough: centres and radii within a tenth of the radius.
-            entities[j].layer == entities[i].layer && dist(c, c2) < tol.max(r * 0.1) && (r - r2).abs() < tol.max(r * 0.1)
+            entities[j].layer == entities[i].layer && dist(c, c2) < tol.max(r * f) && (r - r2).abs() < tol.max(r * f * 1.25)
         };
-        let group: Vec<usize> = (k..arcs.len()).filter(|&m| !taken[m] && near(m)).collect();
-        let sweep: f64 = group.iter().map(|&m| arcs[m].3).sum();
-        // Two thirds of the way round is a circle: a leader and its arrowhead, or lines crossing
-        // it, can leave stretches too short to fit.
-        if sweep >= 240.0 {
-            // One circle through points along all the arcs: truer than averaging their fits.
+        // One circle through points along the arcs: truer than averaging their fits.
+        let points_of = |group: &[usize]| {
             let mut pts = Vec::new();
-            for &m in &group {
+            for &m in group {
                 if let Shape::Arc { centre, radius, start, end } = entities[arcs[m].0].shape {
                     let span = (end - start).rem_euclid(360.0);
                     for k in 0..=8 {
@@ -1975,7 +1972,21 @@ pub(crate) fn merge_arcs(entities: &mut Vec<Entity>, tol: f64) {
                     }
                 }
             }
-            let (centre, radius) = match fit_circle(&pts) {
+            pts
+        };
+        let sweep_of = |group: &[usize]| group.iter().map(|&m| arcs[m].3).sum::<f64>();
+        let strict: Vec<usize> = (k..arcs.len()).filter(|&m| !taken[m] && near(m, 0.1)).collect();
+        let loose: Vec<usize> = (k..arcs.len()).filter(|&m| !taken[m] && near(m, 0.2)).collect();
+        let loose_fit = (loose.len() > strict.len() && sweep_of(&loose) >= 240.0)
+            .then(|| fit_circle(&points_of(&loose)))
+            .flatten()
+            .filter(|&(_, fr, rms)| rms < tol.max(0.06 * fr));
+        let group = if loose_fit.is_some() { loose } else { strict };
+        let sweep: f64 = sweep_of(&group);
+        // Two thirds of the way round is a circle: a leader and its arrowhead, or lines crossing
+        // it, can leave stretches too short to fit.
+        if sweep >= 240.0 {
+            let (centre, radius) = match loose_fit.or_else(|| fit_circle(&points_of(&group))) {
                 Some((c, r, _)) => (c, r),
                 None => (c, r),
             };
@@ -2157,10 +2168,12 @@ fn dimensions_from_arrowheads(entities: &mut [Entity], arrow: &[bool], tol: f64)
         }
     }
     // Whatever ends it (arrowheads, ticks thinning has pruned to stubs, dots), a dimension line
-    // ends square on an extension line that runs on past it a little (1 to 5 mm) to a free end:
+    // ends square on an extension line that runs on past it a little (0.4 to 5 mm) to a free end:
     // a T where the crossing line stops short, which an outline's edges seldom make.
+    // (Ends meet within a third of `tol`: an overshoot half a millimetre long, in a drawing shrunk
+    // for the web, ends that near the joint it leaves.)
     let all_ends: Vec<Point> = entities.iter().filter(|e| e.layer == "0").flat_map(|e| geom_ends(&e.shape)).collect();
-    let free_end = |p: Point| all_ends.iter().filter(|q| dist(**q, p) < tol).count() <= 1;
+    let free_end = |p: Point| all_ends.iter().filter(|q| dist(**q, p) < tol / 3.0).count() <= 1;
     let square = |a: Point, b: Point| (a[0] - b[0]).abs() < 0.05 * dist(a, b) || (a[1] - b[1]).abs() < 0.05 * dist(a, b);
     let near_seg = |p: Point, a: Point, b: Point| {
         let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
@@ -2168,7 +2181,9 @@ fn dimensions_from_arrowheads(entities: &mut [Entity], arrow: &[bool], tol: f64)
         let t = if l2 > 0.0 { (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2).clamp(0.0, 1.0) } else { 0.0 };
         dist(p, [a[0] + dx * t, a[1] + dy * t])
     };
-    let (over_lo, over_hi) = (1.0 / pdf::MM_PER_PT, 5.0 / pdf::MM_PER_PT);
+    // (Down to 0.4 mm: a drawing shrunk to fit a web page, a third of its size, shrinks its
+    // overshoots too.)
+    let (over_lo, over_hi) = (0.4 / pdf::MM_PER_PT, 5.0 / pdf::MM_PER_PT);
     let mut ticked: Vec<usize> = Vec::new(); // everything found: dimension and extension lines
     let mut found: Vec<usize> = Vec::new(); // the dimension lines
     for d in 0..entities.len() {
@@ -2284,7 +2299,7 @@ fn dimensions_from_arrowheads(entities: &mut [Entity], arrow: &[bool], tol: f64)
             continue;
         }
         let Some((a, b)) = line_of(&entities[i]) else { continue };
-        let free = |p: Point| solid_ends.iter().filter(|q| dist(**q, p) < tol).count() <= 1;
+        let free = |p: Point| solid_ends.iter().filter(|q| dist(**q, p) < tol / 3.0).count() <= 1;
         if !(free(a) || free(b)) {
             continue;
         }
@@ -2434,6 +2449,33 @@ fn leaders_to_circles(entities: &mut [Entity], tol: f64) {
     }
     for (i, _, _) in leaders {
         entities[i].layer = THIN.into();
+    }
+}
+
+/// In a drawing of one weight, what is left of a leader once its note and the rest of it are set
+/// aside: a slanted stroke shorter than `short` (a drawing shrunk for a web page puts its notes
+/// close to their holes) that meets no other line of the part at either end (within `tol`) and
+/// meets annotation at one. An outline's slanted edge meets its neighbours at both ends.
+fn leader_tips(entities: &mut [Entity], short: f64, tol: f64) {
+    let slanted = |a: Point, b: Point| (10.0..=80.0).contains(&(b[1] - a[1]).atan2(b[0] - a[0]).to_degrees().rem_euclid(90.0));
+    let tips: Vec<usize> = (0..entities.len())
+        .filter(|&i| entities[i].layer == "0" && entities[i].style == Style::Solid)
+        .filter(|&i| matches!(entities[i].shape, Shape::Line { a, b } if dist(a, b) < short && slanted(a, b)))
+        .collect();
+    if tips.is_empty() {
+        return;
+    }
+    let ends: Vec<(bool, Point)> = entities.iter().flat_map(|e| {
+        let part = e.layer == "0";
+        geom_ends(&e.shape).into_iter().map(move |p| (part, p))
+    }).collect();
+    let part_at = |p: Point| ends.iter().filter(|(part, q)| *part && dist(*q, p) < tol).count() > 1;
+    let note_at = |p: Point| ends.iter().any(|(part, q)| !*part && dist(*q, p) < tol);
+    for i in tips {
+        let Shape::Line { a, b } = entities[i].shape else { continue };
+        if !part_at(a) && !part_at(b) && (note_at(a) || note_at(b)) {
+            entities[i].layer = THIN.into();
+        }
     }
 }
 
@@ -2818,6 +2860,71 @@ mod tests {
     }
 
     #[test]
+    fn a_leaders_tip_by_its_note_goes_and_a_slanted_edge_stays() {
+        let e = |shape, layer: &str| Entity { shape, layer: layer.into(), style: Style::Solid };
+        let mut es = vec![
+            // The tip left between a hole and its note, the note set aside as text.
+            e(Shape::Line { a: [0.0, 0.0], b: [1.0, 1.0] }, "0"),
+            e(Shape::Line { a: [1.0, 1.0], b: [2.0, 1.0] }, "SCAN TEXT ANNOTATION"),
+            // A short chamfer between two edges of the part.
+            e(Shape::Line { a: [10.0, 0.0], b: [11.0, 1.0] }, "0"),
+            e(Shape::Line { a: [0.0, -10.0], b: [10.0, 0.0] }, "0"),
+            e(Shape::Line { a: [11.0, 1.0], b: [11.0, 10.0] }, "0"),
+        ];
+        leader_tips(&mut es, 3.0, 0.2);
+        assert_eq!(es[0].layer, THIN);
+        assert_eq!(es[2].layer, "0");
+    }
+
+    #[test]
+    fn a_round_corner_still_meets_its_edges_once_rounded() {
+        // A plate 109.4 x 227.3 whose top right corner is R12.7: rounded to 1 mm, its centre goes
+        // to 97, its radius to 13 (so it ends at x = 110) and its edge to x = 109: a step apart
+        // and a hair more, and they must still meet.
+        let e = |shape| Entity { shape, layer: "0".into(), style: Style::Solid };
+        // (Drawn where a scan puts it, away from the origin: the steps count from its corner.)
+        let (x0, y0) = (73.863, 40.517);
+        let (w, h, r) = (x0 + 109.4, y0 + 227.3, 12.71);
+        let c = [w - r, h - r];
+        let mut drawing = Drawing {
+            units: Units::Millimetres,
+            precision: 0.4,
+            layers: HashMap::default(),
+            entities: vec![
+                e(Shape::Line { a: [x0, y0], b: [w, y0] }),
+                e(Shape::Line { a: [w, y0], b: [w, c[1]] }),
+                // (Fitted a tenth of a degree off level, as a scan's arcs are.)
+                e(Shape::Arc { centre: c, radius: r, start: 0.1, end: 90.0 }),
+                e(Shape::Line { a: [c[0], h], b: [x0, h] }),
+                e(Shape::Line { a: [x0, h], b: [x0, y0] }),
+            ],
+        };
+        let layout = crate::views::find(&drawing, None);
+        round_views(&mut drawing, &layout, 1.0);
+        let Shape::Arc { centre, radius, start, end } = drawing.entities.iter().find_map(|e| matches!(e.shape, Shape::Arc { .. }).then_some(e.shape.clone())).unwrap() else { panic!() };
+        let at = |a: f64| [centre[0] + radius * a.to_radians().cos(), centre[1] + radius * a.to_radians().sin()];
+        let line_ends: Vec<Point> = drawing.entities.iter().filter_map(|e| match e.shape { Shape::Line { a, b } => Some([a, b]), _ => None }).flatten().collect();
+        for p in [at(start), at(end)] {
+            assert!(line_ends.iter().any(|q| dist(*q, p) < 1e-9), "{p:?} meets none of {line_ends:?}");
+        }
+    }
+
+    #[test]
+    fn a_long_edge_and_its_round_corner_are_not_one_flat_arc() {
+        // As a coarse web image traces a plate's side: an edge 122 pixels long running into a
+        // round corner of radius 20, traced as far as a line crossing it two thirds of the way
+        // round. A circle of radius 290 fits them within 2% of its radius.
+        let mut pts: Vec<Point> = (0..=122).rev().map(|y| [0.0, 20.0 + y as f64]).collect();
+        for k in 1..=20 {
+            let a = (180.0 + 60.0 * k as f64 / 20.0).to_radians();
+            pts.push([20.0 + 20.0 * a.cos(), 20.0 + 20.0 * a.sin()]);
+        }
+        let shapes = fit(&pts, false, 1.0, 6.0);
+        assert!(!shapes.iter().any(|e| matches!(e.shape, Shape::Arc { radius, .. } if radius > 40.0)), "{shapes:?}");
+        assert!(shapes.iter().any(|e| matches!(e.shape, Shape::Line { a, b } if dist(a, b) > 100.0)), "{shapes:?}");
+    }
+
+    #[test]
     fn thinning_only_what_changed_matches_thinning_everything() {
         // Every test scan, thinned both ways: pixel for pixel the same.
         let dir = format!("{}/tests/drawings/scan", env!("CARGO_MANIFEST_DIR"));
@@ -2869,7 +2976,7 @@ mod debug {
         let name = std::env::var("SCAN").unwrap();
         let path = if name.starts_with('/') { name.clone() } else { format!("{}/tests/drawings/scan/{name}", env!("CARGO_MANIFEST_DIR")) };
         let bytes = std::fs::read(path).unwrap();
-        let scale = if name.contains("block-with-pocket") || name.contains("textbook") { 2.0 } else { 1.0 };
+        let scale = if name.contains("block-with-pocket") || name.contains("textbook") { 2.0 } else if name.contains("corner-plate-web") { 2.9 } else { 1.0 };
         let dpi = std::env::var("DPI").ok().map(|v| v.parse().unwrap());
         let (d, info) = super::read(&bytes, scale, dpi).unwrap();
         eprintln!("dpi {} page {:?} fills {} scale {}", info.dpi, info.page, info.fills, info.scale);

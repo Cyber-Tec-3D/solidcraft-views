@@ -329,6 +329,7 @@ mod print_reports {
                     "photo-bracket.jpg" | "photo-shrunk.jpg" => Some(5.0),
                     "real-sanding-disc.jpg" => Some(1.0),
                     "real-coins.jpg" => Some(1.85),
+                    n if n.starts_with("corner-plate") => Some(10.0),
                     _ => None,
                 };
                 let photo = if dir.ends_with("photo") { photo::read(&bytes, given.unwrap_or(0.0), None).unwrap() } else { None };
@@ -336,7 +337,7 @@ mod print_reports {
                     from_photo = Some(info);
                     (d, None)
                 } else if scan::is_image(&bytes) {
-                    let scale = if name.contains("block-with-pocket") || name.contains("textbook") { 2.0 } else { 1.0 };
+                    let scale = if name.contains("block-with-pocket") || name.contains("textbook") { 2.0 } else if name.contains("corner-plate-web") { 2.9 } else { 1.0 };
                     let (d, info) = scan::read(&bytes, scale, None).unwrap();
                     from_scan = Some(info);
                     (d, None)
