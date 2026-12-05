@@ -337,7 +337,7 @@ mod print_reports {
                     from_photo = Some(info);
                     (d, None)
                 } else if scan::is_image(&bytes) {
-                    let scale = if name.contains("block-with-pocket") || name.contains("textbook") { 2.0 } else if name.contains("corner-plate-web") { 2.9 } else { 1.0 };
+                    let scale = if name.contains("block-with-pocket") || name.contains("textbook") { 2.0 } else if name.contains("corner-plate-web") { 2.9 } else if name.contains("link-web") { 1.25 } else { 1.0 };
                     let (d, info) = scan::read(&bytes, scale, None).unwrap();
                     from_scan = Some(info);
                     (d, None)

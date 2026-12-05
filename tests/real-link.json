@@ -1,0 +1,14 @@
+{
+  "entry": "drawing",
+  "description": "A link as textbook modelling exercises draw it: bosses 60 and 42 across, 105 apart, 20 tall; a web 10 thick whose R115 and R60 edges run smoothly into both bosses; a slot through the web ending on the bosses, corners R8; a 30 mm bore with a keyway and a 20 mm hole. The bosses' circles are drawn whole, through the web. Top and front views, third-angle. Between the two views everything over a boss's width stands its height; the bosses, whole circles in the top view's outline, are made round above and below the web, so the web is 10 thick beside them too. The scan of it (scan-link-web) is the hard case.",
+  "file": "drawings/real/link.dxf",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 78571.643
+      }
+    },
+    "tolerance": 0.0001
+  }
+}

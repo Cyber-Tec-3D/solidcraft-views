@@ -127,7 +127,8 @@ pub fn find(drawing: &Drawing, layout: &Layout) -> Found {
                 }) else {
                     continue;
                 };
-                let edges = sides(drawing, other, d, side, ranges[k], tol);
+                // A scan's sizes, each rounded on its own, can be a step apart between views.
+                let edges = sides(drawing, other, d, side, ranges[k], tol + 2.0 * drawing.precision);
                 if let Some((span, ids)) = edges.hidden {
                     spans.push(span);
                     hidden_used.extend(ids);
@@ -197,6 +198,7 @@ pub fn find(drawing: &Drawing, layout: &Layout) -> Found {
             }
         }
     }
+    bosses.extend(outline_bosses(drawing, &used, &size, tol));
     cuts.extend(around_bosses(drawing, &used, &bosses, &cuts, tol));
 
     explained.sort_unstable();
@@ -216,6 +218,69 @@ struct Boss {
     /// The circle's ranges on the two axes the view shows.
     ranges: [[f64; 2]; 2],
     span: [f64; 2],
+}
+
+/// Bosses that are part of a view's outline: a link's two bosses with a web between them, drawn
+/// as whole circles in the top view. Another view shows each as a block standing above and below
+/// the web; between the views, everything over a boss's width stands that tall, the web beside
+/// it too. A whole circle in the outline whose width another view shows as a block over
+/// heights where nothing but such blocks stands is a boss over those heights: above the highest
+/// edge of the part outside the circles' widths, and below the lowest. `around_bosses` cuts the
+/// rest away there (checking again that nothing else stands there).
+fn outline_bosses(drawing: &Drawing, used: &[&View], size: &[Option<f64>; 3], tol: f64) -> Vec<Boss> {
+    let mut out = Vec::new();
+    for view in used {
+        let Some((shown, along)) = axes(view.role) else { continue };
+        let found = loops(drawing, view, tol);
+        let in_loops: Vec<usize> = found.iter().flat_map(|(e, _, _)| e.iter().copied()).collect();
+        let circles: Vec<(f64, [[f64; 2]; 2])> = view.entities.iter().filter(|i| !in_loops.contains(i)).filter_map(|&i| {
+            let e = &drawing.entities[i];
+            match e.shape {
+                Shape::Circle { centre, radius } if e.style == Style::Solid => {
+                    let (a, b) = (world(view, [centre[0] - radius, centre[1] - radius]), world(view, [centre[0] + radius, centre[1] + radius]));
+                    Some((2.0 * radius, [[a[0].min(b[0]), a[0].max(b[0])], [a[1].min(b[1]), a[1].max(b[1])]]))
+                }
+                _ => None,
+            }
+        }).collect();
+        if circles.len() < 2 {
+            continue;
+        }
+        let height = size[along.index()].unwrap_or(0.0);
+        for other in used.iter().filter(|o| o.role != view.role) {
+            let Some((other_shown, _)) = axes(other.role) else { continue };
+            let Some(d) = other_shown.iter().position(|&x| x == along) else { continue };
+            let Some((k, side)) = shown.iter().enumerate().find_map(|(k, ax)| other_shown.iter().position(|x| x == ax).map(|side| (k, side))) else {
+                continue;
+            };
+            let within = |x: f64| circles.iter().any(|(_, r)| x >= r[k][0] - tol && x <= r[k][1] + tol);
+            // The heights of the part's edges across the line of sight, outside the circles.
+            let mut levels: Vec<f64> = Vec::new();
+            for &i in &other.entities {
+                let e = &drawing.entities[i];
+                if e.style != Style::Solid {
+                    continue;
+                }
+                for seg in straight(&e.shape) {
+                    let (p, q) = (world(other, seg[0]), world(other, seg[1]));
+                    if (p[d] - q[d]).abs() > tol {
+                        continue;
+                    }
+                    let mid = (p[side] + q[side]) / 2.0;
+                    if !within(mid) {
+                        levels.push(p[d]);
+                    }
+                }
+            }
+                let (Some(lo), Some(hi)) = (levels.iter().copied().reduce(f64::min), levels.iter().copied().reduce(f64::max)) else { continue };
+            for span in [[hi, height], [0.0, lo]] {
+                if span[1] - span[0] > tol && height > 0.0 {
+                    out.extend(circles.iter().map(|&(diameter, ranges)| Boss { role: view.role, diameter, ranges, span }));
+                }
+            }
+        }
+    }
+    out
 }
 
 /// The cuts that make bosses round: for each view and height, the view's outline cut over the
@@ -244,7 +309,9 @@ fn around_bosses(drawing: &Drawing, used: &[&View], bosses: &[Boss], cuts: &[Cut
                 return true;
             };
             checked = true;
-            let within = |x: f64| group.iter().any(|&j| x >= bosses[j].ranges[k][0] - tol && x <= bosses[j].ranges[k][1] + tol);
+            // A scan's sizes, each rounded on its own, can be a step apart between views.
+            let slack = tol + 2.0 * drawing.precision;
+            let within = |x: f64| group.iter().any(|&j| x >= bosses[j].ranges[k][0] - slack && x <= bosses[j].ranges[k][1] + slack);
             other.entities.iter().all(|&e| {
                 let entity = &drawing.entities[e];
                 if entity.style != Style::Solid {
