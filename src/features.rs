@@ -196,7 +196,7 @@ pub fn find(drawing: &Drawing, layout: &Layout) -> Found {
                         let agree = (end(0) || end(1)) && span[1] - span[0] > tol;
                         let on_something = span[0] > tol || span[1] < depth_size - tol;
                         if agree && on_something {
-                            bosses.push(Boss { role: view.role, diameter: *diameter, ranges, span });
+                            bosses.push(Boss { role: view.role, entities: entities.clone(), diameter: *diameter, ranges, span });
                         }
                     }
                 }
@@ -219,6 +219,8 @@ pub fn find(drawing: &Drawing, layout: &Layout) -> Found {
 /// A round boss: a circle in `role`'s view standing over `span` along its line of sight.
 struct Boss {
     role: Role,
+    /// Its circle.
+    entities: Vec<usize>,
     diameter: f64,
     /// The circle's ranges on the two axes the view shows.
     ranges: [[f64; 2]; 2],
@@ -238,12 +240,12 @@ fn outline_bosses(drawing: &Drawing, used: &[&View], size: &[Option<f64>; 3], to
         let Some((shown, along)) = axes(view.role) else { continue };
         let found = loops(drawing, view, tol);
         let in_loops: Vec<usize> = found.iter().flat_map(|(e, _, _)| e.iter().copied()).collect();
-        let circles: Vec<(f64, [[f64; 2]; 2])> = view.entities.iter().filter(|i| !in_loops.contains(i)).filter_map(|&i| {
+        let circles: Vec<(usize, f64, [[f64; 2]; 2])> = view.entities.iter().filter(|i| !in_loops.contains(i)).filter_map(|&i| {
             let e = &drawing.entities[i];
             match e.shape {
                 Shape::Circle { centre, radius } if e.style == Style::Solid => {
                     let (a, b) = (world(view, [centre[0] - radius, centre[1] - radius]), world(view, [centre[0] + radius, centre[1] + radius]));
-                    Some((2.0 * radius, [[a[0].min(b[0]), a[0].max(b[0])], [a[1].min(b[1]), a[1].max(b[1])]]))
+                    Some((i, 2.0 * radius, [[a[0].min(b[0]), a[0].max(b[0])], [a[1].min(b[1]), a[1].max(b[1])]]))
                 }
                 _ => None,
             }
@@ -258,7 +260,7 @@ fn outline_bosses(drawing: &Drawing, used: &[&View], size: &[Option<f64>; 3], to
             let Some((k, side)) = shown.iter().enumerate().find_map(|(k, ax)| other_shown.iter().position(|x| x == ax).map(|side| (k, side))) else {
                 continue;
             };
-            let within = |x: f64| circles.iter().any(|(_, r)| x >= r[k][0] - tol && x <= r[k][1] + tol);
+            let within = |x: f64| circles.iter().any(|(_, _, r)| x >= r[k][0] - tol && x <= r[k][1] + tol);
             // The heights of the part's edges across the line of sight, outside the circles.
             let mut levels: Vec<f64> = Vec::new();
             for &i in &other.entities {
@@ -277,10 +279,10 @@ fn outline_bosses(drawing: &Drawing, used: &[&View], size: &[Option<f64>; 3], to
                     }
                 }
             }
-                let (Some(lo), Some(hi)) = (levels.iter().copied().reduce(f64::min), levels.iter().copied().reduce(f64::max)) else { continue };
+            let (Some(lo), Some(hi)) = (levels.iter().copied().reduce(f64::min), levels.iter().copied().reduce(f64::max)) else { continue };
             for span in [[hi, height], [0.0, lo]] {
                 if span[1] - span[0] > tol && height > 0.0 {
-                    out.extend(circles.iter().map(|&(diameter, ranges)| Boss { role: view.role, diameter, ranges, span }));
+                    out.extend(circles.iter().map(|&(i, diameter, ranges)| Boss { role: view.role, entities: vec![i], diameter, ranges, span }));
                 }
             }
         }
@@ -373,7 +375,8 @@ fn around_bosses(drawing: &Drawing, used: &[&View], bosses: &[Boss], cuts: &[Cut
             depth: span,
             through: false,
             taper: 0.0,
-            inner: Vec::new(),
+            // The bosses' circles.
+            inner: group.iter().map(|&j| bosses[j].entities.clone()).collect(),
         });
     }
     out

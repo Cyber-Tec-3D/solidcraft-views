@@ -19,7 +19,7 @@ for the whole idea.
 
 ## What it does now
 
-Version 0.27.0 opens a DXF, vector PDF or scanned drawing as a part, driven by the drawing's dimensions. Open it with **File › Open** or drag it onto
+Version 0.28.0 opens a DXF, vector PDF or scanned drawing as a part, driven by the drawing's dimensions. Open it with **File › Open** or drag it onto
 SolidCraft (or use **Plugins › Model from Views › Drawing views** if SolidCraft's own DXF reader
 takes File › Open), choose the projection if the drawing doesn't make it clear, and it opens as a
 new design with:
@@ -39,7 +39,10 @@ new design with:
   views see it stand from different heights (one down through a notch or a section, another only
   above the part in front of it), it stands over the height they all see; where something else
   stands beside it over part of its height (a flange round its foot), it is made round above
-  that. Bosses
+  that. Where the view's other lines run into a boss's circle, closing part of the outline off
+  against it, the cut has a sketch of its own ("Round bosses 1 sketch": a frame round the view
+  with the bosses' circles in it), so it takes everything at that height but the bosses. That
+  sketch has no dimensions, so a dimension that moves such a boss does not move its cut. Bosses
   drawn as whole circles in the outline (a link's two bosses with a web between them) are made
   round above and below the web the same way, so the web is its own thickness beside them;
 - the drawing's dimensions on the sketches, as parameters (d1, d2 and on), angles included.

@@ -43,6 +43,9 @@ struct Step {
     plane: &'static str,
     sketch: Sketch,
     placement: Placement,
+    /// A sketch of its own for one cut (bosses made round), not the view's: no dimensions go on
+    /// it, and its name says what it is for.
+    cut_only: Option<String>,
 }
 
 struct Extrude {
@@ -62,6 +65,19 @@ struct Extrude {
     /// The axis a cut runs along and the part's size that way (mm), so its depth and start can
     /// follow the dimensions of the same sizes.
     along: Option<(Axis, f64)>,
+}
+
+/// Whether any of `lines` ends on one of the `circles` (within a thousandth of its radius).
+fn runs_into(drawing: &Drawing, lines: &[usize], circles: &[usize]) -> bool {
+    let rings: Vec<(Point, f64)> = circles.iter().filter_map(|&c| match drawing.entities[c].shape {
+        Shape::Circle { centre, radius } => Some((centre, radius)),
+        _ => None,
+    }).collect();
+    lines.iter().any(|&i| {
+        crate::geom::segments(&drawing.entities[i].shape).iter().flat_map(|seg| [seg[0], seg[seg.len() - 1]]).any(|p| {
+            rings.iter().any(|(c, r)| (((p[0] - c[0]).powi(2) + (p[1] - c[1]).powi(2)).sqrt() - r).abs() <= 1e-3 * r + 1e-6 + 2.0 * drawing.precision)
+        })
+    })
 }
 
 /// The design for a drawing's views, with `cuts` cut from the solid. `solid` false gives the
@@ -95,7 +111,7 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
                 along: None,
             });
         }
-        steps.push(Step { role, plane: plane(role), sketch, placement });
+        steps.push(Step { role, plane: plane(role), sketch, placement, cut_only: None });
     }
 
     // Two views make a solid between them; one view does with a thickness.
@@ -108,13 +124,51 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
             let of = |entities: &[usize]| -> Vec<String> {
                 entities.iter().flat_map(|e| steps[k].sketch.of_entity.get(e).cloned().unwrap_or_default()).collect()
             };
+            // Bosses made round, where the view's other lines run into a boss's circle: the cut
+            // taken from the view's outline would leave what they close off against the circle
+            // standing (the floor of a notch behind the boss). So everything at their height but
+            // the bosses, from a sketch of its own: a frame round the view with the bosses'
+            // circles in it (the frame's region less the circles inside it). That sketch has no
+            // dimensions: a dimension moving a boss does not move its circle there, so it is only
+            // for these; a boss whose circle nothing runs into is cut from the view's outline,
+            // which follows the dimensions.
+            if matches!(cut.kind, Kind::AroundBosses { .. }) && runs_into(drawing, &cut.entities, &cut.inner.concat()) {
+                let view = &steps[k].placement;
+                let placement = Placement { extent: view.extent, role: view.role, scale: view.scale };
+                let mut own = sketch(drawing, &cut.inner.concat(), &placement);
+                let [lo, hi] = view.extent;
+                let m = 0.05 * (hi[0] - lo[0]).max(hi[1] - lo[1]) + 1.0;
+                let corners = [[lo[0] - m, lo[1] - m], [hi[0] + m, lo[1] - m], [hi[0] + m, hi[1] + m], [lo[0] - m, hi[1] + m]];
+                let frame: Vec<String> = (0..4).filter_map(|i| own.line(placement.place(corners[i]), placement.place(corners[(i + 1) % 4]), false)).collect();
+                if frame.len() != 4 || own.curves.len() <= 4 {
+                    continue;
+                }
+                let n = counts.entry("Round bosses").or_insert(0);
+                *n += 1;
+                extrudes.push(Extrude {
+                    taper: 0.0,
+                    name: format!("Round bosses {n}"),
+                    operation: "cut",
+                    step: steps.len(),
+                    curves: vec![frame],
+                    distance: (cut.depth[1] - cut.depth[0]) * scale,
+                    start: cut.depth[0] * scale,
+                    through: None,
+                    along: axes(cut.role).and_then(|(_, along)| [x, y, z][along_index(along)].map(|size| (along, size * scale))),
+                });
+                steps.push(Step { role: cut.role, plane: plane(cut.role), sketch: own, placement, cut_only: Some(format!("Round bosses {n}")) });
+                made += 1;
+                continue;
+            }
             let outer = of(&cut.entities);
             if outer.is_empty() {
                 continue;
             }
             // The loop's own region, and the regions of the loops inside it, so a loop with
             // another inside cuts the whole shape.
-            let curves: Vec<Vec<String>> = std::iter::once(outer).chain(cut.inner.iter().map(|e| of(e)).filter(|c| !c.is_empty())).collect();
+            // (A round-boss cut's inner loops are its bosses' circles, which it leaves.)
+            let inner: &[Vec<usize>] = if matches!(cut.kind, Kind::AroundBosses { .. }) { &[] } else { &cut.inner };
+            let curves: Vec<Vec<String>> = std::iter::once(outer).chain(inner.iter().map(|e| of(e)).filter(|c| !c.is_empty())).collect();
             let what = match &cut.kind {
                 Kind::Hole { .. } => "Hole",
                 Kind::Pocket { .. } => "Pocket",
@@ -166,7 +220,7 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
                 continue;
             };
             let mut done = false;
-            for step in steps.iter_mut() {
+            for step in steps.iter_mut().filter(|st| st.cut_only.is_none()) {
                 if !lines.iter().flatten().all(|p| step.placement.holds(*p)) {
                     continue;
                 }
@@ -200,7 +254,7 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
         let slack = 3.0 * drawing.precision * scale;
         let mut why = "it measures to a point no sketch has, such as the middle of an edge";
         let mut done = false;
-        for step in steps.iter_mut() {
+        for step in steps.iter_mut().filter(|st| st.cut_only.is_none()) {
             // Only on the sketch of the view it is drawn on.
             if !step.placement.holds(*from) || !step.placement.holds(*to) {
                 continue;
@@ -252,7 +306,7 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
             continue;
         }
         let whole = full[along_index(axis)].is_some_and(|size| span[0].abs() <= 1e-3 && (span[1] - size).abs() <= 1e-3);
-        for step in steps.iter_mut().filter(|st| st.role != role) {
+        for step in steps.iter_mut().filter(|st| st.role != role && st.cut_only.is_none()) {
             let Some((shown, _)) = axes(step.role) else { continue };
             let Some(ax) = shown.iter().position(|&a| a == axis) else { continue };
             let s = sign(step.role, axis);
@@ -286,7 +340,7 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
             let (a, b) = (s * (centre[k] - radius), s * (centre[k] + radius));
             let (near, far) = (a.min(b), a.max(b));
             let middle = (near + far) / 2.0;
-            for step in steps.iter_mut().filter(|st| st.role != role) {
+            for step in steps.iter_mut().filter(|st| st.role != role && st.cut_only.is_none()) {
                 let Some((other, _)) = axes(step.role) else { continue };
                 let Some(ax) = other.iter().position(|&o| o == axis) else { continue };
                 let s2 = sign(step.role, axis);
@@ -414,7 +468,7 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
         next_id += 1;
         features.push(json!({
             "id": sketch_id,
-            "name": format!("{} view", capitalised(step.role.name())),
+            "name": step.cut_only.clone().map(|n| format!("{n} sketch")).unwrap_or_else(|| format!("{} view", capitalised(step.role.name()))),
             "plane": {"name": step.plane, "type": "origin"},
             "sketch": step.sketch.finish(&mut params),
             "suppressed": false,
@@ -1216,6 +1270,27 @@ mod tests {
                 (f["name"].as_str().unwrap().into(), f["operation"].as_str().unwrap().into(), f["extent"]["distance"].as_str().unwrap().into())
             })
             .collect()
+    }
+
+    #[test]
+    fn a_boss_is_made_round_from_a_frame_round_its_circle() {
+        // The slot's sides run into the boss's circle in the top view, closing the plate's
+        // outline off against it: cut from the outline, the corners behind the boss's front
+        // would stay. The cut has a sketch of its own instead, a frame round the view with the
+        // boss's circle in it, and takes the frame's region (less the circle): everything at
+        // the boss's height but the boss, 15 to 25.
+        let b = built("real/notched-boss.dxf");
+        let features = b.design["features"].as_array().unwrap();
+        let sketch = features.iter().find(|f| f["name"] == "Round bosses 1 sketch").unwrap();
+        assert_eq!(sketch["plane"]["name"], features.iter().find(|f| f["name"] == "Top view").unwrap()["plane"]["name"]);
+        let kinds: Vec<&str> = sketch["sketch"]["curves"].as_array().unwrap().iter().map(|c| c["type"].as_str().unwrap()).collect();
+        assert_eq!(kinds, vec!["circle", "line", "line", "line", "line"]);
+        let cut = features.iter().find(|f| f["name"] == "Round bosses 1").unwrap();
+        assert_eq!(cut["profiles"]["loops"], json!([["l1", "l2", "l3", "l4"]]));
+        assert_eq!(cut["extent"]["start_offset"], "15");
+        let distance = cut["extent"]["distance"].as_str().unwrap();
+        let value = b.design["params"].as_array().unwrap().iter().find(|p| p["name"] == distance).map(|p| p["expr"].as_str().unwrap().to_string()).unwrap_or(distance.to_string());
+        assert_eq!(value, "10");
     }
 
     #[test]
