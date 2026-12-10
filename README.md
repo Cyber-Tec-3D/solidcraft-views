@@ -19,7 +19,7 @@ for the whole idea.
 
 ## What it does now
 
-Version 0.25.0 opens a DXF, vector PDF or scanned drawing as a part, driven by the drawing's dimensions. Open it with **File › Open** or drag it onto
+Version 0.26.0 opens a DXF, vector PDF or scanned drawing as a part, driven by the drawing's dimensions. Open it with **File › Open** or drag it onto
 SolidCraft (or use **Plugins › Model from Views › Drawing views** if SolidCraft's own DXF reader
 takes File › Open), choose the projection if the drawing doesn't make it clear, and it opens as a
 new design with:
@@ -210,7 +210,15 @@ Scanned or flat-photographed drawings, as PNG or JPEG, open too. No AI: classic 
   cut half (a bore's wall, a hole's sides) are taken as hidden lines on both sides of the centre
   line, so the holes are cut to their depth. The hatching is found as thin parallel slanted
   lines inside the view, all to one side of its centre line (also found from its loose dashes).
-  Full sections, and sections in DXF (hatch entities), are not read yet.
+- **Full sections**: a view hatched with no such centre line is cut right across. Its inside
+  edges (a bore's walls, the sides of a hole through a boss) are taken as hidden lines where they
+  are, so holes shown only in the section are cut to their depth. An inside edge has hatching on
+  one side and, on the other, a hollow inside the view's outline with another cut face beyond it,
+  as a bore has its other wall; an outline edge, or the edge of a face seen beyond the cut, has
+  no cut face across from it. The hatching is the slanted lines most of which run together (a
+  leader or a radius's dimension among them left out); on a scan, slanted dashed lines count
+  too (hatching traced heavy can be joined as dashes). This works in PDFs and in DXFs whose
+  hatching is lines (exploded); DXF hatch entities are not read yet.
 - **Sizes**: the pixel size comes from the resolution in the file, or the one given when it is
   opened. When neither says (web images and screenshots), an image the shape of a whole standard
   page is taken as that page, the size (A4, A3, ...) that gives its outlines ISO 128's usual
@@ -253,7 +261,7 @@ inserted (scaled, turned, mirrored, in arrays, nested), so a view or title block
 counts. Entities AutoCAD saves facing down after a mirror are read the right way round. Ellipses
 are read as true ellipses (an elliptical arc as a polyline along it), and splines as polylines
 through points along them. Binary DXF is not read yet.
-Sections, details and pictorial views are not used.
+Sections drawn apart from the views (A-A), details and pictorial views are not used; a front, top or side view drawn as a section is.
 
 ## Roadmap
 

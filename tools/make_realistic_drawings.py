@@ -745,6 +745,42 @@ def lug():
     return doc
 
 
+def hatch_rect(msp, x0, y0, x1, y1, pitch=3.0, layer="HATCH"):
+    """45 degree hatching over a rectangle, as lines (a CAD program exploding its hatch)."""
+    c = y0 - x1 + pitch / 2
+    while c < y1 - x0:
+        # The line y = x + c, clipped to the rectangle.
+        xa, xb = max(x0, y0 - c), min(x1, y1 - c)
+        if xb - xa > 1e-9:
+            msp.add_line((xa, xa + c), (xb, xb + c), dxfattribs={"layer": layer})
+        c += pitch
+
+
+def sectioned_block():
+    """A block 60 x 40 x 30 with a blind bore of 20 mm, 18 deep, from the top, as a textbook
+    draws it: third-angle, its front view a full section through the bore (the cut faces
+    hatched, as a CAD program's hatch exploded into lines on layer HATCH, the bore's walls and
+    bottom drawn as visible lines), the top view showing the bore's circle, the right view
+    plain, with no hidden lines: the bore's depth shows only in the section.
+    Volume: 60 x 40 x 30 - pi x 10^2 x 18."""
+    doc, msp = setup()
+    doc.layers.add("HATCH")
+    # Front view, cut through the bore.
+    box_lines(msp, 0, 0, 60, 30)
+    line(msp, (20, 30), (20, 12))
+    line(msp, (40, 30), (40, 12))
+    line(msp, (20, 12), (40, 12))
+    hatch_rect(msp, 0, 0, 20, 30)
+    hatch_rect(msp, 40, 0, 60, 30)
+    hatch_rect(msp, 20, 0, 40, 12)
+    # Top view: the bore's circle.
+    box_lines(msp, 0, 40, 60, 80)
+    msp.add_circle((30, 60), 10)
+    # Right view.
+    box_lines(msp, 80, 0, 120, 30)
+    return doc
+
+
 DRAWINGS = {
     "mounting-bracket": mounting_bracket,
     "flange-plate-inch": flange_plate_inch,
@@ -763,6 +799,7 @@ DRAWINGS = {
     "corner-plate": corner_plate,
     "link": link,
     "lug": lug,
+    "sectioned-block": sectioned_block,
 }
 
 

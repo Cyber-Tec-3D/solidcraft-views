@@ -196,7 +196,7 @@ impl Report {
             let why = if layout.roles_given {
                 "Not named in the import form's Views."
             } else {
-                "It does not line up with the front view. Sections, details and pictorial views are not used yet. If it is a front, top or side view, name it in Views when you open the drawing."
+                "It does not line up with the front view. Sections drawn apart (A-A), details and pictorial views are not used yet. If it is a front, top or side view, name it in Views when you open the drawing."
             };
             item("dropped", "Views not used", format!("view {} ({size})", numbers[k]), why.into(), "view-not-used");
         }
@@ -558,18 +558,20 @@ mod tests {
     }
 }
 
-/// The half sections read, by the view each is.
+/// The sections and half sections read, by the view each is.
 pub fn section_items(reply: &mut Value, layout: &crate::views::Layout, sections: &[crate::sections::HalfSection]) {
     for s in sections {
         let c = [(s.extent[0][0] + s.extent[1][0]) / 2.0, (s.extent[0][1] + s.extent[1][1]) / 2.0];
         let view = layout.views.iter().find(|v| geom::contains_point(v.extent, c)).map_or("a", |v| v.role.name());
         let halves = if s.upright { "left and right of" } else { "above and below" };
-        let message = format!(
-            "The {view} view is a half section: the edges inside the part it shows in its cut half ({}) are taken as hidden lines, {halves} its centre line.",
-            if s.edges == 1 { "1 edge".to_string() } else { format!("{} edges", s.edges) }
-        );
+        let edges = if s.edges == 1 { "1 edge".to_string() } else { format!("{} edges", s.edges) };
+        let (title, code, message) = if s.full {
+            ("Section read", "section", format!("The {view} view is a section, cut right across: the walls of the holes and hollows it cuts through ({edges}) are taken as hidden lines, as an uncut view draws them."))
+        } else {
+            ("Half section read", "half-section", format!("The {view} view is a half section: the edges inside the part it shows in its cut half ({edges}) are taken as hidden lines, {halves} its centre line."))
+        };
         if let Some(items) = reply["items"].as_array_mut() {
-            items.push(json!({"severity": "info", "title": "Half section read", "subject": format!("{view} view"), "message": short(&message), "code": "half-section"}));
+            items.push(json!({"severity": "info", "title": title, "subject": format!("{view} view"), "message": short(&message), "code": code}));
         }
     }
 }
