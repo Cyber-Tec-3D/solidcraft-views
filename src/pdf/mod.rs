@@ -98,13 +98,33 @@ pub(crate) fn assemble(mut out: Vec<Entity>, arrows: &[[Point; 2]], fills: usize
     // The scale: as given; else what the dimensions say (each number over the length it sits
     // by, on the paper), when they agree; else a scale note; else full size.
     let noted = scale_note(&out);
-    let measured = scale_from(&found);
+    // (With any the reader built itself: a scan's, from its numbers.)
+    let own: Vec<Entity> = out.iter().filter(|e| matches!(e.shape, Shape::Dimension { .. })).cloned().collect();
+    let measured = scale_from(&[found.clone(), own].concat(), fuzz > 0.0);
     let (scale, source) = match (given, measured, noted) {
         (Some(g), _, _) => (g, ScaleSource::Given),
         (None, Some(m), _) => (m, ScaleSource::Dimensions),
         (None, None, Some(n)) => (n, ScaleSource::Note),
         (None, None, None) => (1.0, ScaleSource::Assumed),
     };
+    // A scan's own dimensions that disagree with a scale known (by more than its lines can be
+    // off, or a figure drawn a little out of scale): a number paired with the wrong line, or
+    // misread. Left as text, they cannot pull the sketch out of shape.
+    if fuzz > 0.0 && source != ScaleSource::Assumed {
+        let mut kept = Vec::with_capacity(out.len());
+        for e in out {
+            match ratio(&e) {
+                Some(r) if (r / scale - 1.0).abs() > 0.08 => {
+                    if let Shape::Dimension { text: Some(text), at: Some(at), .. } = &e.shape {
+                        let span = text.chars().count() as f64 * 6.0;
+                        kept.push(Entity { shape: Shape::Text { at: [at[0] - span / 2.0, at[1]], text: text.clone() }, layer: e.layer.clone(), style: e.style });
+                    }
+                }
+                _ => kept.push(e),
+            }
+        }
+        out = kept;
+    }
     let disagree = match (measured, noted) {
         (Some(m), Some(n)) if given.is_none() && (m / n - 1.0).abs() > 0.02 => Some(n),
         _ => None,
@@ -183,28 +203,46 @@ fn dimension_text(text: &str) -> bool {
 /// The scale the dimensions give: each linear dimension's number over the length between its
 /// feet on the paper (mm), when they agree within 1% (rounded to a usual scale when one is that
 /// close). None with fewer than two linear dimensions read.
-fn scale_from(dims: &[Entity]) -> Option<f64> {
-    let mut ratios: Vec<f64> = dims
-        .iter()
-        .filter_map(|e| match &e.shape {
-            Shape::Dimension { kind: crate::dxf::DimensionKind::Linear, text, from: Some(a), to: Some(b), angle, .. } => {
-                let value = crate::design::dimension_value(None, text.as_deref())?;
-                let paper = if *angle == 90.0 { (b[1] - a[1]).abs() } else { (b[0] - a[0]).abs() } * MM_PER_PT;
-                (paper > 1.0).then_some(value / paper)
-            }
-            _ => None,
-        })
-        .collect();
-    if ratios.len() < 2 {
+/// A linear dimension's number over the length it measures on the paper (mm), if it is over 1 mm.
+fn ratio(e: &Entity) -> Option<f64> {
+    match &e.shape {
+        Shape::Dimension { kind: crate::dxf::DimensionKind::Linear, text, from: Some(a), to: Some(b), angle, .. } => {
+            let value = crate::design::dimension_value(None, text.as_deref())?;
+            let paper = if *angle == 90.0 { (b[1] - a[1]).abs() } else { (b[0] - a[0]).abs() } * MM_PER_PT;
+            (paper > 1.0).then_some(value / paper)
+        }
+        _ => None,
+    }
+}
+
+/// `loose`: a scan's, whose lines are found to a pixel or two and whose figures are not always
+/// drawn true to scale: at least three dimensions agreeing within 6%, a third of them all and
+/// more than any other group, the others left out (a number misread or paired with the wrong
+/// line, or a size drawn out of scale); within 3% of a usual scale is that scale.
+fn scale_from(dims: &[Entity], loose: bool) -> Option<f64> {
+    let mut ratios: Vec<f64> = dims.iter().filter_map(ratio).collect();
+    if ratios.len() < if loose { 3 } else { 2 } {
         return None;
     }
     ratios.sort_by(f64::total_cmp);
-    let median = ratios[ratios.len() / 2];
-    if ratios.iter().any(|r| (r / median - 1.0).abs() > 0.01) {
+    let mut median = ratios[ratios.len() / 2];
+    if loose {
+        // The ratio most others agree with, and the middle of those that do.
+        let agree = |m: f64| ratios.iter().filter(|r| (*r / m - 1.0).abs() <= 0.06).count();
+        let best = ratios.iter().copied().max_by_key(|&m| agree(m))?;
+        let near: Vec<f64> = ratios.iter().copied().filter(|r| (r / best - 1.0).abs() <= 0.06).collect();
+        // At least three, a third of them all, and more than any other group agreeing.
+        let rival = ratios.iter().copied().filter(|r| (r / best - 1.0).abs() > 0.12).map(agree).max().unwrap_or(0);
+        if near.len() < 3 || 3 * near.len() < ratios.len() || rival >= near.len() {
+            return None;
+        }
+        median = near[near.len() / 2];
+    } else if ratios.iter().any(|r| (r / median - 1.0).abs() > 0.01) {
         return None;
     }
     const USUAL: [f64; 15] = [1.0, 2.0, 2.5, 4.0, 5.0, 10.0, 20.0, 25.0, 50.0, 100.0, 0.5, 0.4, 0.25, 0.2, 0.1];
-    Some(USUAL.iter().copied().find(|u| (median / u - 1.0).abs() < 0.01).unwrap_or(median))
+    let close = if loose { 0.03 } else { 0.01 };
+    Some(USUAL.iter().copied().find(|u| (median / u - 1.0).abs() < close).unwrap_or(median))
 }
 
 /// A shape in page points, in millimetres at full size (`k` mm to the point), snapped to the
@@ -939,8 +977,10 @@ fn mark_dimensions(entities: &mut [Entity], arrows: &[[Point; 2]], fuzz: f64, th
             let (at_a, at_b) = (at_arrow(a), at_arrow(b));
             if at_a || at_b {
                 e.layer = DIMENSION_LAYER.to_string();
-                // A dimension line has marks at both ends; a leader at one.
-                if at_a && at_b && matches!(e.shape, Shape::Line { .. }) {
+                // A dimension line has marks at both ends; a leader at one. On a scan, a line
+                // under 6 mm marked at both ends is most often a character's stroke between two
+                // others taken for arrowheads (its own dimensions are found from their numbers).
+                if at_a && at_b && matches!(e.shape, Shape::Line { .. }) && (fuzz == 0.0 || dist(a, b) >= 6.0 / MM_PER_PT) {
                     // A dimension line can stop at its arrowheads' bases: it reaches to their
                     // tips, the far side of each arrowhead's box along the line.
                     let reach = |end: Point, from: Point| -> Point {
@@ -954,7 +994,7 @@ fn mark_dimensions(entities: &mut [Entity], arrows: &[[Point; 2]], fuzz: f64, th
                         [end[0] + u[0] * far, end[1] + u[1] * far]
                     };
                     dims.push((reach(a, b), reach(b, a)));
-                } else if matches!(e.shape, Shape::Line { .. }) {
+                } else if matches!(e.shape, Shape::Line { .. }) && !(at_a && at_b) {
                     leaders.push(if at_a { (a, b) } else { (b, a) });
                 }
             }
@@ -1075,6 +1115,10 @@ fn dimensions(entities: &[Entity], marked: &Marked) -> Vec<Entity> {
             continue;
         }
         let text = texts[t].2.clone();
+        // An angle is between two lines, not on a circle or along one: not from these.
+        if text.contains('°') {
+            continue;
+        }
         // A line or leader on a circle: it runs through (towards) the centre, and its end is on
         // the circle, give or take an arrowhead's length (3 mm on the paper).
         let arrow_len = 3.0 / MM_PER_PT;
@@ -1435,12 +1479,26 @@ mod tests {
     #[test]
     fn the_scale_from_the_dimensions() {
         // 100 drawn 50 long and 30 drawn 15 long: 1:2.
-        assert_eq!(scale_from(&[linear("100", 50.0), linear("30", 15.0)]), Some(2.0));
+        assert_eq!(scale_from(&[linear("100", 50.0), linear("30", 15.0)], false), Some(2.0));
         // Close to a usual scale is that scale.
-        assert_eq!(scale_from(&[linear("100", 50.2), linear("30", 15.05)]), Some(2.0));
+        assert_eq!(scale_from(&[linear("100", 50.2), linear("30", 15.05)], false), Some(2.0));
         // Dimensions that disagree, or only one, give none.
-        assert_eq!(scale_from(&[linear("100", 50.0), linear("30", 30.0)]), None);
-        assert_eq!(scale_from(&[linear("100", 50.0)]), None);
+        assert_eq!(scale_from(&[linear("100", 50.0), linear("30", 30.0)], false), None);
+        assert_eq!(scale_from(&[linear("100", 50.0)], false), None);
+    }
+
+    #[test]
+    fn a_scans_scale_from_most_of_its_dimensions() {
+        // Read off a scan at 1:2, a pixel or two out, and two numbers paired with the wrong line:
+        // the most that agree give the scale, rounded to the usual 1:2.
+        let dims = [linear("100", 50.4), linear("60", 29.6), linear("40", 20.1), linear("25", 12.3), linear("10", 30.0), linear("90", 15.0)];
+        assert_eq!(scale_from(&dims, true), Some(2.0));
+        // A figure drawn out of scale (each about 1:2.8, none usual): their middle.
+        let r = scale_from(&[linear("90", 31.9), linear("110", 37.7), linear("75", 26.7)], true).unwrap();
+        assert!((r - 2.82).abs() < 0.03, "{r}");
+        // Two agreeing are not enough on a scan, nor a group no bigger than another.
+        assert_eq!(scale_from(&[linear("100", 50.0), linear("30", 15.0)], true), None);
+        assert_eq!(scale_from(&[linear("100", 50.0), linear("30", 15.0), linear("60", 30.0), linear("20", 20.0), linear("40", 40.0), linear("50", 50.0)], true), None);
     }
 
     #[test]

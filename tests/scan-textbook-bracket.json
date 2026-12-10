@@ -1,6 +1,6 @@
 {
   "entry": "drawing",
-  "description": "A sheet in a textbook's style, as such sheets come off the web: A4 at 89 dpi, JPEG, no resolution in the file, outlines and thin lines close in weight, a shaded pictorial with edges heavier than the outlines, a border, a title block, and a bracket at 1:2 in three views with its front view a hatched half section. The shaded picture's edges are not taken for the outline weight; the half section's inside edges (the bore's wall, the holes' sides) are taken as hidden lines on both sides of its centre line, so the bore and holes are cut and the boss is made round. The projection is read from the symbol in the title block. True volume 205623.360; it is within 0.1%: the corner the R10 leader touches reads R7 (at 89 dpi a pixel is 0.57 mm at 1:2, and the fillet is fitted from a few short pieces).",
+  "description": "A sheet in a textbook's style, as such sheets come off the web: A4 at 89 dpi, JPEG, no resolution in the file, outlines and thin lines close in weight, a shaded pictorial with edges heavier than the outlines, a border, a title block, and a bracket at 1:2 in three views with its front view a hatched half section. The shaded picture's edges are not taken for the outline weight; the half section's inside edges (the bore's wall, the holes' sides) are taken as hidden lines on both sides of its centre line, so the bore and holes are cut and the boss is made round. The projection is read from the symbol in the title block. Its printed numbers are read: five straight dimensions (140, 16 and 104, and 80 in the top and right views) are found from them and placed as parameters. True volume 205623.360; it is within 0.1%: the corner the R10 leader touches reads R7 (at 89 dpi a pixel is 0.57 mm at 1:2, and the fillet is fitted from a few short pieces).",
   "file": "drawings/scan/textbook-bracket.jpg",
   "params": {
     "scale": "1:2"
@@ -15,7 +15,7 @@
     "tolerance": 0.001,
     "reply": {
       "loss_report": {
-        "summary": "Made the part from its front, top and right views, cut 3 holes and made 1 boss round (third-angle, from the projection symbol)."
+        "summary": "Made the part from its front, top and right views, cut 3 holes, made 1 boss round and placed 5 dimensions (third-angle, from the projection symbol)."
       }
     }
   }

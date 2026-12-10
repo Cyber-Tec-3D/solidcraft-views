@@ -1,0 +1,48 @@
+{
+  "entry": "drawing",
+  "description": "The textbook sheet opened with no scale given: the scale, 1:2, is worked out from its printed numbers (each straight dimension's number over the length it measures on the paper), so the bracket comes out full size; the five dimensions found from the numbers (140, 16, 104, and 80 in two views) are placed.",
+  "file": "drawings/scan/textbook-bracket.jpg",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 205623.36
+      }
+    },
+    "tolerance": 0.001,
+    "reply": {
+      "loss_report": {
+        "summary": "Made the part from its front, top and right views, cut 3 holes, made 1 boss round and placed 5 dimensions (third-angle, from the projection symbol).",
+        "details": {
+          "dimensions": [
+            {
+              "kind": "linear",
+              "text": "104",
+              "value": null
+            },
+            {
+              "kind": "linear",
+              "text": "80",
+              "value": null
+            },
+            {
+              "kind": "linear",
+              "text": "16",
+              "value": null
+            },
+            {
+              "kind": "linear",
+              "text": "140",
+              "value": null
+            },
+            {
+              "kind": "linear",
+              "text": "80",
+              "value": null
+            }
+          ]
+        }
+      }
+    }
+  }
+}

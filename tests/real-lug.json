@@ -1,0 +1,14 @@
+{
+  "entry": "drawing",
+  "description": "A lug whose side view's leg runs straight down into a boss drawn as a whole circle, its sides ending on the circle and meeting no other line, so the side view's outline closes only through it. The boss is drawn 2 mm too low and dimensioned 36 from the block: placing the dimension moves the boss up, and each side's end is held on the circle, so it moves with it and the outline stays closed (unheld, the sides end short of the circle and the leg is left out, the boss a body of its own). Volume 20 x (60 x 15 + 30 x 36 + pi x 15^2 / 2) = 46668.583.",
+  "file": "drawings/real/lug.dxf",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 46668.583
+      }
+    },
+    "tolerance": 1e-06
+  }
+}

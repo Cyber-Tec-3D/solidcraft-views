@@ -195,6 +195,9 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
             continue;
         };
         let value = (value * scale * 1e6).round() / 1e6;
+        // How far a scan's dimension may land from the point it measures to: its ends are found
+        // on the unrounded lines, the part's points were rounded since.
+        let slack = 3.0 * drawing.precision * scale;
         let mut why = "it measures to a point no sketch has, such as the middle of an edge";
         let mut done = false;
         for step in steps.iter_mut() {
@@ -205,7 +208,7 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
             let (a, b) = (step.placement.place(*from), step.placement.place(*to));
             let param = format!("d{}", next_param + 1);
             let before = step.sketch.dimensions.len();
-            let result = step.sketch.dimension(*kind, a, b, *angle, value, &param);
+            let result = step.sketch.dimension(*kind, a, b, *angle, value, &param, slack);
             if matches!(result, Ok(None)) && step.sketch.dimensions.len() > before && matches!(kind, DimensionKind::Diameter | DimensionKind::Radius) {
                 let d = |p: Point, q: Point| ((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2)).sqrt();
                 let (centre, radius, as_diameter) = if *kind == DimensionKind::Diameter {
@@ -740,7 +743,8 @@ impl Sketch {
 
     /// Holds a curve's end on a straight outline edge it lies along (not at a corner): a line
     /// ending on another, such as a pocket's hidden side ending on the top face, so it follows
-    /// the edge when a dimension moves it.
+    /// the edge when a dimension moves it; or on a whole circle, as an edge run into a boss
+    /// (meeting no other line there, the outline closes only through the circle).
     fn on_edges(&mut self) {
         let ends: Vec<usize> = {
             let mut v: Vec<usize> = self.curves.iter().flat_map(|c| ["a", "b"].iter().filter_map(|k| c[*k].as_u64().map(|x| x as usize)).collect::<Vec<_>>()).collect();
@@ -752,7 +756,16 @@ impl Sketch {
         for p in ends.into_iter().filter(|&p| p != 0) {
             let at = self.pos[p];
             let edge = self.curves.iter().position(|c| {
-                if c["type"] != "line" || c["construction"] == true {
+                if c["construction"] == true {
+                    return false;
+                }
+                // On a whole circle: an edge run into a boss.
+                if c["type"] == "circle" {
+                    let (Some(centre), Some(r)) = (c["c"].as_u64(), c["r"].as_f64()) else { return false };
+                    let o = self.pos[centre as usize];
+                    return ((at[0] - o[0]).hypot(at[1] - o[1]) - r).abs() < 1e-6;
+                }
+                if c["type"] != "line" {
                     return false;
                 }
                 let (a, b) = (c["a"].as_u64().unwrap() as usize, c["b"].as_u64().unwrap() as usize);
@@ -773,9 +786,36 @@ impl Sketch {
                 found.push((p, c));
             }
         }
+        // A line ending on a circle square to its radius runs into it smoothly: tangent, so when a
+        // dimension moves the circle the line goes with it, still meeting it there.
+        let mut tangent = Vec::new();
+        for &(p, c) in &found {
+            if self.curves[c]["type"] != "circle" {
+                continue;
+            }
+            let o = self.pos[self.curves[c]["c"].as_u64().unwrap() as usize];
+            let at = self.pos[p];
+            let r = [at[0] - o[0], at[1] - o[1]];
+            for (l, cl) in self.curves.iter().enumerate() {
+                if cl["type"] != "line" || cl["construction"] == true {
+                    continue;
+                }
+                let (a, b) = (cl["a"].as_u64().unwrap() as usize, cl["b"].as_u64().unwrap() as usize);
+                let other = if a == p { b } else if b == p { a } else { continue };
+                let d = [self.pos[other][0] - at[0], self.pos[other][1] - at[1]];
+                let (ld, lr) = (d[0].hypot(d[1]), r[0].hypot(r[1]));
+                if ld > 0.0 && lr > 0.0 && (d[0] * r[0] + d[1] * r[1]).abs() < 0.035 * ld * lr {
+                    tangent.push((l, c));
+                }
+            }
+        }
         for (p, c) in found {
             let k = self.next("k");
             self.constraints.push(json!({"c": c, "id": format!("k{k}"), "p": p, "type": "point_on_curve"}));
+        }
+        for (l, c) in tangent {
+            let k = self.next("k");
+            self.constraints.push(json!({"a": l, "b": c, "id": format!("k{k}"), "type": "tangent"}));
         }
     }
 
@@ -922,22 +962,32 @@ impl Sketch {
         true
     }
 
-    /// The nearest point level with `p` along axis `ax` (same x for 0, same y for 1), other than
-    /// `not`.
-    fn level(&self, p: Point, ax: usize, not: Option<usize>) -> Option<usize> {
+    /// The nearest point level with `p` along axis `ax` (same x for 0, same y for 1, within
+    /// `slack`), other than `not`: the most nearly level, then the nearest.
+    fn level(&self, p: Point, ax: usize, not: Option<usize>, slack: f64) -> Option<usize> {
+        let off = |k: usize| {
+            let d = (self.pos[k][ax] - p[ax]).abs();
+            if d < 1e-3 { 0.0 } else { d }
+        };
         (1..self.pos.len())
-            .filter(|&i| Some(i) != not && (self.pos[i][ax] - p[ax]).abs() < 1e-3)
+            .filter(|&i| Some(i) != not && (self.pos[i][ax] - p[ax]).abs() < 1e-3 + slack)
             .min_by(|&i, &j| {
                 let d = |k: usize| (self.pos[k][0] - p[0]).powi(2) + (self.pos[k][1] - p[1]).powi(2);
-                d(i).total_cmp(&d(j))
+                off(i).total_cmp(&off(j)).then(d(i).total_cmp(&d(j)))
             })
+    }
+
+    /// The point nearest `p`, within `slack`.
+    fn near(&self, p: Point, slack: f64) -> Option<usize> {
+        let d = |k: usize| (self.pos[k][0] - p[0]).hypot(self.pos[k][1] - p[1]);
+        (1..self.pos.len()).filter(|&k| d(k) < slack).min_by(|&i, &j| d(i).total_cmp(&d(j)))
     }
 
     /// Adds a dimension measuring from `a` to `b` (sketch coordinates), with the parameter
     /// `param`. Gives the sketch axis an across or up dimension sizes (0 for x, 1 for y).
     /// `Err(None)` when this sketch lacks what it measures, `Err(Some(why))` when no sketch could
     /// take it.
-    fn dimension(&mut self, kind: DimensionKind, a: Point, b: Point, angle: f64, value: f64, param: &str) -> Result<Option<(usize, f64, f64)>, Option<&'static str>> {
+    fn dimension(&mut self, kind: DimensionKind, a: Point, b: Point, angle: f64, value: f64, param: &str, slack: f64) -> Result<Option<(usize, f64, f64)>, Option<&'static str>> {
         let mut sizes = None;
         let constraint = match kind {
             DimensionKind::Linear | DimensionKind::Aligned => {
@@ -955,11 +1005,11 @@ impl Sketch {
                 // measures from the middle of an edge, any point level with that spot will do.
                 let (p, q) = match axis {
                     Some(ax) => {
-                        let Some(p) = self.find(a).or_else(|| self.level(a, ax, None)) else { return Err(None) };
-                        let Some(q) = self.find(b).or_else(|| self.level(b, ax, Some(p))) else { return Err(None) };
+                        let Some(p) = self.find(a).or_else(|| self.level(a, ax, None, slack)) else { return Err(None) };
+                        let Some(q) = self.find(b).or_else(|| self.level(b, ax, Some(p), slack)) else { return Err(None) };
                         (p, q)
                     }
-                    None => match (self.find(a), self.find(b)) {
+                    None => match (self.find(a).or_else(|| self.near(a, slack)), self.find(b).or_else(|| self.near(b, slack))) {
                         (Some(p), Some(q)) => (p, q),
                         _ => return Err(None),
                     },
@@ -986,8 +1036,8 @@ impl Sketch {
                 } else {
                     (a, ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2)).sqrt())
                 };
-                let Some(c) = self.find(centre) else { return Err(None) };
-                let Some(&(_, _, curve)) = self.round.iter().find(|(pc, r, _)| *pc == c && (r - radius).abs() < 1e-3) else {
+                let Some(c) = self.find(centre).or_else(|| self.near(centre, slack)) else { return Err(None) };
+                let Some(&(_, _, curve)) = self.round.iter().find(|(pc, r, _)| *pc == c && (r - radius).abs() < 1e-3 + 2.0 * slack) else {
                     return Err(None);
                 };
                 json!({"c": curve, "type": if kind == DimensionKind::Diameter { "diameter" } else { "radius" }})
@@ -1051,9 +1101,9 @@ impl Sketch {
     fn link(&mut self, ax: usize, lo: f64, hi: f64, value: f64, param: &str, expr: &str) -> bool {
         let mut at = [0.0, 0.0];
         at[ax] = lo;
-        let Some(p) = self.level(at, ax, None) else { return false };
+        let Some(p) = self.level(at, ax, None, 0.0) else { return false };
         at[ax] = hi;
-        let Some(q) = self.level(at, ax, Some(p)) else { return false };
+        let Some(q) = self.level(at, ax, Some(p), 0.0) else { return false };
         let (p, q) = if self.pos[p][ax] <= self.pos[q][ax] { (p, q) } else { (q, p) };
         let constraint = json!({"p": p, "q": q, "type": if ax == 0 { "distance_x" } else { "distance_y" }});
         self.dimensions.push((constraint, param.to_string(), value, Some(expr.to_string()), "mm"));
@@ -1166,6 +1216,21 @@ mod tests {
                 (f["name"].as_str().unwrap().into(), f["operation"].as_str().unwrap().into(), f["extent"]["distance"].as_str().unwrap().into())
             })
             .collect()
+    }
+
+    #[test]
+    fn a_leg_run_into_a_boss_is_held_on_it_and_tangent() {
+        // The lug's side view: the leg's sides end on the boss's whole circle, square to its
+        // radius, meeting no other line there. Each end is held on the circle and each side
+        // tangent to it, so a dimension moving the boss takes the leg with it.
+        let b = built("real/lug.dxf");
+        let side = b.design["features"].as_array().unwrap().iter().find(|f| f["name"] == "Right view").unwrap();
+        let curves = side["sketch"]["curves"].as_array().unwrap();
+        let circle = curves.iter().position(|c| c["type"] == "circle").unwrap();
+        let constraints = side["sketch"]["constraints"].as_array().unwrap();
+        let on = constraints.iter().filter(|c| c["type"] == "point_on_curve" && c["c"] == circle).count();
+        let tangent = constraints.iter().filter(|c| c["type"] == "tangent" && c["b"] == circle && curves[c["a"].as_u64().unwrap() as usize]["type"] == "line").count();
+        assert_eq!((on, tangent), (2, 2));
     }
 
     #[test]

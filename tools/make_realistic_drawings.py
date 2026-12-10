@@ -722,6 +722,29 @@ def link():
     return doc
 
 
+def lug():
+    """A lug, as a textbook's side view draws one: a block 60 x 15 on top of a leg 30 wide that
+    runs straight down into a boss of R15 (its sides end on the boss's whole circle, which is
+    drawn round), the whole 20 thick. Third-angle, three views. The boss is drawn 2 mm too low
+    (its centre 38 below the block) and dimensioned 36 from it: the dimension moves the boss up,
+    and the leg's sides, which end on the circle meeting no other line, must go with it, or they
+    end short of it and the side view's outline opens. Volume: 20 x (60 x 15 + 30 x 36 + half of
+    pi x 15^2)."""
+    doc, msp = setup()
+    # Front view: the lug's thickness, the block's underside an edge across it.
+    box_lines(msp, 0, 2, 20, 72)
+    line(msp, (0, 57), (20, 57))
+    # Top view: the block covers the leg.
+    box_lines(msp, 0, 92, 20, 152)
+    # Right view: block, leg, boss.
+    box_lines(msp, 40, 57, 100, 72)
+    line(msp, (55, 57), (55, 17))
+    line(msp, (85, 57), (85, 17))
+    msp.add_circle((70, 17), 15)
+    dim(msp, (110, 17), (70, 17), (100, 57), angle=90, text="36")
+    return doc
+
+
 DRAWINGS = {
     "mounting-bracket": mounting_bracket,
     "flange-plate-inch": flange_plate_inch,
@@ -739,6 +762,7 @@ DRAWINGS = {
     "symbol-plate": symbol_plate,
     "corner-plate": corner_plate,
     "link": link,
+    "lug": lug,
 }
 
 
