@@ -781,6 +781,38 @@ def sectioned_block():
     return doc
 
 
+def notched_boss():
+    """A plate 60 x 40 x 15 with a slot 20 wide and 10 deep cut into its front edge (its floor 5
+    above the underside, its end round), and in the slot's end a boss of 20 mm standing from the
+    slot's floor to 10 above the plate: its back half fills the round end, its front half stands
+    in the slot. Third-angle, three views. In the top view the slot's sides run into the boss's
+    circle, so the plate's outline closes off against it; the boss is made round above the
+    plate all the same (a unit test checks the cut). Volume: 60 x 40 x 15 - the slot (20 x 25 +
+    pi x 10^2 / 2) x 10 + the boss (pi x 10^2 x 20); the slot itself is not cut yet (it is not a
+    loop inside the top view), so there is no case for its volume."""
+    doc, msp = setup()
+    # Front view: the plate, the boss on it; the slot's floor and the boss's sides in the slot.
+    box_lines(msp, 0, 0, 60, 15)
+    line(msp, (20, 5), (40, 5))
+    for x in (20, 40):
+        line(msp, (x, 5), (x, 25))
+    line(msp, (20, 25), (40, 25))
+    # Top view: the plate with its slot, the slot's sides running into the boss's circle, the
+    # front edge seen across the slot's floor.
+    y0 = 35
+    for a, b in [((0, 0), (20, 0)), ((20, 0), (40, 0)), ((20, 0), (20, 25)), ((40, 25), (40, 0)), ((40, 0), (60, 0)), ((60, 0), (60, 40)), ((60, 40), (0, 40)), ((0, 40), (0, 0))]:
+        line(msp, (a[0], a[1] + y0), (b[0], b[1] + y0))
+    msp.add_circle((30, 25 + y0), 10)
+    # Right view: the plate and the boss on it; the slot, hidden.
+    box_lines(msp, 80, 0, 120, 15)
+    line(msp, (95, 15), (95, 25))
+    line(msp, (115, 15), (115, 25))
+    line(msp, (95, 25), (115, 25))
+    line(msp, (80, 5), (95, 5), linetype="HIDDEN")
+    line(msp, (95, 5), (95, 15), linetype="HIDDEN")
+    return doc
+
+
 DRAWINGS = {
     "mounting-bracket": mounting_bracket,
     "flange-plate-inch": flange_plate_inch,
@@ -800,6 +832,7 @@ DRAWINGS = {
     "link": link,
     "lug": lug,
     "sectioned-block": sectioned_block,
+    "notched-boss": notched_boss,
 }
 
 
