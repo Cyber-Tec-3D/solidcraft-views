@@ -743,7 +743,8 @@ impl Sketch {
 
     /// Holds a curve's end on a straight outline edge it lies along (not at a corner): a line
     /// ending on another, such as a pocket's hidden side ending on the top face, so it follows
-    /// the edge when a dimension moves it.
+    /// the edge when a dimension moves it; or on a whole circle, as an edge run into a boss
+    /// (meeting no other line there, the outline closes only through the circle).
     fn on_edges(&mut self) {
         let ends: Vec<usize> = {
             let mut v: Vec<usize> = self.curves.iter().flat_map(|c| ["a", "b"].iter().filter_map(|k| c[*k].as_u64().map(|x| x as usize)).collect::<Vec<_>>()).collect();
@@ -755,7 +756,16 @@ impl Sketch {
         for p in ends.into_iter().filter(|&p| p != 0) {
             let at = self.pos[p];
             let edge = self.curves.iter().position(|c| {
-                if c["type"] != "line" || c["construction"] == true {
+                if c["construction"] == true {
+                    return false;
+                }
+                // On a whole circle: an edge run into a boss.
+                if c["type"] == "circle" {
+                    let (Some(centre), Some(r)) = (c["c"].as_u64(), c["r"].as_f64()) else { return false };
+                    let o = self.pos[centre as usize];
+                    return ((at[0] - o[0]).hypot(at[1] - o[1]) - r).abs() < 1e-6;
+                }
+                if c["type"] != "line" {
                     return false;
                 }
                 let (a, b) = (c["a"].as_u64().unwrap() as usize, c["b"].as_u64().unwrap() as usize);
@@ -776,9 +786,36 @@ impl Sketch {
                 found.push((p, c));
             }
         }
+        // A line ending on a circle square to its radius runs into it smoothly: tangent, so when a
+        // dimension moves the circle the line goes with it, still meeting it there.
+        let mut tangent = Vec::new();
+        for &(p, c) in &found {
+            if self.curves[c]["type"] != "circle" {
+                continue;
+            }
+            let o = self.pos[self.curves[c]["c"].as_u64().unwrap() as usize];
+            let at = self.pos[p];
+            let r = [at[0] - o[0], at[1] - o[1]];
+            for (l, cl) in self.curves.iter().enumerate() {
+                if cl["type"] != "line" || cl["construction"] == true {
+                    continue;
+                }
+                let (a, b) = (cl["a"].as_u64().unwrap() as usize, cl["b"].as_u64().unwrap() as usize);
+                let other = if a == p { b } else if b == p { a } else { continue };
+                let d = [self.pos[other][0] - at[0], self.pos[other][1] - at[1]];
+                let (ld, lr) = (d[0].hypot(d[1]), r[0].hypot(r[1]));
+                if ld > 0.0 && lr > 0.0 && (d[0] * r[0] + d[1] * r[1]).abs() < 0.035 * ld * lr {
+                    tangent.push((l, c));
+                }
+            }
+        }
         for (p, c) in found {
             let k = self.next("k");
             self.constraints.push(json!({"c": c, "id": format!("k{k}"), "p": p, "type": "point_on_curve"}));
+        }
+        for (l, c) in tangent {
+            let k = self.next("k");
+            self.constraints.push(json!({"a": l, "b": c, "id": format!("k{k}"), "type": "tangent"}));
         }
     }
 
@@ -1179,6 +1216,21 @@ mod tests {
                 (f["name"].as_str().unwrap().into(), f["operation"].as_str().unwrap().into(), f["extent"]["distance"].as_str().unwrap().into())
             })
             .collect()
+    }
+
+    #[test]
+    fn a_leg_run_into_a_boss_is_held_on_it_and_tangent() {
+        // The lug's side view: the leg's sides end on the boss's whole circle, square to its
+        // radius, meeting no other line there. Each end is held on the circle and each side
+        // tangent to it, so a dimension moving the boss takes the leg with it.
+        let b = built("real/lug.dxf");
+        let side = b.design["features"].as_array().unwrap().iter().find(|f| f["name"] == "Right view").unwrap();
+        let curves = side["sketch"]["curves"].as_array().unwrap();
+        let circle = curves.iter().position(|c| c["type"] == "circle").unwrap();
+        let constraints = side["sketch"]["constraints"].as_array().unwrap();
+        let on = constraints.iter().filter(|c| c["type"] == "point_on_curve" && c["c"] == circle).count();
+        let tangent = constraints.iter().filter(|c| c["type"] == "tangent" && c["b"] == circle && curves[c["a"].as_u64().unwrap() as usize]["type"] == "line").count();
+        assert_eq!((on, tangent), (2, 2));
     }
 
     #[test]

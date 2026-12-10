@@ -185,6 +185,7 @@ pub fn read(bytes: &[u8], scale: Option<f64>, dpi: Option<f64>) -> Result<(Drawi
                 e.layer = THIN.into();
             }
         }
+        outline_bridges(&mut out, 1.5 * pt_per_px, 4.0 / pdf::MM_PER_PT);
     }
     // The printed numbers: their strokes set aside as annotation, and each a text where it is
     // printed, for the dimension it belongs to to be found and read (as a PDF's are).
@@ -2142,6 +2143,62 @@ fn dimensions_from_numbers(entities: &[Entity], words: &[(String, Point, f64, f6
     (out, used)
 }
 
+/// A short thin piece of an outline: where a hatch line or a dimension's arrowhead meets an edge,
+/// the edge is cut there, and the short piece beyond can measure thin (the junction's ink is
+/// shared, a JPEG blurs it). A thin straight line under `short` long whose both ends meet the
+/// ends of outlines (within `tol`), one of them running straight on from it, is outline. A hatch
+/// line meets outlines at both ends too, but at a slant to them; an extension line running on
+/// from an edge has a free end.
+fn outline_bridges(entities: &mut [Entity], tol: f64, short: f64) {
+    let cell = tol.max(1e-9) * 2.0;
+    let key = |p: Point| ((p[0] / cell).floor() as i64, (p[1] / cell).floor() as i64);
+    // The outlines' ends, each with the direction its line runs away from it (None for an arc's).
+    let mut ends: HashMap<(i64, i64), Vec<(Point, Option<[f64; 2]>)>> = HashMap::default();
+    for e in entities.iter().filter(|e| e.layer == "0") {
+        let pairs: Vec<(Point, Option<[f64; 2]>)> = match e.shape {
+            Shape::Line { a, b } => {
+                let l = dist(a, b).max(1e-9);
+                let u = [(b[0] - a[0]) / l, (b[1] - a[1]) / l];
+                vec![(a, Some(u)), (b, Some([-u[0], -u[1]]))]
+            }
+            _ => geom_ends(&e.shape).into_iter().map(|p| (p, None)).collect(),
+        };
+        for (p, u) in pairs {
+            ends.entry(key(p)).or_default().push((p, u));
+        }
+    }
+    let near = |p: Point| -> Vec<(Point, Option<[f64; 2]>)> {
+        let (cx, cy) = key(p);
+        let mut found = Vec::new();
+        for dx in -1..=1 {
+            for dy in -1..=1 {
+                if let Some(v) = ends.get(&(cx + dx, cy + dy)) {
+                    found.extend(v.iter().filter(|(q, _)| dist(*q, p) <= tol).copied());
+                }
+            }
+        }
+        found
+    };
+    let mut bridges = Vec::new();
+    for (i, e) in entities.iter().enumerate() {
+        let Shape::Line { a, b } = e.shape else { continue };
+        let l = dist(a, b);
+        if e.layer != THIN || e.style != Style::Solid || l < 1e-9 || l > short {
+            continue;
+        }
+        let u = [(b[0] - a[0]) / l, (b[1] - a[1]) / l];
+        let (at_a, at_b) = (near(a), near(b));
+        // Running straight on: the outline leaves the end the way this line arrives at it.
+        let on = |found: &[(Point, Option<[f64; 2]>)], away: [f64; 2]| found.iter().any(|(_, d)| d.is_some_and(|d| d[0] * away[0] + d[1] * away[1] > 0.985));
+        if !at_a.is_empty() && !at_b.is_empty() && (on(&at_a, [-u[0], -u[1]]) || on(&at_b, u)) {
+            bridges.push(i);
+        }
+    }
+    for i in bridges {
+        entities[i].layer = "0".into();
+    }
+}
+
 /// Each printed number read off the scan: the strokes traced from it (every point of theirs in
 /// its characters' ink boxes) set aside as annotation; with two weights, only thin strokes (an
 /// outline running by a number is not part of it). Returns each number in page points: its
@@ -3599,6 +3656,26 @@ pub(crate) fn join_straight(entities: &mut Vec<Entity>, tol: f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_short_thin_piece_of_an_outline_is_outline() {
+        // An outline's upright edge, cut where a hatch line meets it, its piece below the hatch
+        // line measured thin; the hatch line itself; and an extension line running on from the
+        // edge's top to a free end.
+        let line = |a: Point, b: Point, layer: &str| Entity { shape: Shape::Line { a, b }, layer: layer.into(), style: Style::Solid };
+        let mut entities = vec![
+            line([0.0, 50.0], [0.0, 20.0], "0"),
+            line([0.0, 20.0], [0.0, 12.0], THIN),
+            line([0.0, 12.0], [0.0, 0.0], "0"),
+            line([0.0, 0.0], [30.0, 0.0], "0"),
+            line([0.0, 20.0], [-8.0, 12.0], THIN),
+            line([-8.0, 12.0], [-8.0, 4.0], "0"),
+            line([0.0, 50.0], [0.0, 58.0], THIN),
+        ];
+        outline_bridges(&mut entities, 1.0, 12.0);
+        let layers: Vec<&str> = entities.iter().map(|e| e.layer.as_str()).collect();
+        assert_eq!(layers, vec!["0", "0", "0", "0", THIN, "0", THIN]);
+    }
 
     #[test]
     fn a_dimension_is_found_from_its_number() {

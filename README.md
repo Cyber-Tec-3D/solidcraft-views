@@ -42,7 +42,8 @@ new design with:
   The sketches are held the way a CAD user would draw them: lines drawn level or upright are
   held so, lines and arcs that meet smoothly are held tangent, arcs and circles drawn the same
   size are held equal (one "R10" or "Ø8" of several drives them all), a line ending along an
-  edge stays on it, lines on the same level are held in line (a plate's top either side of a
+  edge stays on it (or on a boss's whole circle it runs into, tangent where it meets it square
+  to the radius, so a leg follows its boss when a dimension moves it), lines on the same level are held in line (a plate's top either side of a
   boss), and each sketch is held to the origin by its edges. A dimension also goes on the other
   views that show the same span (the whole part's size, or edges at both ends of it), as the
   expression naming it; where another view has its own dimension of that span, it becomes that
