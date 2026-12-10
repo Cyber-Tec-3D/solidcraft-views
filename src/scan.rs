@@ -14,8 +14,8 @@
 //!    aside, sizes in millimetres.
 //!
 //! The pixel size comes from the resolution written in the file (PNG pHYs, JPEG JFIF), else the
-//! one given; the drawing's scale is given when it is opened (no numbers are read from a scan
-//! yet).
+//! one given. The printed numbers are read (`ocr`) and become the dimensions they sit by, as a
+//! PDF's text does: they size the part, and say the drawing's scale when it is not given.
 
 use crate::map::HashMap;
 
@@ -45,6 +45,10 @@ pub struct Read {
     /// How far the scan was turned, in degrees, before it was straightened.
     pub tilt: f64,
     pub scale: f64,
+    /// Where the scale came from: given, or worked out from the numbers printed on it.
+    pub scale_source: pdf::ScaleSource,
+    /// How many numbers were read off it.
+    pub numbers: usize,
     pub halved: bool,
     /// The step sizes were rounded to, in mm (0 for none).
     pub rounded: f64,
@@ -54,8 +58,10 @@ pub fn is_image(bytes: &[u8]) -> bool {
     bytes.starts_with(b"\x89PNG\r\n\x1a\n") || bytes.starts_with(&[0xFF, 0xD8, 0xFF])
 }
 
-/// `scale` is the drawing's scale (2 for 1:2); `dpi`, the resolution when the file does not say.
-pub fn read(bytes: &[u8], scale: f64, dpi: Option<f64>) -> Result<(Drawing, Read), ReadError> {
+/// `scale` is the drawing's scale (2 for 1:2), when given: else the numbers printed on it say it
+/// (each over the length it sits by), or it is full size; `dpi`, the resolution when the file
+/// does not say.
+pub fn read(bytes: &[u8], scale: Option<f64>, dpi: Option<f64>) -> Result<(Drawing, Read), ReadError> {
     let (mut w, mut h, mut grey, file_dpi) = decode(bytes)?;
     // 72 and 96 dpi are screens' defaults, which images saved for the web say whatever their
     // size: a page at 72 dpi would be 260 x 367 mm for an A4 scan of 736 x 1041 pixels. Such a
@@ -78,6 +84,8 @@ pub fn read(bytes: &[u8], scale: f64, dpi: Option<f64>) -> Result<(Drawing, Read
     // aside before thinning, which would turn it into a tangle of lines.
     let fills = remove_fills(&mut ink, &mut grey, w, h, 1.5 / 25.4 * dpi_value, white);
     let depth = distance(&ink, w, h);
+    // The ink as it is, for the printed numbers to be read once the resolution is known.
+    let ink_for_text = ink.clone();
     let mut skel = ink;
     thin(&mut skel, w, h);
     let chains = trace(&skel, w, h);
@@ -145,6 +153,9 @@ pub fn read(bytes: &[u8], scale: f64, dpi: Option<f64>) -> Result<(Drawing, Read
     }
     // Pixels to points on the paper; image y runs down, the drawing's up.
     let pt_per_px = 72.0 / dpi_value;
+    let words = crate::ocr::numbers(&ink_for_text, w, h, dpi_value / 25.4);
+    let numbers = words.len();
+    drop(ink_for_text);
     let mut entity_width: Vec<f64> = Vec::new();
     // Each entity's stroke is longer than an arrowhead (3 mm): a curve fitted as short pieces,
     // which are not arrowheads however short each is.
@@ -175,12 +186,29 @@ pub fn read(bytes: &[u8], scale: f64, dpi: Option<f64>) -> Result<(Drawing, Read
             }
         }
     }
+    // The printed numbers: their strokes set aside as annotation, and each a text where it is
+    // printed, for the dimension it belongs to to be found and read (as a PDF's are).
+    let mut numbers_pt = numbers_as_text(&mut out, &words, h, pt_per_px, weights.is_some());
     if weights.is_some() {
         arrowheads_with_leaders(&mut out, &from_long, 3.0 / pdf::MM_PER_PT, 6.0 * pt_per_px);
     } else {
         dimensions_from_arrowheads(&mut out, &arrow, 6.0 * pt_per_px);
     }
     let tilt = straighten(&mut out);
+    // The numbers turned with the lines.
+    if tilt != 0.0 {
+        let (c, sn) = ((-tilt).to_radians().cos(), (-tilt).to_radians().sin());
+        for n in numbers_pt.iter_mut() {
+            n.1 = [c * n.1[0] - sn * n.1[1], sn * n.1[0] + c * n.1[1]];
+            // A word the reader took as level or upright was so on the page as it lies, turned
+            // with it; it is level or upright on the page straightened.
+            n.2 -= tilt;
+            let square = (n.2 / 90.0).round() * 90.0;
+            if (n.2 - square).abs() < 3.0 {
+                n.2 = square;
+            }
+        }
+    }
     square_corners(&mut out, 4.0 * pt_per_px, false);
     square_up(&mut out, 1.5 * pt_per_px);
     join_straight(&mut out, 1.5 * pt_per_px);
@@ -217,10 +245,20 @@ pub fn read(bytes: &[u8], scale: f64, dpi: Option<f64>) -> Result<(Drawing, Read
         }
     }
 
+    // The straight dimensions, from their numbers; the other numbers (diameters, radii, angles)
+    // as text, for their leaders to be found by.
+    let (dims, used) = dimensions_from_numbers(&out, &numbers_pt, weights.is_some(), 1.5 * pt_per_px);
+    out.extend(dims);
+    for (k, (text, centre, _, _)) in numbers_pt.iter().enumerate() {
+        if !used.contains(&k) {
+            let span = text.chars().count() as f64 * 6.0;
+            out.push(Entity { shape: Shape::Text { at: [centre[0] - span / 2.0, centre[1]], text: text.clone() }, layer: THIN_ANNOTATION.into(), style: Style::Solid });
+        }
+    }
     let fuzz = 1.5 * pt_per_px;
     // With two weights, hidden lines are thin (ISO 128): only thin pieces can be dashes, so a
     // thick letter stroke is never one.
-    let (mut entities, scale, _, _) = pdf::assemble(out, &[], 0, fuzz, Some(scale), weights.map(|_| THIN));
+    let (mut entities, scale, scale_source, _) = pdf::assemble(out, &[], 0, fuzz, scale, weights.map(|_| THIN));
     // In one weight, lettering is thick too: after dashes are joined (a dash is a short open
     // stroke as well).
     if weights.is_none() {
@@ -237,7 +275,7 @@ pub fn read(bytes: &[u8], scale: f64, dpi: Option<f64>) -> Result<(Drawing, Read
         layers.entry(e.layer.clone()).or_insert(Layer { linetype: "CONTINUOUS".into(), shown: true });
     }
     let precision = fuzz * pdf::MM_PER_PT * scale;
-    Ok((Drawing { units: Units::Millimetres, precision, layers, entities }, Read { width: w, height: h, dpi: dpi_value, dpi_from_file, screen_dpi, page, fills, tilt, scale, halved, rounded: 0.0 }))
+    Ok((Drawing { units: Units::Millimetres, precision, layers, entities }, Read { width: w, height: h, dpi: dpi_value, dpi_from_file, screen_dpi, page, fills, tilt, scale, scale_source, numbers, halved, rounded: 0.0 }))
 }
 
 /// The step to round a scan's sizes to: the one asked for, but at least twice the scan's precision
@@ -1886,10 +1924,251 @@ pub(crate) fn straighten(entities: &mut [Entity]) -> f64 {
             Shape::Line { a, b } => Shape::Line { a: turn(a), b: turn(b) },
             Shape::Circle { centre, radius } => Shape::Circle { centre: turn(centre), radius },
             Shape::Arc { centre, radius, start, end } => Shape::Arc { centre: turn(centre), radius, start: start - tilt, end: end - tilt },
+            Shape::Text { at, text } => Shape::Text { at: turn(at), text },
             other => other,
         };
     }
     tilt
+}
+
+/// The straight dimensions, found from their numbers (a scan's arrowheads are too rough to find
+/// them by): for each number with no sign (not R, Ø or an angle), the line it is written along
+/// or beside: a line along the number's direction or square to it (a number written level by
+/// an upright dimension line), the number within one and a half of its height of it and between
+/// its ends, or the line broken around it (two pieces in line either side, as many drawings
+/// draw it). The line is followed along its pieces in line to its ends, or to the first extension
+/// or centre line across it each side (a chain of dimensions is one line). Each end measures to
+/// the corner or centre of the part level with its extension line, nearest that line (or level
+/// with the end itself, where there is none); a number whose line measures to nothing there is
+/// left as text. `thin_only`: with two weights, only thin lines
+/// are dimension lines. Page points. Returns the dimensions and the numbers used.
+fn dimensions_from_numbers(entities: &[Entity], words: &[(String, Point, f64, f64)], thin_only: bool, tol: f64) -> (Vec<Entity>, Vec<usize>) {
+    let lines: Vec<(Point, Point, bool)> = entities
+        .iter()
+        .filter(|e| e.style == Style::Solid)
+        .filter_map(|e| match e.shape {
+            Shape::Line { a, b } if dist(a, b) > 1e-9 => Some((a, b, e.layer != "0")),
+            _ => None,
+        })
+        .collect();
+    // Lines that can end a dimension line: extension lines and centre lines, of any style.
+    let crossers: Vec<(Point, Point)> = entities
+        .iter()
+        .filter(|e| !thin_only || e.layer != "0")
+        .filter_map(|e| match e.shape {
+            Shape::Line { a, b } if dist(a, b) > 1e-9 => Some((a, b)),
+            _ => None,
+        })
+        .collect();
+    let mut out = Vec::new();
+    let mut used = Vec::new();
+    for (k, (text, centre, angle, height)) in words.iter().enumerate() {
+        if text.chars().any(|c| matches!(c, 'R' | 'Ø' | '°' | 'M')) {
+            continue;
+        }
+        let t = angle.to_radians();
+        let along = [t.cos(), t.sin()];
+        let half = text.chars().count() as f64 * 0.35 * height;
+        let mut best: Option<(f64, [f64; 2], Point, Point)> = None;
+        for dir in [along, [-along[1], along[0]]] {
+            // How far the number reaches across the line, beside it: its height when the line
+            // runs along it, half its length when the line runs square to it.
+            let across = if dir == along { *height } else { half };
+            // Pieces in line with dir, and where each lies along it (s) and off it (o).
+            let pieces: Vec<(f64, f64, f64)> = lines
+                .iter()
+                .filter(|l| !thin_only || l.2)
+                .filter_map(|&(a, b, _)| {
+                    let l = dist(a, b);
+                    let u = [(b[0] - a[0]) / l, (b[1] - a[1]) / l];
+                    if (u[0] * dir[1] - u[1] * dir[0]).abs() > 0.035 {
+                        return None;
+                    }
+                    let s = |p: Point| (p[0] - centre[0]) * dir[0] + (p[1] - centre[1]) * dir[1];
+                    let o = ((a[0] + b[0]) / 2.0 - centre[0]) * -dir[1] + ((a[1] + b[1]) / 2.0 - centre[1]) * dir[0];
+                    let (s0, s1) = (s(a).min(s(b)), s(a).max(s(b)));
+                    Some((s0, s1, o))
+                })
+                .collect();
+            // Offsets of lines beside the number: nearest first.
+            let mut offsets: Vec<f64> = pieces.iter().map(|p| p.2).filter(|o| o.abs() < 1.6 * across).collect();
+            offsets.sort_by(|a, b| a.abs().total_cmp(&b.abs()));
+            for o in offsets {
+                // The pieces on that line, in order along it.
+                let mut on: Vec<(f64, f64)> = pieces.iter().filter(|p| (p.2 - o).abs() < tol).map(|p| (p.0, p.1)).collect();
+                on.sort_by(|a, b| a.0.total_cmp(&b.0));
+                // Runs of pieces joined end to end, and across one break that holds the number
+                // (drawn there with room around it: up to three heights each side).
+                let mut runs: Vec<(f64, f64)> = Vec::new();
+                for &(p0, p1) in &on {
+                    if let Some(last) = runs.last_mut() {
+                        let gap = p0 - last.1;
+                        let holds = last.1 <= half + tol && p0 >= -half - tol && gap <= 2.0 * half + 6.0 * height;
+                        if gap <= tol || holds {
+                            last.1 = last.1.max(p1);
+                            continue;
+                        }
+                    }
+                    runs.push((p0, p1));
+                }
+                let Some(&(mut lo, mut hi)) = runs.iter().find(|r| r.0 <= 0.0 && r.1 >= 0.0) else { continue };
+                // A run can go on past an extension line into the next dimension of a chain:
+                // it ends at the first extension line (or centre line) across it each side.
+                for &(p, q) in &crossers {
+                    let l = dist(p, q);
+                    let u = [(q[0] - p[0]) / l, (q[1] - p[1]) / l];
+                    if (u[0] * dir[0] + u[1] * dir[1]).abs() > 0.035 {
+                        continue;
+                    }
+                    let sp = |r: Point| (r[0] - centre[0]) * dir[0] + (r[1] - centre[1]) * dir[1];
+                    let op = |r: Point| (r[0] - centre[0]) * -dir[1] + (r[1] - centre[1]) * dir[0];
+                    let at = (sp(p) + sp(q)) / 2.0;
+                    let (o0, o1) = (op(p).min(op(q)), op(p).max(op(q)));
+                    if o0 > o + tol || o1 < o - tol {
+                        continue;
+                    }
+                    if at < -half && at > lo + tol {
+                        lo = at;
+                    } else if at > half && at < hi - tol {
+                        hi = at;
+                    }
+                }
+                if !(lo <= 0.0 && hi >= 0.0) {
+                    continue;
+                }
+                // Not a long line passing by (an outline's edge): a dimension line is no more
+                // than a little longer than what it measures, and the number is on its span.
+                let a = [centre[0] + dir[0] * lo - dir[1] * o, centre[1] + dir[1] * lo + dir[0] * o];
+                let b = [centre[0] + dir[0] * hi - dir[1] * o, centre[1] + dir[1] * hi + dir[0] * o];
+                if hi - lo < 2.0 * half {
+                    continue;
+                }
+                let score = o.abs() / across;
+                if best.as_ref().is_none_or(|bst| score < bst.0) {
+                    best = Some((score, dir, a, b));
+                }
+                break;
+            }
+        }
+        let Some((_, dir, a, b)) = best else { continue };
+        // What a dimension can measure to: the part's corners and the centres of its circles and
+        // arcs.
+        let marks: Vec<Point> = entities
+            .iter()
+            .filter(|e| e.layer == "0")
+            .flat_map(|e| match e.shape {
+                Shape::Line { a, b } => vec![a, b],
+                Shape::Circle { centre, .. } | Shape::Arc { centre, .. } => vec![centre],
+                _ => vec![],
+            })
+            .collect();
+        // Each end back to the part along its extension line (square to the dimension line, the
+        // end on it), to the point of the part level with it nearest the extension line's far
+        // end; without an extension line, the end itself.
+        let reach = 3.0 / pdf::MM_PER_PT;
+        let part: Vec<(Point, Point)> = lines.iter().filter(|l| !l.2).map(|l| (l.0, l.1)).collect();
+        let span = dist(a, b);
+        let foot = |end: Point| -> Option<Point> {
+            let ext = crossers.iter().filter_map(|&(p, q)| {
+                let l = dist(p, q);
+                let u = [(q[0] - p[0]) / l, (q[1] - p[1]) / l];
+                if (u[0] * dir[0] + u[1] * dir[1]).abs() > 0.035 {
+                    return None;
+                }
+                let off = ((end[0] - p[0]) * u[1] - (end[1] - p[1]) * u[0]).abs();
+                let s = (end[0] - p[0]) * u[0] + (end[1] - p[1]) * u[1];
+                // An extension line starts at the dimension line or runs a little past it; a
+                // centre line can run on through it.
+                let start = s.min(l - s);
+                (off < 2.0 * tol && start > -2.0 * tol).then_some((p, q, start.max(0.0)))
+            }).min_by(|x, y| x.2.total_cmp(&y.2));
+            let (level, near, far) = match ext {
+                Some((p, q, _)) => {
+                    let (far, near) = if dist(p, end) > dist(q, end) { (p, q) } else { (q, p) };
+                    ((p[0] + q[0]) / 2.0 * dir[0] + (p[1] + q[1]) / 2.0 * dir[1], near, far)
+                }
+                None => (end[0] * dir[0] + end[1] * dir[1], end, end),
+            };
+            // How far a point is from the extension line (from the end, without one).
+            let from_ext = |m: Point| {
+                let l = dist(near, far);
+                if l < 1e-9 {
+                    return dist(m, far);
+                }
+                let t = (((m[0] - near[0]) * (far[0] - near[0]) + (m[1] - near[1]) * (far[1] - near[1])) / (l * l)).clamp(0.0, 1.0);
+                dist(m, [near[0] + t * (far[0] - near[0]), near[1] + t * (far[1] - near[1])])
+            };
+            // A corner or centre near where it ends up, or the corner of the edge it ends on.
+            let on_edge = |m: &Point| {
+                part.iter().any(|&(p, q)| (dist(p, *m) < 1e-9 || dist(q, *m) < 1e-9) && {
+                    let l = dist(p, q).max(1e-9);
+                    let off = ((far[0] - p[0]) * (q[1] - p[1]) - (far[1] - p[1]) * (q[0] - p[0])).abs() / l;
+                    let s = ((far[0] - p[0]) * (q[0] - p[0]) + (far[1] - p[1]) * (q[1] - p[1])) / l;
+                    off < 2.0 * tol && s > -2.0 * tol && s < l + 2.0 * tol
+                })
+            };
+            let level_with: Vec<Point> = marks.iter().copied().filter(|m| (m[0] * dir[0] + m[1] * dir[1] - level).abs() < 2.0 * tol).collect();
+            level_with
+                .iter()
+                .filter(|m| from_ext(**m) < reach || on_edge(m))
+                .min_by(|m, n| from_ext(**m).total_cmp(&from_ext(**n)).then(dist(**m, far).total_cmp(&dist(**n, far))))
+                // Else the nearest level with it, no further off than half again the dimension's length (an
+                // extension line found only in pieces, as a centre line's dashes are).
+                .or_else(|| level_with.iter().filter(|m| dist(**m, end) < 1.5 * span).min_by(|m, n| dist(**m, end).total_cmp(&dist(**n, end))))
+                .copied()
+        };
+        // Measuring to nothing on the part, it would not be placed: its number is left for the
+        // arrowheads to pair.
+        let (Some(from), Some(to)) = (foot(a), foot(b)) else { continue };
+        if dist(from, to) < 1e-9 {
+            continue;
+        }
+        let level = dir[1].abs() < 1e-3;
+        let upright = dir[0].abs() < 1e-3;
+        let (kind, ang) = if level {
+            (crate::dxf::DimensionKind::Linear, 0.0)
+        } else if upright {
+            (crate::dxf::DimensionKind::Linear, 90.0)
+        } else {
+            (crate::dxf::DimensionKind::Aligned, dir[1].atan2(dir[0]).to_degrees())
+        };
+        out.push(Entity {
+            shape: Shape::Dimension { kind, value: None, text: Some(text.clone()), at: Some([(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0]), from: Some(from), to: Some(to), angle: ang, lines: None },
+            layer: pdf::DIMENSION_LAYER.into(),
+            style: Style::Solid,
+        });
+        used.push(k);
+    }
+    (out, used)
+}
+
+/// Each printed number read off the scan: the strokes traced from it (every point of theirs in
+/// its characters' ink boxes) set aside as annotation; with two weights, only thin strokes (an
+/// outline running by a number is not part of it). Returns each number in page points: its
+/// text, middle, direction (degrees) and height.
+fn numbers_as_text(entities: &mut [Entity], words: &[crate::ocr::Word], h: usize, pt_per_px: f64, thin_only: bool) -> Vec<(String, Point, f64, f64)> {
+    let to_px = |p: Point| [p[0] / pt_per_px, h as f64 - 1.0 - p[1] / pt_per_px];
+    for e in entities.iter_mut() {
+        if thin_only && e.layer == "0" {
+            continue;
+        }
+        let pts: Vec<Point> = match e.shape {
+            Shape::Line { a, b } => vec![a, b, [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0]],
+            Shape::Arc { centre, radius, start, end } => {
+                let sweep = (end - start).rem_euclid(360.0);
+                (0..=4).map(|k| (start + sweep * k as f64 / 4.0).to_radians()).map(|t| [centre[0] + radius * t.cos(), centre[1] + radius * t.sin()]).collect()
+            }
+            Shape::Circle { centre, radius } => (0..8).map(|k| (k as f64 * 45.0f64).to_radians()).map(|t| [centre[0] + radius * t.cos(), centre[1] + radius * t.sin()]).collect(),
+            _ => continue,
+        };
+        let inside = |word: &crate::ocr::Word| {
+            pts.iter().map(|p| to_px(*p)).all(|p| word.boxes.iter().any(|b| p[0] >= b[0] - 1.5 && p[0] <= b[2] + 1.5 && p[1] >= b[1] - 1.5 && p[1] <= b[3] + 1.5))
+        };
+        if words.iter().any(inside) {
+            e.layer = THIN_ANNOTATION.into();
+        }
+    }
+    words.iter().map(|w| (w.text.clone(), [w.centre[0] * pt_per_px, (h as f64 - 1.0 - w.centre[1]) * pt_per_px], w.angle, w.height * pt_per_px)).collect()
 }
 
 /// Lines within a degree of level or upright are made so, and the ends of lines that meet (within
@@ -3322,6 +3601,46 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_dimension_is_found_from_its_number() {
+        // A plate 100 x 50 (points) on layer 0; above it a thin dimension line broken around its
+        // number "100", with extension lines up from the top corners; beside it an upright one,
+        // whole, its number "50" written level beside it; and "Ø8", which is not a straight
+        // dimension's number and is left for its leader.
+        let line = |a: Point, b: Point, layer: &str| Entity { shape: Shape::Line { a, b }, layer: layer.into(), style: Style::Solid };
+        let mut entities = vec![
+            line([0.0, 0.0], [100.0, 0.0], "0"),
+            line([100.0, 0.0], [100.0, 50.0], "0"),
+            line([100.0, 50.0], [0.0, 50.0], "0"),
+            line([0.0, 50.0], [0.0, 0.0], "0"),
+            // 100: extension lines from just above the corners to past the dimension line.
+            line([0.0, 52.0], [0.0, 64.0], THIN),
+            line([100.0, 52.0], [100.0, 64.0], THIN),
+            line([0.0, 60.0], [44.0, 60.0], THIN),
+            line([56.0, 60.0], [100.0, 60.0], THIN),
+            // 50: to the right, extension lines from the right corners.
+            line([102.0, 0.0], [114.0, 0.0], THIN),
+            line([102.0, 50.0], [114.0, 50.0], THIN),
+            line([110.0, 0.0], [110.0, 50.0], THIN),
+        ];
+        let words = vec![("100".to_string(), [50.0, 60.0], 0.0, 4.0), ("50".to_string(), [114.0, 25.0], 0.0, 4.0), ("Ø8".to_string(), [50.0, 25.0], 0.0, 4.0)];
+        let (dims, used) = dimensions_from_numbers(&entities, &words, true, 0.5);
+        assert_eq!(used, vec![0, 1]);
+        let got: Vec<(String, Point, Point, f64)> = dims
+            .iter()
+            .map(|d| match &d.shape {
+                Shape::Dimension { text, from: Some(f), to: Some(t), angle, kind: crate::dxf::DimensionKind::Linear, .. } => (text.clone().unwrap(), *f, *t, *angle),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        // To the part's corners, not the ends of the extension lines.
+        assert_eq!(got, vec![("100".to_string(), [0.0, 50.0], [100.0, 50.0], 0.0), ("50".to_string(), [100.0, 0.0], [100.0, 50.0], 90.0)]);
+        // A number by no dimension line is left as it is.
+        entities.truncate(4);
+        let (dims, used) = dimensions_from_numbers(&entities, &words, true, 0.5);
+        assert!(dims.is_empty() && used.is_empty());
+    }
+
+    #[test]
     fn thin_and_thick_are_split_past_shading_and_hairlines() {
         // Outlines 4 px, thin lines 2 px, and the edges of shading 10 px wide: split at 2 to 4.
         let many = |groups: &[(f64, usize)]| -> Vec<(f64, usize)> { groups.iter().flat_map(|&(wd, n)| (0..10).map(move |k| (wd + 0.01 * k as f64, n / 10))).collect() };
@@ -3731,7 +4050,7 @@ mod debug {
         let bytes = std::fs::read(path).unwrap();
         let scale = if name.contains("block-with-pocket") || name.contains("textbook") { 2.0 } else if name.contains("corner-plate-web") { 2.9 } else if name.contains("link-web") { 1.25 } else { 1.0 };
         let dpi = std::env::var("DPI").ok().map(|v| v.parse().unwrap());
-        let (d, info) = super::read(&bytes, scale, dpi).unwrap();
+        let (d, info) = super::read(&bytes, if std::env::var("AUTO").is_ok() { None } else { Some(scale) }, dpi).unwrap();
         eprintln!("dpi {} page {:?} fills {} scale {}", info.dpi, info.page, info.fills, info.scale);
         let out: Vec<serde_json::Value> = d
             .entities

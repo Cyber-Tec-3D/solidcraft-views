@@ -19,7 +19,7 @@ for the whole idea.
 
 ## What it does now
 
-Version 0.24.0 opens a DXF, vector PDF or scanned drawing as a part, driven by the drawing's dimensions. Open it with **File › Open** or drag it onto
+Version 0.25.0 opens a DXF, vector PDF or scanned drawing as a part, driven by the drawing's dimensions. Open it with **File › Open** or drag it onto
 SolidCraft (or use **Plugins › Model from Views › Drawing views** if SolidCraft's own DXF reader
 takes File › Open), choose the projection if the drawing doesn't make it clear, and it opens as a
 new design with:
@@ -61,8 +61,8 @@ thickness, the view is taken as the plate's top face (on the Top plane, XY) and 
 thick, with every hole and shape inside it cut through. The thickness comes from **Thickness
 (mm)** in the import form, or else from a note on the drawing: "6 MM PLATE", "THK 6", "6 THK",
 "THICKNESS: 6", "T=6", "PL6", "1/4\" THK". It is a parameter of its own, `thickness`, which the
-extrude and the through cuts follow. (A scan's text is not read yet, so give a scan's thickness
-in the form.)
+extrude and the through cuts follow. (A scan's words are not read, only its numbers, so give a
+scan's thickness in the form.)
 
 **Photos of parts.** Print `docs/marker-sheet-a4.pdf` at 100% (its scale bar should measure
 100 mm), lay a flat part on it between the corner ticks, and photograph it from above with all
@@ -213,11 +213,23 @@ Scanned or flat-photographed drawings, as PNG or JPEG, open too. No AI: classic 
 - **Sizes**: the pixel size comes from the resolution in the file, or the one given when it is
   opened. When neither says (web images and screenshots), an image the shape of a whole standard
   page is taken as that page, the size (A4, A3, ...) that gives its outlines ISO 128's usual
-  0.5 mm, and the report says so. The drawing's scale is given when it is opened (1:1 unless
-  changed). A scan's
-  numbers are not read yet, so sizes come from the pixels, rounded to 0.5 mm (or 1 mm when the
-  scan is coarse) as drawings are dimensioned in round numbers; a round corner and its edges,
-  rounded each their own way, are made to meet again. Check them against the drawing.
+  0.5 mm, and the report says so. Sizes come from the pixels, rounded to 0.5 mm (or 1 mm when
+  the scan is coarse) as drawings are dimensioned in round numbers; a round corner and its edges,
+  rounded each their own way, are made to meet again. Then the numbers printed on it set them.
+- **Numbers**: the printed numbers are read without AI, by matching each character against
+  pictures of the digits, R, Ø, x, M, ° and the point in a few common drawing fonts (DejaVu,
+  FreeSans and a stroke font, upright and slanted; made by `tools/make_glyphs.py`), at any angle.
+  Only what a dimension can say is taken ("240", "R15", "2xØ10", "45°"; never a lone "0", which
+  is a hole). A straight dimension is found from its number: the thin line it is written along
+  or beside (or broken around it), followed to its ends or to the extension or centre lines
+  across it, and each end to the corner or centre of the part level with its extension line.
+  Those measuring to the part are placed as parameters, as a PDF's are. **Scale** "auto" (the
+  default) works the scale out from them: each number over the length it measures on the paper,
+  the most that agree (three at least, within 6%), rounded to a usual scale within 3% (a figure
+  drawn out of scale gets their middle); one that disagrees with the scale by over 8% is left
+  out. With too few, the scale is 1:1 and the report flags it; give the scale when opening the
+  scan. Diameters, radii and angles are not found from their numbers yet, and words (notes,
+  titles) are not read. Check the sizes against the drawing.
 
 - **One line weight** (hand drawings, some CAD prints): with no thin lines to set aside, a
   dimension is told by its shape. Its line ends square on an extension line that runs a little
@@ -227,8 +239,7 @@ Scanned or flat-photographed drawings, as PNG or JPEG, open too. No AI: classic 
   hole's or fillet's centre, a centre line runs a little past the view it crosses, and lettering
   is a small cluster of strokes. Dashes (hidden and centre lines) are kept and joined.
 
-Not yet: reading the numbers (without AI that means recognising a few known fonts), and photos
-taken at an angle. A chamfer smaller than one and a half
+Not yet: a scan's diameters, radii and angles from their numbers, and photos taken at an angle. A chamfer smaller than one and a half
 rounding steps (under about 0.75 mm) cannot be told from a corner the scan rounded, so it is
 squared off. Fillets are found inside traced lines: a short curved stretch between two
 straight edges is fitted as the arc tangent to both (only its radius is fitted, to every pixel of
@@ -272,7 +283,8 @@ section views, and slots and steps open to an edge seen only as hidden lines. Fo
 dimensions, more pages, and text drawn as lines. Then the other inputs, each feeding the same
 views, features and dimensions:
 - **Scans of CAD drawings**: flatten the page, threshold it, thin the lines and fit lines and
-  arcs, then as for PDF. Reading printed numbers without AI means recognising a few known fonts.
+  arcs, then as for PDF; straight dimensions found from their printed numbers. Next: diameters,
+  radii and angles from theirs.
 - **Photos and field sketches**: forgiving snapping, and the user types each dimension's value.
 - **Photos of the object**, with a printed marker for scale.
 

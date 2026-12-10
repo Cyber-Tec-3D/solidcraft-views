@@ -290,7 +290,7 @@ impl Report {
         }
         if !built.placed.is_empty() {
             let linked = if built.linked > 0 {
-                format!(" {} follow them (extrudes, and the same size on other views), so changing one changes the part everywhere it shows.", plural(built.linked, "other size"))
+                format!(" {} {} them (extrudes, and the same size on other views), so changing one changes the part everywhere it shows.", plural(built.linked, "other size"), if built.linked == 1 { "follows" } else { "follow" })
             } else {
                 String::new()
             };
@@ -465,9 +465,18 @@ pub fn scan_items(reply: &mut Value, file: &str, info: &crate::scan::Read) {
         add("info", "Straightened", format!("The scan was turned {}°; it was turned back.", round(info.tilt)), "scan-tilt");
     }
     let ratio = if info.scale >= 1.0 { format!("1:{}", round(info.scale)) } else { format!("{}:1", round(1.0 / info.scale)) };
-    add("info", "Scale", format!("Read at {ratio}, as chosen when it was opened."), "scan-scale");
+    match info.scale_source {
+        crate::pdf::ScaleSource::Given => add("info", "Scale", format!("Read at {ratio}, as chosen when it was opened."), "scan-scale"),
+        crate::pdf::ScaleSource::Dimensions => add("info", "Scale", format!("Read at {ratio}, worked out from the numbers printed on it."), "scan-scale"),
+        crate::pdf::ScaleSource::Note => add("info", "Scale", format!("Read at {ratio}, as the drawing says."), "scan-scale"),
+        crate::pdf::ScaleSource::Assumed => add("degraded", "Scale assumed", format!("Read at {ratio}: its numbers did not say its scale. If the part is the wrong size, give the drawing's scale when you open it."), "scan-scale"),
+    }
     let rounding = if info.rounded > 0.0 { format!("rounded to {} mm", round(info.rounded)) } else { "not rounded".to_string() };
-    add("info", "Sizes as drawn", format!("A scan's numbers are not read yet: sizes come from how it is drawn, {rounding}. Check them against the drawing, and type the right values into Parameters."), "scan-sizes");
+    if info.numbers > 0 {
+        add("info", "Numbers read", format!("{} numbers were read off the scan; each by a dimension sets that size (see the dimensions). Other sizes come from how it is drawn, {rounding}: check them against the drawing.", info.numbers), "scan-sizes");
+    } else {
+        add("info", "Sizes as drawn", format!("No numbers could be read off the scan: sizes come from how it is drawn, {rounding}. Check them against the drawing, and type the right values into Parameters."), "scan-sizes");
+    }
 }
 
 /// At most 240 characters, which the import report allows per line.

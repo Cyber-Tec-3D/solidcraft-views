@@ -13,6 +13,7 @@ mod design;
 mod dxf;
 mod features;
 mod geom;
+mod glyphs;
 /// Maps that iterate in the same order on every run: the readers' results never depend on a
 /// random hash seed (std's HashMap is seeded randomly on most targets, not in the sandbox).
 mod map {
@@ -20,6 +21,7 @@ mod map {
     use std::hash::BuildHasherDefault;
     pub type HashMap<K, V> = std::collections::HashMap<K, V, BuildHasherDefault<DefaultHasher>>;
 }
+mod ocr;
 mod pdf;
 mod photo;
 mod report;
@@ -78,8 +80,12 @@ impl Guest for Importer {
             } else if image == "part photo" {
                 return Err(invalid("file", "the marker sheet's four black squares were not found: print docs/marker-sheet-a4.pdf at 100%, lay the part on it and photograph it with all four squares in view"));
             } else {
-                let scale = parse_scale(options.get("scale").and_then(Value::as_str).unwrap_or("1:1"))
-                    .ok_or_else(|| invalid("scale", "write the drawing's scale as 1:1, 1:2, 2:1 and so on"))?;
+                // "auto" (or nothing): the numbers printed on the scan say the scale, else 1:1.
+                let scale = match options.get("scale").and_then(Value::as_str).map(str::trim) {
+                    None | Some("") => None,
+                    Some(s) if s.eq_ignore_ascii_case("auto") => None,
+                    Some(s) => Some(parse_scale(s).ok_or_else(|| invalid("scale", "write the drawing's scale as 1:1, 1:2, 2:1 and so on, or auto"))?),
+                };
                 let dpi = options.get("dpi").and_then(Value::as_f64).filter(|d| *d > 0.0);
                 let (d, info) = scan::read(&bytes, scale, dpi).map_err(|e| invalid("file", e))?;
                 from_scan = Some(info);
@@ -337,7 +343,9 @@ mod print_reports {
                     from_photo = Some(info);
                     (d, None)
                 } else if scan::is_image(&bytes) {
-                    let scale = if name.contains("block-with-pocket") || name.contains("textbook") { 2.0 } else if name.contains("corner-plate-web") { 2.9 } else if name.contains("link-web") { 1.25 } else { 1.0 };
+                    // As the cases give it (tests/<name>.json); else worked out, as the plugin's
+                    // "auto" does.
+                    let scale = if name.contains("block-with-pocket") || name.contains("textbook") { Some(2.0) } else if name.contains("corner-plate-web") { Some(2.9) } else if name.contains("link-web") { Some(1.25) } else { None };
                     let (d, info) = scan::read(&bytes, scale, None).unwrap();
                     from_scan = Some(info);
                     (d, None)
