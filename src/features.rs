@@ -187,11 +187,16 @@ pub fn find(drawing: &Drawing, layout: &Layout) -> Found {
                 _ if !standing => unsure += 1,
                 _ => {
                     // A circle standing up from a face: a boss, if the views agree where.
-                    if let (Kind::Hole { diameter }, Some((span, _))) = (&kind, stands.first()) {
-                        let agree = stands.iter().all(|(s, _)| (s[0] - span[0]).abs() <= tol && (s[1] - span[1]).abs() <= tol);
+                    // The views can see it stand from different heights (one down through a slot
+                    // beside it, another only above what stands in front of it), its top (or
+                    // foot) the same: it stands over the height they all see.
+                    if let (Kind::Hole { diameter }, Some((first, _))) = (&kind, stands.first()) {
+                        let span = stands.iter().fold(*first, |a, (s, _)| [a[0].max(s[0]), a[1].min(s[1])]);
+                        let end = |k: usize| stands.iter().all(|(s, _)| (s[k] - first[k]).abs() <= tol);
+                        let agree = (end(0) || end(1)) && span[1] - span[0] > tol;
                         let on_something = span[0] > tol || span[1] < depth_size - tol;
                         if agree && on_something {
-                            bosses.push(Boss { role: view.role, diameter: *diameter, ranges, span: *span });
+                            bosses.push(Boss { role: view.role, diameter: *diameter, ranges, span });
                         }
                     }
                 }
@@ -300,36 +305,56 @@ fn around_bosses(drawing: &Drawing, used: &[&View], bosses: &[Boss], cuts: &[Cut
         let Some(view) = used.iter().find(|v| v.role == b.role) else { continue };
         let Some((shown, along)) = axes(b.role) else { continue };
         // Every other view showing the line of sight: within the bosses' height, its visible
-        // lines are all within the bosses' sides.
+        // lines are all within the bosses' sides. The lines that are not block it: a boss whose
+        // circle stands from lower down (seen through a notch in a flange round it) is round
+        // only above what stands beside it, so its height is cut back past them, from whichever
+        // end leaves more, and checked again.
+        let mut span = b.span;
         let mut checked = false;
-        let clear = used.iter().filter(|o| o.role != b.role).all(|other| {
-            let Some((other_shown, _)) = axes(other.role) else { return true };
-            let Some(d) = other_shown.iter().position(|&x| x == along) else { return true };
-            let Some((k, side)) = shown.iter().enumerate().find_map(|(k, ax)| other_shown.iter().position(|x| x == ax).map(|side| (k, side))) else {
-                return true;
-            };
-            checked = true;
-            // A scan's sizes, each rounded on its own, can be a step apart between views.
-            let slack = tol + 2.0 * drawing.precision;
-            let within = |x: f64| group.iter().any(|&j| x >= bosses[j].ranges[k][0] - slack && x <= bosses[j].ranges[k][1] + slack);
-            other.entities.iter().all(|&e| {
-                let entity = &drawing.entities[e];
-                if entity.style != Style::Solid {
-                    return true;
-                }
-                geom::segments(&entity.shape).iter().all(|seg| {
-                    seg.windows(2).all(|w| {
-                        let (p, q) = (world(other, w[0]), world(other, w[1]));
-                        let (lo, hi) = (p[d].min(q[d]), p[d].max(q[d]));
-                        // Overlaps the bosses' height (not just touching it at an end).
-                        if hi <= b.span[0] + tol || lo >= b.span[1] - tol {
-                            return true;
+        let mut clear = false;
+        for _ in 0..4 {
+            let mut blocks: Vec<[f64; 2]> = Vec::new();
+            for other in used.iter().filter(|o| o.role != b.role) {
+                let Some((other_shown, _)) = axes(other.role) else { continue };
+                let Some(d) = other_shown.iter().position(|&x| x == along) else { continue };
+                let Some((k, side)) = shown.iter().enumerate().find_map(|(k, ax)| other_shown.iter().position(|x| x == ax).map(|side| (k, side))) else {
+                    continue;
+                };
+                checked = true;
+                // A scan's sizes, each rounded on its own, can be a step apart between views.
+                let slack = tol + 2.0 * drawing.precision;
+                let within = |x: f64| group.iter().any(|&j| x >= bosses[j].ranges[k][0] - slack && x <= bosses[j].ranges[k][1] + slack);
+                for &e in &other.entities {
+                    let entity = &drawing.entities[e];
+                    if entity.style != Style::Solid {
+                        continue;
+                    }
+                    for seg in geom::segments(&entity.shape) {
+                        for w in seg.windows(2) {
+                            let (p, q) = (world(other, w[0]), world(other, w[1]));
+                            let (lo, hi) = (p[d].min(q[d]), p[d].max(q[d]));
+                            // Overlaps the bosses' height (not just touching it at an end).
+                            if hi <= span[0] + tol || lo >= span[1] - tol {
+                                continue;
+                            }
+                            if !(within(p[side]) && within(q[side])) {
+                                blocks.push([lo, hi]);
+                            }
                         }
-                        within(p[side]) && within(q[side])
-                    })
-                })
-            })
-        });
+                    }
+                }
+            }
+            if blocks.is_empty() {
+                clear = true;
+                break;
+            }
+            let above = blocks.iter().map(|x| x[1]).fold(f64::MIN, f64::max);
+            let below = blocks.iter().map(|x| x[0]).fold(f64::MAX, f64::min);
+            span = if span[1] - above >= below - span[0] { [above.max(span[0]), span[1]] } else { [span[0], below.min(span[1])] };
+            if span[1] - span[0] <= tol {
+                break;
+            }
+        }
         if !checked || !clear {
             continue;
         }
@@ -345,7 +370,7 @@ fn around_bosses(drawing: &Drawing, used: &[&View], bosses: &[Boss], cuts: &[Cut
             role: b.role,
             entities: outline,
             kind: Kind::AroundBosses { diameters: group.iter().map(|&j| bosses[j].diameter).collect() },
-            depth: b.span,
+            depth: span,
             through: false,
             taper: 0.0,
             inner: Vec::new(),
@@ -638,6 +663,42 @@ mod tests {
         let path = format!("{}/tests/drawings/{name}", env!("CARGO_MANIFEST_DIR"));
         let d = dxf::read(&std::fs::read(path).unwrap()).unwrap();
         find(&d, &views::find(&d, setting))
+    }
+
+    /// A plate 60 x 40 x 15 with a boss of 20 on it, third-angle: the front view sees the boss's
+    /// sides from 5 up to its top at 25 (down through an opening beside it, as a section or a
+    /// notch shows it), the right view from `right_from` up.
+    fn boss_beside_plate(right_from: f64) -> Found {
+        let line = |a: Point, b: Point| dxf::Entity { shape: Shape::Line { a, b }, layer: "0".into(), style: Style::Solid };
+        let rect = |x0: f64, y0: f64, x1: f64, y1: f64| vec![line([x0, y0], [x1, y0]), line([x1, y0], [x1, y1]), line([x1, y1], [x0, y1]), line([x0, y1], [x0, y0])];
+        let mut entities = rect(0.0, 0.0, 60.0, 15.0);
+        entities.extend([line([20.0, 5.0], [20.0, 25.0]), line([40.0, 5.0], [40.0, 25.0]), line([20.0, 25.0], [40.0, 25.0])]);
+        entities.extend(rect(0.0, 35.0, 60.0, 75.0));
+        entities.push(dxf::Entity { shape: Shape::Circle { centre: [30.0, 55.0], radius: 10.0 }, layer: "0".into(), style: Style::Solid });
+        entities.extend(rect(80.0, 0.0, 120.0, 15.0));
+        entities.extend([line([90.0, right_from], [90.0, 25.0]), line([110.0, right_from], [110.0, 25.0]), line([90.0, 25.0], [110.0, 25.0])]);
+        let mut layers = HashMap::default();
+        layers.insert("0".to_string(), dxf::Layer { linetype: "CONTINUOUS".into(), shown: true });
+        let d = Drawing { units: dxf::Units::Millimetres, precision: 0.0, layers, entities };
+        find(&d, &views::find(&d, None))
+    }
+
+    fn round_boss_depth(f: &Found) -> Vec<[f64; 2]> {
+        f.cuts.iter().filter(|c| matches!(c.kind, Kind::AroundBosses { .. })).map(|c| c.depth).collect()
+    }
+
+    #[test]
+    fn a_boss_is_round_over_the_height_every_view_sees_it_stand() {
+        // The right view sees the boss only above the plate: it stands from 15 to 25 there, and
+        // from 5 in the front view; its top the same, it is round over 15 to 25.
+        assert_eq!(round_boss_depth(&boss_beside_plate(15.0)), vec![[15.0, 25.0]]);
+    }
+
+    #[test]
+    fn a_boss_is_round_only_above_what_stands_beside_it() {
+        // Both views see it from 5, but the plate's top edge, at 15, crosses its height in both:
+        // round only above it.
+        assert_eq!(round_boss_depth(&boss_beside_plate(5.0)), vec![[15.0, 25.0]]);
     }
 
     #[test]

@@ -256,7 +256,7 @@ impl Report {
             let mut counts: crate::map::HashMap<&str, usize> = crate::map::HashMap::default();
             for (n, (role, d, heights)) in boss_list(found).into_iter().enumerate() {
                 let text = if heights.len() == 1 {
-                    format!("{} diameter, {} tall, round from the {} view: the part around it is cut away down to its foot.", self.size(&[d]), self.size(&[heights[0]]), role.name())
+                    format!("{} diameter, {} tall, round from the {} view: the part around it is cut away down to its foot, or to what stands beside it.", self.size(&[d]), self.size(&[heights[0]]), role.name())
                 } else {
                     // A boss standing both above and below a web (a link's): cut round on each side.
                     let tall: Vec<String> = heights.iter().map(|h| self.size(&[*h])).collect();
