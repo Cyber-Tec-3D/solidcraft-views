@@ -92,7 +92,7 @@ pub fn read(bytes: &[u8]) -> Result<(Drawing, Read), ReadError> {
 /// dashes joined and centre lines found. `fuzz` is how far apart, in points, things that meet
 /// may be drawn: 0 for a PDF's exact geometry, about a pixel and a half for a scan's.
 pub(crate) fn assemble(mut out: Vec<Entity>, arrows: &[[Point; 2]], fills: usize, fuzz: f64, given: Option<f64>, dash_layer: Option<&str>) -> (Vec<Entity>, f64, ScaleSource, Option<f64>) {
-    let marked = mark_dimensions(&mut out, arrows, fuzz);
+    let marked = mark_dimensions(&mut out, arrows, fuzz, dash_layer);
     let found = dimensions(&out, &marked);
 
     // The scale: as given; else what the dimensions say (each number over the length it sits
@@ -838,8 +838,11 @@ struct Marked {
     extensions: Vec<(Point, Point)>,
 }
 
-fn mark_dimensions(entities: &mut [Entity], arrows: &[[Point; 2]], fuzz: f64) -> Marked {
+/// `thin`: with two weights (a scan's), the layer of the thin lines: only they can be dimension,
+/// leader or extension lines (ISO 128), so an outline's edge is never taken for one.
+fn mark_dimensions(entities: &mut [Entity], arrows: &[[Point; 2]], fuzz: f64, thin: Option<&str>) -> Marked {
     let tol = 0.5f64.max(fuzz); // points
+    let heavy = |e: &Entity| thin.is_some_and(|t| e.layer != t);
     // Tick marks (as architectural dimensions use, up to 5 mm long): a short line crossing the end of another
     // line at an angle, its middle on that end. A short chamfer edge meets lines at its ends,
     // not its middle, so it is not one.
@@ -929,7 +932,7 @@ fn mark_dimensions(entities: &mut [Entity], arrows: &[[Point; 2]], fuzz: f64) ->
     let mut extensions: Vec<(Point, Point)> = Vec::new();
     for e in entities.iter_mut() {
         // Ticks and arrowheads' own sides are marks, not lines ending at them.
-        if e.style != Style::Solid || e.layer == DIMENSION_LAYER {
+        if e.style != Style::Solid || e.layer == DIMENSION_LAYER || heavy(e) {
             continue;
         }
         if let Some((a, b)) = ends(&e.shape) {
@@ -960,7 +963,7 @@ fn mark_dimensions(entities: &mut [Entity], arrows: &[[Point; 2]], fuzz: f64) ->
     // Extension lines: square to a dimension line, through (or just past) one of its ends.
     for e in entities.iter_mut() {
         let Shape::Line { a, b } = e.shape else { continue };
-        if e.style != Style::Solid || e.layer == DIMENSION_LAYER {
+        if e.style != Style::Solid || e.layer == DIMENSION_LAYER || heavy(e) {
             continue;
         }
         let d = [b[0] - a[0], b[1] - a[1]];
@@ -1136,7 +1139,9 @@ fn join_dashes(entities: Vec<Entity>, fuzz: f64, only: Option<&str>) -> (Vec<Ent
         return (entities, 0);
     }
     let longest = lengths.iter().cloned().fold(0.0, f64::max);
-    let short = longest * 0.05;
+    // (Up to 8% of the longest: textbooks draw hidden lines in long dashes. A part's edge meets
+    // others at both its ends, and is not taken for a dash however short.)
+    let short = longest * 0.08;
     // A dash is touched at one end at most (a hidden line's first dash starts on the edge it
     // comes from): an outline edge meets other edges at both its corners, and an extension line
     // is crossed in its middle by its dimension line. Those are not dashes.
@@ -1165,13 +1170,15 @@ fn join_dashes(entities: Vec<Entity>, fuzz: f64, only: Option<&str>) -> (Vec<Ent
             at_b |= near_b;
             middle |= !near_a && !near_b;
         }
-        middle || (at_a && at_b)
+        // (Touched at both ends: an edge. Crossed in its middle: an extension line, or a long
+        // dash a centre line crosses; told apart below by the dashes in line with it.)
+        (at_a && at_b, middle)
     };
     let mut groups: HashMap<(i64, i64), Vec<usize>> = HashMap::default();
     for (i, e) in entities.iter().enumerate() {
         let Shape::Line { a, b } = e.shape else { continue };
         let len = dist(a, b);
-        if e.style != Style::Solid || e.layer == DIMENSION_LAYER || only.is_some_and(|l| e.layer != l) || len > short || len < 1e-9 || touched(i, a, b) {
+        if e.style != Style::Solid || e.layer == DIMENSION_LAYER || only.is_some_and(|l| e.layer != l) || len > short || len < 1e-9 || touched(i, a, b).0 {
             continue;
         }
         let mut angle = (b[1] - a[1]).atan2(b[0] - a[0]);
@@ -1184,6 +1191,10 @@ fn join_dashes(entities: Vec<Entity>, fuzz: f64, only: Option<&str>) -> (Vec<Ent
         let offset = a[0] * -angle.sin() + a[1] * angle.cos();
         groups.entry(((angle * 1e4).round() as i64, (offset * 1e2).round() as i64)).or_default().push(i);
     }
+    // Pieces crossed in their middle: a dash only as one of three or more in a run, the others
+    // not crossed (a long dash a centre line crosses; an extension line stands alone, or in line
+    // with others its dimension lines cross too).
+    let crossed: Vec<bool> = entities.iter().enumerate().map(|(i, e)| matches!(e.shape, Shape::Line { a, b } if touched(i, a, b).1)).collect();
     let mut drop = vec![false; entities.len()];
     let mut joined = Vec::new();
     for members in groups.values() {
@@ -1210,12 +1221,15 @@ fn join_dashes(entities: Vec<Entity>, fuzz: f64, only: Option<&str>) -> (Vec<Ent
             if run.len() >= 2 {
                 let dashes: Vec<f64> = run.iter().map(|s| s.1 - s.0).collect();
                 let gaps: Vec<f64> = run.windows(2).map(|w| w[1].0 - w[0].1).collect();
-                if gaps.iter().all(|g| *g > 0.0) {
-                    // The pattern shows in the dashes between the ends; the first and last are
-                    // often cut short. Two dashes alone are a short hidden line.
-                    let inner: &[f64] = if dashes.len() > 3 { &dashes[1..dashes.len() - 1] } else { &dashes };
-                    let (lo, hi) = inner.iter().fold((f64::INFINITY, 0.0f64), |(l, h), d| (l.min(*d), h.max(*d)));
-                    let style = if dashes.len() == 2 || hi <= lo * 1.5 { Style::Hidden } else { Style::Centre };
+                // The pattern shows in the dashes between the ends; the first and last are often
+                // cut short. Two dashes alone are a short hidden line.
+                let inner: &[f64] = if dashes.len() >= 3 { &dashes[1..dashes.len() - 1] } else { &dashes };
+                let (lo, hi) = inner.iter().fold((f64::INFINITY, 0.0f64), |(l, h), d| (l.min(*d), h.max(*d)));
+                if gaps.iter().all(|g| *g > 0.0) && { let n = run.iter().filter(|s| crossed[s.2]).count(); n == 0 || (n == 1 && run.len() >= 3) } {
+                    // A centre line's dots are short beside its dashes (a third of them or less),
+                    // two at least between its ends; a hidden line's dashes are alike, though two
+                    // can run together where another line crosses the gap between them.
+                    let style = if inner.len() < 2 || lo > hi * 0.35 { Style::Hidden } else { Style::Centre };
                     let first = &entities[run[0].2];
                     let Shape::Line { a: p, .. } = first.shape else { unreachable!() };
                     let base = along(p);
