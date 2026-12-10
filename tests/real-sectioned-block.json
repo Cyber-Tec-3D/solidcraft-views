@@ -1,0 +1,14 @@
+{
+  "entry": "drawing",
+  "description": "A block 60 x 40 x 30 with a blind bore of 20 mm, 18 deep, from its top. Third-angle; the front view is a full section through the bore (its cut faces hatched, the hatching exploded into lines on layer HATCH, the bore's walls drawn as visible lines), and the right view has no hidden lines, so the bore's depth shows only in the section. The section is read: the bore's walls, with a cut face either side, are taken as hidden lines, and the bore is cut 18 deep. Volume 60 x 40 x 30 - pi x 10^2 x 18 = 66345.133.",
+  "file": "drawings/real/sectioned-block.dxf",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 66345.133
+      }
+    },
+    "tolerance": 1e-06
+  }
+}
