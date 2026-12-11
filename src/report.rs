@@ -144,6 +144,9 @@ impl Report {
         if bosses > 0 && built.cuts > 0 {
             done.push(format!("made {} round", if bosses == 1 { "1 boss".to_string() } else { format!("{bosses} bosses") }));
         }
+        if !built.fillets.is_empty() {
+            done.push(format!("filleted {}", plural(built.fillets.len(), "corner")));
+        }
         if !built.placed.is_empty() {
             done.push(format!("placed {}", plural(built.placed.len(), "dimension")));
         }
@@ -251,6 +254,9 @@ impl Report {
         }
         if !layout.border.is_empty() {
             item("info", "Border set aside", file.into(), "The border and title block are not part of the part.".into(), "border");
+        }
+        for (n, r) in built.fillets.iter().enumerate() {
+            item("info", "Corners filleted", format!("Fillet {}", n + 1), format!("R{}: a rounded corner, built sharp and then filleted, so its radius is a parameter of its own.", round(*r)), "fillet");
         }
         if built.cuts > 0 {
             let mut counts: crate::map::HashMap<&str, usize> = crate::map::HashMap::default();

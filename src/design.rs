@@ -35,6 +35,11 @@ pub struct Built {
     pub unplaced: Vec<(usize, &'static str)>,
     /// How many extrudes and other views' dimensions take their size from a dimension.
     pub linked: usize,
+    /// The rounded corners made fillets after the part was built (radii, mm).
+    pub fillets: Vec<f64>,
+    /// The radii a dimension drives, by view: mm, and the expression giving it (an "R10 TYP"
+    /// drives every round of that size in its view).
+    pub radii: Vec<(Role, f64, String)>,
 }
 
 /// One view's sketch to write, and the extrude after it.
@@ -333,6 +338,10 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
     }
     // A circle's diameter drives the lines at its sides in the other views (a boss's or a hole's
     // sides), and keeps them either side of its centre.
+    let radii: Vec<(Role, f64, String)> = rounds
+        .iter()
+        .map(|(role, _, radius, diameter)| (*role, *radius, diameter.strip_prefix("2 * ").map(str::to_string).unwrap_or_else(|| format!("{diameter} / 2"))))
+        .collect();
     for (role, centre, radius, diameter) in rounds {
         let Some((shown, _)) = axes(role) else { continue };
         for (k, &axis) in shown.iter().enumerate() {
@@ -494,7 +503,7 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
         "reserved_body_names": if outline.is_empty() { json!([]) } else { json!([body_name(name)]) },
         "units": "mm",
     });
-    Built { design, sketched, solid, cuts: made, placed, unplaced, linked: linked + linked_sizes }
+    Built { design, sketched, solid, cuts: made, placed, unplaced, linked: linked + linked_sizes, fillets: Vec::new(), radii }
 }
 
 /// Which way a sketch's axis runs against the world axis it shows: the Front plane's sketch y is
@@ -581,7 +590,7 @@ fn capitalised(word: &str) -> String {
 }
 
 /// A length as the design file writes it: a plain number in millimetres, without float noise.
-fn number(mm: f64) -> String {
+pub fn number(mm: f64) -> String {
     let r = (mm * 1e6).round() / 1e6;
     let s = format!("{r}");
     if s == "-0" { "0".into() } else { s }

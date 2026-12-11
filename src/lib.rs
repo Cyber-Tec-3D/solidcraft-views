@@ -12,6 +12,7 @@ wit_bindgen::generate!({ path: "wit", world: "importer-plugin" });
 mod design;
 mod dxf;
 mod features;
+mod fillets;
 mod geom;
 mod glyphs;
 /// Maps that iterate in the same order on every run: the readers' results never depend on a
@@ -180,6 +181,35 @@ impl Guest for Importer {
             }
         }
 
+        // Rounded corners as fillets: the part built with its corners sharp, then each filleted.
+        // Kept only when it builds and comes out the same size as with the corners drawn round
+        // (a fillet that takes the wrong edge, or none, changes it).
+        if built.solid && problem.is_none() && cut_problem.is_none() {
+            let (sharp, corners) = fillets::sharpen(&drawing, &layout, &found.cuts);
+            if !corners.is_empty() {
+                let expected = layout.part_size().map(|v| v.map(|v| v * scale));
+                let mut trial = design::build(stem, &sharp, &layout, scale, true, &found.cuts);
+                if trial.cuts == built.cuts && check(&trial.design, expected).is_ok() {
+                    if let Ok(listing) = list_edges(&trial.design) {
+                        let edges = fillets::edges(&listing);
+                        let biggest = layout.part_size().iter().flatten().fold(0.0f64, |a, b| a.max(*b));
+                        let tol = ((biggest * 1e-3).max(3.0 * drawing.precision) + 1e-6) * scale;
+                        let step = if drawing.precision > 0.0 { 0.5 } else { 1e-3 };
+                        let driven = trial.radii.clone();
+                        let radii = fillets::add(&mut trial.design, &corners, &edges, &driven, scale, tol, |r| ((r / step).round() * step).max(step));
+                        if !radii.is_empty() {
+                            if let (Ok(after), Ok(before)) = (check(&trial.design, expected), check(&built.design, expected)) {
+                                if (after - before).abs() <= 0.005 * before {
+                                    trial.fillets = radii;
+                                    built = trial;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         let text = built.design.to_string();
         for chunk in text.as_bytes().chunks(CHUNK) {
             host_design::write(chunk)?;
@@ -225,7 +255,20 @@ fn read_all(size: u64) -> Result<Vec<u8>, PluginError> {
 }
 
 /// Opens the design in a private session and measures it: it must open and make one body.
-fn check(design: &Value, expected: [Option<f64>; 3]) -> Result<(), String> {
+/// The edges of the solid `design` makes, as SolidCraft lists them.
+fn list_edges(design: &Value) -> Result<Value, String> {
+    let text = design.to_string();
+    for chunk in text.as_bytes().chunks(CHUNK) {
+        evaluate::stage(chunk).map_err(|e| format!("{e:?}"))?;
+    }
+    let reply = evaluate::run("model.edges", r#"{"body":"Body1"}"#).map_err(|e| format!("{e:?}"));
+    evaluate::reset();
+    serde_json::from_str(&reply?).map_err(|e| e.to_string())
+}
+
+/// Builds `design` in SolidCraft: its volume (mm³) when it makes one solid about the size the
+/// views say, or why not.
+fn check(design: &Value, expected: [Option<f64>; 3]) -> Result<f64, String> {
     let text = design.to_string();
     for chunk in text.as_bytes().chunks(CHUNK) {
         evaluate::stage(chunk).map_err(|e| format!("{e:?}"))?;
@@ -251,7 +294,7 @@ fn check(design: &Value, expected: [Option<f64>; 3]) -> Result<(), String> {
             return Err(why);
         }
     }
-    Ok(())
+    Ok(reply["bodies"][0]["volume_mm3"].as_f64().or_else(|| reply["total"]["volume_mm3"].as_f64()).unwrap_or(0.0))
 }
 
 /// Whether a solid `got` (its box's sizes, mm) is far smaller than the views say the part is
