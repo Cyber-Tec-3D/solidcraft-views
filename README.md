@@ -46,8 +46,7 @@ new design with:
   drawn as whole circles in the outline (a link's two bosses with a web between them) are made
   round above and below the web the same way, so the web is its own thickness beside them;
 - rounded and chamfered corners as features: an arc of a view's outline between two lines
-  that run into it
-  smoothly is built as a sharp corner (the arc kept in the sketch as construction), and the
+  that run into it smoothly is built as a sharp corner (the arc kept in the sketch as construction), and the
   edges the solid then has at that corner, along the view's line of sight, are filleted
   ("Fillet 1"), as a designer would model it. Its radius is the "R" dimension's when one drives
   that radius in the view (so "R10 TYP" sizes every such fillet), else a number of its own; the
