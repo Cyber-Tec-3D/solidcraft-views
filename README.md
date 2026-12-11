@@ -19,7 +19,7 @@ for the whole idea.
 
 ## What it does now
 
-Version 0.29.0 opens a DXF, vector PDF or scanned drawing as a part, driven by the drawing's dimensions. Open it with **File › Open** or drag it onto
+Version 0.30.0 opens a DXF, vector PDF or scanned drawing as a part, driven by the drawing's dimensions. Open it with **File › Open** or drag it onto
 SolidCraft (or use **Plugins › Model from Views › Drawing views** if SolidCraft's own DXF reader
 takes File › Open), choose the projection if the drawing doesn't make it clear, and it opens as a
 new design with:
@@ -269,7 +269,9 @@ Not yet: a scan's diameters, radii and angles from their numbers, and photos tak
 rounding steps (under about 0.75 mm) cannot be told from a corner the scan rounded, so it is
 squared off. Fillets are found inside traced lines: a short curved stretch between two
 straight edges is fitted as the arc tangent to both (only its radius is fitted, to every pixel of
-the stretch), and kept when it fits better than a chamfer would.
+the stretch), and kept when it fits better than a chamfer would. A reverse curve (an S, as a
+textbook's R12 running into an R3) is found as its two arcs: each a run of short pieces turning
+one way, then the other, fitted to its own pixels.
 
 ### DXF
 
