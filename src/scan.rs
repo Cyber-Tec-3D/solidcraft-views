@@ -1668,7 +1668,8 @@ pub(crate) fn fit(pts: &[Point], closed: bool, px: f64, min_fillet: f64) -> Vec<
     if closed {
         idx.push(idx[0]);
     }
-    let fillets = find_fillets(pts, &idx, &vertices, px, min_fillet);
+    let mut fillets = find_fillets(pts, &idx, &vertices, px, min_fillet);
+    fillets.extend(find_curves(pts, &idx, &vertices, px, min_fillet, &fillets));
     let mut out: Vec<Entity> = Vec::new();
     let mut k = 0;
     let mut start = vertices[0];
@@ -1679,6 +1680,10 @@ pub(crate) fn fit(pts: &[Point], closed: bool, px: f64, min_fillet: f64) -> Vec<
             if let Some(last) = out.last_mut() {
                 if let Shape::Line { a, .. } = last.shape {
                     last.shape = Shape::Line { a, b: f.t1 };
+                } else if dist(start, f.t1) > 1e-9 {
+                    // One arc of an S after the other: each ends on its own circle, a fraction
+                    // of a pixel apart, and a scrap of line joins them.
+                    out.push(entity(Shape::Line { a: start, b: f.t1 }));
                 }
             }
             out.push(entity(Shape::Arc { centre: f.centre, radius: f.radius, start: f.start, end: f.end }));
@@ -1692,6 +1697,83 @@ pub(crate) fn fit(pts: &[Point], closed: bool, px: f64, min_fillet: f64) -> Vec<
         }
         start = end;
         k += 1;
+    }
+    out
+}
+
+/// Curves inside a simplified line that are not a fillet between two long edges (those are found
+/// from the edges, and a run at a traced line's end may be one): a run of two or more short
+/// segments turning the same way, then turning the other way along two more short segments at
+/// either end: each arc of an S (a reverse curve, as a textbook's R12 into R3 is). The circle fitted to the run's pixels
+/// is taken when they lie within about two thirds of a pixel of it, it is at least `min_r` and no
+/// bigger than a short segment's reach allows, and it turns between 30 and 200 degrees, no step
+/// of it bending over 50 degrees (a corner, not a round). The arc runs between the points of the
+/// circle nearest the run's ends, which the lines either side then reach (two arcs of an S are
+/// joined by a scrap of line, a fraction of a pixel long). Runs overlapping a fillet already found (`taken`) are left to it.
+fn find_curves(pts: &[Point], idx: &[usize], v: &[Point], px: f64, min_r: f64, taken: &[Fillet]) -> Vec<Fillet> {
+    let segs = v.len().saturating_sub(1);
+    let short = 20.0 * px;
+    let len = |k: usize| dist(v[k], v[k + 1]);
+    // The way the line turns at vertex k (between segments k - 1 and k).
+    let turn = |k: usize| {
+        let (a, b) = ([v[k][0] - v[k - 1][0], v[k][1] - v[k - 1][1]], [v[k + 1][0] - v[k][0], v[k + 1][1] - v[k][1]]);
+        let c = a[0] * b[1] - a[1] * b[0];
+        // A sharp bend (over 50 degrees) is a corner, not a step along a round.
+        let bend = c.atan2(a[0] * b[0] + a[1] * b[1]).abs();
+        if c.abs() < 1e-9 * (len(k - 1) * len(k)).max(1e-12) || bend > 50f64.to_radians() { 0.0 } else { c.signum() }
+    };
+    let free = |k: usize| taken.iter().all(|f| k < f.first || k > f.last);
+    let mut out = Vec::new();
+    let mut k = 0;
+    while k + 1 < segs {
+        if !free(k) || len(k) > short {
+            k += 1;
+            continue;
+        }
+        // Grow the run while the segments stay short and the line keeps turning the same way.
+        let mut m = k;
+        let way = turn(k + 1);
+        while m + 1 < segs && free(m + 1) && len(m + 1) <= short && way != 0.0 && turn(m + 1) == way {
+            m += 1;
+        }
+        // A round between two long edges is a fillet, found later from the edges themselves (as
+        // the arc tangent to both); only rounds with a short or curved neighbour are taken here.
+        // Turning the other way into a short segment at either end: an S.
+        // (Two short segments turning that way, not a stub's kink.)
+        // (The bend between the two, the S's middle, may be none; or the arc before is the S's
+        // other half, just found.)
+        let before = (k >= 2 && len(k - 1) <= short && len(k - 2) <= short && turn(k) != way && turn(k - 1) == -way)
+            || out.last().is_some_and(|f: &Fillet| f.last + 1 == k);
+        let after = m + 2 < segs && len(m + 1) <= short && len(m + 2) <= short && turn(m + 1) != way && turn(m + 2) == -way;
+        if m == k || !(before || after) {
+            k += 1;
+            continue;
+        }
+        let (a, b) = (idx[k], idx[m + 1]);
+        let run: &[Point] = if a < b { &pts[a..=b] } else { &[] };
+        let found = (run.len() >= 5).then(|| fit_circle(run)).flatten().and_then(|(c, r, rms)| {
+            if r < min_r || r > 4.0 * short || rms > 0.7 * px {
+                return None;
+            }
+            let on = |p: Point| {
+                let d = dist(p, c).max(1e-12);
+                [c[0] + (p[0] - c[0]) * r / d, c[1] + (p[1] - c[1]) * r / d]
+            };
+            let ang = |p: Point| (p[1] - c[1]).atan2(p[0] - c[0]).to_degrees();
+            let (t1, t2) = (on(v[k]), on(v[m + 1]));
+            let (a0, am, a1) = (ang(t1), ang(run[run.len() / 2]), ang(t2));
+            let ccw = (am - a0).rem_euclid(360.0) < (a1 - a0).rem_euclid(360.0);
+            let (start, end) = if ccw { (a0, a1) } else { (a1, a0) };
+            let sweep = (end - start).rem_euclid(360.0);
+            (30.0..=200.0).contains(&sweep).then_some(Fillet { first: k, last: m, centre: c, radius: r, start: start.rem_euclid(360.0), end: end.rem_euclid(360.0), t1, t2 })
+        });
+        match found {
+            Some(f) => {
+                out.push(f);
+                k = m + 1;
+            }
+            None => k += 1,
+        }
     }
     out
 }
@@ -3874,6 +3956,32 @@ mod tests {
         assert_eq!(es.len(), 3, "the edges and the arc: {es:?}");
         let ends: Vec<Point> = es.iter().filter(|e| matches!(e.shape, Shape::Line { .. })).flat_map(|e| geom_ends(&e.shape)).collect();
         assert!(ends.iter().any(|&p| dist(p, [8.0, 0.0]) < 0.05) && ends.iter().any(|&p| dist(p, [0.0, 8.0]) < 0.05), "{ends:?}");
+    }
+
+    #[test]
+    fn an_s_bend_inside_a_line_is_two_arcs() {
+        // A level edge, then a round of 20 turning up, a round of 20 turning back level (a
+        // textbook's reverse curve), and a level edge again: traced pixel by pixel.
+        let mut pts: Vec<Point> = (0..=80).map(|i| [i as f64 * 0.5, 0.0]).collect();
+        for i in 1..=60 {
+            let t = (-90.0 + 90.0 * i as f64 / 60.0f64).to_radians();
+            pts.push([40.0 + 20.0 * t.cos(), 20.0 + 20.0 * t.sin()]);
+        }
+        for i in 1..=60 {
+            let t = (180.0 - 90.0 * i as f64 / 60.0f64).to_radians();
+            pts.push([80.0 + 20.0 * t.cos(), 20.0 + 20.0 * t.sin()]);
+        }
+        pts.extend((1..=80).map(|i| [80.0 + i as f64 * 0.5, 40.0]));
+        let pts: Vec<Point> = pts.iter().map(|p| [p[0].round(), p[1].round()]).collect();
+        let shapes = fit(&pts, false, 1.0, 6.0);
+        let radii: Vec<f64> = shapes.iter().filter_map(|e| match e.shape { Shape::Arc { radius, .. } => Some(radius), _ => None }).collect();
+        assert_eq!(radii.len(), 2, "{shapes:?}");
+        assert!(radii.iter().all(|r| (r - 20.0).abs() < 2.0), "{radii:?}");
+        // Still one line from end to end: each piece starts where the last ends.
+        let ends: Vec<[Point; 2]> = shapes.iter().map(|e| { let g = geom_ends(&e.shape); [g[0], g[1]] }).collect();
+        for w in ends.windows(2) {
+            assert!(w[0].iter().any(|p| w[1].iter().any(|q| dist(*p, *q) < 1e-6)), "{ends:?}");
+        }
     }
 
     #[test]
