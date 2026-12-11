@@ -1,12 +1,17 @@
 {
   "entry": "drawing",
-  "description": "A block with a chamfer, a counterbored hole and a countersunk hole: the countersink is a 45 degree cone on its hole.",
+  "description": "A block with a chamfer, a counterbored hole and a countersunk hole: the countersink is a 45 degree cone on its hole. The side is one closed polyline, split into lines so its chamfer is made with the chamfer tool.",
   "file": "drawings/real/countersunk-block.dxf",
   "expect": {
     "model": {
       "body_count": 1,
       "total": {
         "volume_mm3": 46218.894
+      }
+    },
+    "reply": {
+      "loss_report": {
+        "summary": "Made the part from its front, top and left views, cut 3 holes and 1 countersink, chamfered 1 corner and placed 6 dimensions (first-angle, as the drawing says)."
       }
     }
   }

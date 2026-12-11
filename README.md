@@ -56,8 +56,9 @@ new design with:
   arcs are filleted only where they meet their lines as smoothly as a drawn one. Chamfered
   corners are made the same way ("Chamfer 1"): a short straight line cutting off the corner of
   two lines square to each other at 45 degrees (as far along each), at most half as long as
-  either, is built sharp and the edges there chamfered that distance. Outlines drawn as one
-  polyline are not split into corners yet, so their rounds and chamfers stay in the sketch;
+  either, is built sharp and the edges there chamfered that distance. An outline drawn as one
+  polyline is split into its lines and arcs first, so its rounds and chamfers are found too
+  (a polyline a hole or pocket is cut from stays whole);
 - the drawing's dimensions on the sketches, as parameters (d1, d2 and on), angles included.
   The sketches are held the way a CAD user would draw them: lines drawn level or upright are
   held so, lines and arcs that meet smoothly are held tangent, arcs and circles drawn the same
