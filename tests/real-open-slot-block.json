@@ -1,0 +1,19 @@
+{
+  "entry": "drawing",
+  "description": "A block 80 x 50 x 30 with a slot open to its left end (16 wide, 25 long, 10 deep from the top) and a step at its back right corner (20 x 15, 8 deep). Neither is a closed loop in the top view, and the front view shows both only as hidden lines. Both are cut, and their hidden lines are all used. Volume 80 x 50 x 30 - 25 x 16 x 10 - 20 x 15 x 8 = 113600.",
+  "file": "drawings/real/open-slot-block.dxf",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 113600
+      }
+    },
+    "reply": {
+      "loss_report": {
+        "summary": "Made the part from its front, top and right views and cut 2 pockets (third-angle, from the layout)."
+      }
+    },
+    "tolerance": 1e-06
+  }
+}

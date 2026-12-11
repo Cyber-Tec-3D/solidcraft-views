@@ -104,6 +104,8 @@ pub fn find(drawing: &Drawing, layout: &Layout) -> Found {
     let mut explained: Vec<usize> = Vec::new();
     let mut unsure = 0;
     let mut bosses: Vec<Boss> = Vec::new();
+    // The box each cut takes, on the part's three axes.
+    let mut boxes: Vec<[[f64; 2]; 3]> = Vec::new();
     for view in &used {
         let Some((shown, along)) = axes(view.role) else { continue };
         let found = loops(drawing, view, tol);
@@ -128,7 +130,10 @@ pub fn find(drawing: &Drawing, layout: &Layout) -> Found {
                     continue;
                 };
                 // A scan's sizes, each rounded on its own, can be a step apart between views.
-                let edges = sides(drawing, other, d, side, ranges[k], tol + 2.0 * drawing.precision);
+                // A range running to the part's edge (a slot or step open there).
+                let extent = size[shown[k].index()].unwrap_or(f64::MAX);
+                let open = [ranges[k][0] <= tol, ranges[k][1] >= extent - tol];
+                let edges = sides(drawing, other, d, side, ranges[k], open, tol + 2.0 * drawing.precision);
                 if let Some((span, ids)) = edges.hidden {
                     spans.push(span);
                     hidden_used.extend(ids);
@@ -180,6 +185,17 @@ pub fn find(drawing: &Drawing, layout: &Layout) -> Found {
             match depth {
                 Some(depth) if depth[1] - depth[0] > tol => {
                     explained.extend(hidden_used);
+                    // The same box cut already from another view (a step open at a corner shows
+                    // as a loop in two views): once is enough.
+                    let mut cube = [[0.0; 2]; 3];
+                    cube[shown[0].index()] = ranges[0];
+                    cube[shown[1].index()] = ranges[1];
+                    cube[along.index()] = depth;
+                    let same = |a: &[[f64; 2]; 3]| (0..3).all(|i| (a[i][0] - cube[i][0]).abs() <= tol && (a[i][1] - cube[i][1]).abs() <= tol);
+                    if boxes.iter().any(same) {
+                        continue;
+                    }
+                    boxes.push(cube);
                     let through = depth[0] <= tol && depth[1] >= depth_size - tol;
                     let inner = inside(&found, extent, tol);
                     cuts.push(Cut { role: view.role, entities, kind, depth, through, taper: 0.0, inner });
@@ -499,7 +515,10 @@ struct Sides {
 
 /// In `view`, the straight lines that run along its axis `d` and sit at `range[0]` or
 /// `range[1]` on its axis `side`.
-fn sides(drawing: &Drawing, view: &View, d: usize, side: usize, range: [f64; 2], tol: f64) -> Sides {
+///
+/// `open`: which ends of `range` are at the part's edge (a slot or step open there): no line
+/// stands there, and hidden lines at the other end alone give its depth.
+fn sides(drawing: &Drawing, view: &View, d: usize, side: usize, range: [f64; 2], open: [bool; 2], tol: f64) -> Sides {
     let mut hidden_at = [false, false];
     let mut visible_at = [false, false];
     let mut visible_spans: [Option<[f64; 2]>; 2] = [None, None];
@@ -537,7 +556,7 @@ fn sides(drawing: &Drawing, view: &View, d: usize, side: usize, range: [f64; 2],
             }
         }
     }
-    let hidden = (hidden_at[0] && hidden_at[1]).then(|| (span.unwrap(), ids));
+    let hidden = ((hidden_at[0] || open[0]) && (hidden_at[1] || open[1]) && (hidden_at[0] || hidden_at[1])).then(|| (span.unwrap(), ids));
     let visible_span = match visible_spans {
         [Some(a), Some(b)] if a[0].max(b[0]) < a[1].min(b[1]) => Some([a[0].max(b[0]), a[1].min(b[1])]),
         _ => None,
@@ -647,6 +666,127 @@ fn loops(drawing: &Drawing, view: &View, tol: f64) -> Vec<(Vec<usize>, Kind, Ext
             .reduce(geom::union)
             .unwrap();
         out.push((entities.clone(), shape_kind(entities.len(), all_lines, extent), extent));
+    }
+    out.extend(open_to_edge(drawing, view, tol));
+    out
+}
+
+/// Slots and steps open to an edge of the part: in this view, straight lines running in from one
+/// side of the view's box and back out to the same side (a slot's two sides and its end), or out
+/// to a side meeting it (a step at a corner), the box's sides between their ends edges of the
+/// outline that run on across them (the floor's edges, seen from above, are the part's). They
+/// and those edges make the loop; the cut takes the region they close (its sketch's curves, the
+/// edges in pieces). Lines lying along the box's sides are the outline, not these.
+fn open_to_edge(drawing: &Drawing, view: &View, tol: f64) -> Vec<(Vec<usize>, Kind, Extent)> {
+    let [lo, hi] = view.extent;
+    // Which side of the box a point is on: 0 left, 1 right, 2 bottom, 3 top.
+    let side = |p: Point| -> Option<usize> {
+        [(p[0] - lo[0]).abs(), (p[0] - hi[0]).abs(), (p[1] - lo[1]).abs(), (p[1] - hi[1]).abs()].iter().position(|&d| d <= tol)
+    };
+    let along_side = |a: Point, b: Point| {
+        let near = |x: f64, y: f64| (x - y).abs() <= tol;
+        (near(a[0], lo[0]) && near(b[0], lo[0])) || (near(a[0], hi[0]) && near(b[0], hi[0])) || (near(a[1], lo[1]) && near(b[1], lo[1])) || (near(a[1], hi[1]) && near(b[1], hi[1]))
+    };
+    let mut pieces: Vec<(usize, Point, Point)> = Vec::new();
+    let mut edges: Vec<(usize, Point, Point)> = Vec::new();
+    for &i in &view.entities {
+        let e = &drawing.entities[i];
+        if e.style != Style::Solid {
+            continue;
+        }
+        let Shape::Line { a, b } = e.shape else { continue };
+        if along_side(a, b) {
+            edges.push((i, a, b));
+        } else {
+            pieces.push((i, a, b));
+        }
+    }
+    let key = |p: Point| ((p[0] / tol).round() as i64, (p[1] / tol).round() as i64);
+    let mut ends: HashMap<(i64, i64), Vec<usize>> = HashMap::default();
+    for (k, (_, a, b)) in pieces.iter().enumerate() {
+        ends.entry(key(*a)).or_default().push(k);
+        ends.entry(key(*b)).or_default().push(k);
+    }
+    // Chains of pieces meeting end to end, two at each joint; each chain's two free ends.
+    let mut out = Vec::new();
+    let mut seen = vec![false; pieces.len()];
+    for start in 0..pieces.len() {
+        if seen[start] {
+            continue;
+        }
+        let mut group = vec![start];
+        seen[start] = true;
+        let mut k = 0;
+        let mut forked = false;
+        while k < group.len() {
+            let (_, a, b) = pieces[group[k]];
+            for p in [a, b] {
+                let here = &ends[&key(p)];
+                forked |= here.len() > 2;
+                for &m in here {
+                    if !seen[m] {
+                        seen[m] = true;
+                        group.push(m);
+                    }
+                }
+            }
+            k += 1;
+        }
+        let free: Vec<Point> = group.iter().flat_map(|&m| [pieces[m].1, pieces[m].2]).filter(|p| ends[&key(*p)].len() == 1).collect();
+        if forked || group.len() < 2 || free.len() != 2 {
+            continue;
+        }
+        let (Some(s0), Some(s1)) = (side(free[0]), side(free[1])) else { continue };
+        // The outline's edge along a side running on across a point (and the other end too,
+        // when both are on that side).
+        let covers = |s: usize, pts: &[Point]| {
+            edges.iter().find(|&&(_, a, b)| {
+                let on = |p: Point| {
+                    let (u, l) = ([b[0] - a[0], b[1] - a[1]], (b[0] - a[0]).hypot(b[1] - a[1]).max(1e-12));
+                    let t = ((p[0] - a[0]) * u[0] + (p[1] - a[1]) * u[1]) / (l * l);
+                    (-1e-9..=1.0 + 1e-9).contains(&t) && ((p[0] - a[0]) * u[1] - (p[1] - a[1]) * u[0]).abs() / l <= tol
+                };
+                let at = |p: Point| match s {
+                    0 => (p[0] - lo[0]).abs() <= tol,
+                    1 => (p[0] - hi[0]).abs() <= tol,
+                    2 => (p[1] - lo[1]).abs() <= tol,
+                    _ => (p[1] - hi[1]).abs() <= tol,
+                };
+                at(a) && at(b) && pts.iter().all(|&p| on(p))
+            }).map(|e| e.0)
+        };
+        // A slot: both ends on one side, its edge running across both. A step at a corner: the
+        // ends on two sides that meet, each side's edge running on from its end to that corner.
+        let closing: Vec<usize> = if s0 == s1 {
+            match covers(s0, &free) {
+                Some(e) => vec![e],
+                None => continue,
+            }
+        } else if (s0 < 2) != (s1 < 2) {
+            let corner = |s: usize, t: usize| {
+                let x = if s == 0 || t == 0 { lo[0] } else { hi[0] };
+                let y = if s == 2 || t == 2 { lo[1] } else { hi[1] };
+                [x, y]
+            };
+            let c = corner(s0, s1);
+            match (covers(s0, &[free[0], c]), covers(s1, &[free[1], c])) {
+                (Some(e0), Some(e1)) => vec![e0, e1],
+                _ => continue,
+            }
+        } else {
+            continue;
+        };
+        let mut entities: Vec<usize> = group.iter().map(|&m| pieces[m].0).collect();
+        let extent = entities.iter().filter_map(|&i| geom::extent_of(&geom::segments(&drawing.entities[i].shape))).reduce(geom::union).unwrap();
+        // Not the whole view across (an edge running from one side to the other is a step of
+        // the outline itself, not a slot in it).
+        if geom::width(extent) >= geom::width(view.extent) - tol || geom::height(extent) >= geom::height(view.extent) - tol {
+            continue;
+        }
+        let sides = entities.len() + closing.len();
+        entities.extend(closing);
+        let kind = shape_kind(sides, true, extent);
+        out.push((entities, kind, extent));
     }
     out
 }

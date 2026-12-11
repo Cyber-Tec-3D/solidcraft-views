@@ -813,6 +813,40 @@ def notched_boss():
     return doc
 
 
+def open_slot_block():
+    """A block 80 x 50 x 30 with a slot open to its left end, 16 wide and 25 long, 10 deep from
+    the top (x 0..25, y 17..33), and a step at its back right corner, 20 x 15, 8 deep (x 60..80,
+    y 35..50). Third-angle, three views. In the top view neither is a closed loop: the slot's
+    lines run in from the left side and back out to it, the step's from the right side to the
+    back; the floors' edges seen from above are the part's own. The front view shows both only as
+    hidden lines; the right view shows the slot hidden and the step's edges seen across its face.
+    Volume: 80 x 50 x 30 - 25 x 16 x 10 - 20 x 15 x 8."""
+    doc, msp = setup()
+    # Front view: the block; the slot and the step hidden behind its front face.
+    box_lines(msp, 0, 0, 80, 30)
+    line(msp, (25, 20), (25, 30), linetype="HIDDEN")
+    line(msp, (0, 20), (25, 20), linetype="HIDDEN")
+    line(msp, (60, 22), (60, 30), linetype="HIDDEN")
+    line(msp, (60, 22), (80, 22), linetype="HIDDEN")
+    # Top view (y 40..90 on the sheet: the front edge nearest the front view).
+    y0 = 40
+    box_lines(msp, 0, y0, 80, y0 + 50)
+    line(msp, (0, y0 + 17), (25, y0 + 17))
+    line(msp, (25, y0 + 17), (25, y0 + 33))
+    line(msp, (25, y0 + 33), (0, y0 + 33))
+    line(msp, (80, y0 + 35), (60, y0 + 35))
+    line(msp, (60, y0 + 35), (60, y0 + 50))
+    # Right view (x 100..150: y from the front at its left).
+    x0 = 100
+    box_lines(msp, x0, 0, x0 + 50, 30)
+    line(msp, (x0 + 35, 22), (x0 + 50, 22))
+    line(msp, (x0 + 35, 22), (x0 + 35, 30))
+    line(msp, (x0 + 17, 20), (x0 + 17, 30), linetype="HIDDEN")
+    line(msp, (x0 + 33, 20), (x0 + 33, 30), linetype="HIDDEN")
+    line(msp, (x0 + 17, 20), (x0 + 33, 20), linetype="HIDDEN")
+    return doc
+
+
 DRAWINGS = {
     "mounting-bracket": mounting_bracket,
     "flange-plate-inch": flange_plate_inch,
@@ -833,6 +867,7 @@ DRAWINGS = {
     "lug": lug,
     "sectioned-block": sectioned_block,
     "notched-boss": notched_boss,
+    "open-slot-block": open_slot_block,
 }
 
 
