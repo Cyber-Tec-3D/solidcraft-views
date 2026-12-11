@@ -24,7 +24,7 @@ pub enum Axis {
 }
 
 impl Axis {
-    fn index(self) -> usize {
+    pub fn index(self) -> usize {
         match self {
             Axis::X => 0,
             Axis::Y => 1,

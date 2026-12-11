@@ -5,7 +5,7 @@
   "expect": {
     "reply": {
       "loss_report": {
-        "summary": "Made the part from its front and top views and cut 3 holes and 1 cutout (third-angle, as the drawing says)."
+        "summary": "Made the part from its front and top views, cut 3 holes and 1 cutout and filleted 1 corner (third-angle, as the drawing says)."
       }
     },
     "model": {

@@ -1,0 +1,271 @@
+//! Rounded corners as fillets: the part is built with its corners sharp, then each rounded
+//! corner a view draws is filleted, as a designer would model it. The fillet's radius is a
+//! parameter of its own, and a corner traced a little off round (from a scan) cannot leave a
+//! sliver or a step where the round should be.
+//!
+//! A rounded corner is an arc of a view's outline between two straight lines, each running into
+//! it smoothly (square to its radius where they meet). `sharpen` makes a copy of the drawing
+//! with those arcs as construction and their lines run on to meet at the corner; the design is
+//! built from it. `edges` then finds, on the solid that design makes, the edges at each corner
+//! running along the view's line of sight, and `add` puts a fillet on them.
+
+use serde_json::{json, Value};
+
+use crate::dxf::{Drawing, Point, Shape, Style};
+use crate::features::Cut;
+use crate::views::{Layout, Role};
+
+/// A rounded corner of a view, to be filleted.
+pub struct Fillet {
+    pub role: Role,
+    /// The sharp corner, on the part along the two axes the view shows (drawing units from its
+    /// lowest corner).
+    pub corner: [f64; 2],
+    /// Drawing units.
+    pub radius: f64,
+}
+
+fn dist(a: Point, b: Point) -> f64 {
+    ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2)).sqrt()
+}
+
+/// The drawing with its views' rounded corners sharp, and the corners. Arcs of loops that are
+/// cut (a slot's or a pocket's) are left as they are: the cut takes its shape from them.
+pub fn sharpen(drawing: &Drawing, layout: &Layout, cuts: &[Cut]) -> (Drawing, Vec<Fillet>) {
+    let mut sharp = drawing.clone();
+    let mut out = Vec::new();
+    let size = layout.part_size();
+    let biggest = size.iter().flatten().fold(0.0f64, |a, b| a.max(*b));
+    let tol = (biggest * 1e-3 + 1e-6).max(2.0 * drawing.precision);
+    let in_cuts: Vec<usize> = cuts.iter().flat_map(|c| c.entities.iter().chain(c.inner.iter().flatten()).copied()).collect();
+    for view in &layout.views {
+        if crate::features::axes(view.role).is_none() {
+            continue;
+        }
+        let lines: Vec<usize> = view
+            .entities
+            .iter()
+            .copied()
+            .filter(|&i| drawing.entities[i].style == Style::Solid && matches!(drawing.entities[i].shape, Shape::Line { .. }))
+            .collect();
+        for &i in &view.entities {
+            let e = &drawing.entities[i];
+            let Shape::Arc { centre, radius, start, end } = e.shape else { continue };
+            if e.style != Style::Solid || in_cuts.contains(&i) || radius <= tol {
+                continue;
+            }
+            let sweep = (end - start).rem_euclid(360.0);
+            if !(1.0..179.0).contains(&sweep) {
+                continue;
+            }
+            let at = |deg: f64| [centre[0] + radius * deg.to_radians().cos(), centre[1] + radius * deg.to_radians().sin()];
+            let ends = [at(start), at(end)];
+            // The line running into each end: one only, meeting it there, square to the radius.
+            let meet = |p: Point| -> Option<(usize, bool, Point)> {
+                let mut found = lines.iter().filter_map(|&l| {
+                    let Shape::Line { a, b } = sharp.entities[l].shape else { return None };
+                    let (here, other, at_a) = if dist(a, p) <= tol { (a, b, true) } else if dist(b, p) <= tol { (b, a, false) } else { return None };
+                    let len = dist(here, other);
+                    let r = [p[0] - centre[0], p[1] - centre[1]];
+                    let u = [(other[0] - here[0]) / len, (other[1] - here[1]) / len];
+                    ((u[0] * r[0] + u[1] * r[1]).abs() <= 0.03 * radius && len > tol).then_some((l, at_a, other))
+                });
+                let first = found.next()?;
+                found.next().is_none().then_some(first)
+            };
+            let (Some((l0, a0, far0)), Some((l1, a1, far1))) = (meet(ends[0]), meet(ends[1])) else { continue };
+            if l0 == l1 {
+                continue;
+            }
+            // The corner: the two lines run on until they meet.
+            let (d0, d1) = ([ends[0][0] - far0[0], ends[0][1] - far0[1]], [ends[1][0] - far1[0], ends[1][1] - far1[1]]);
+            let cross = d0[0] * d1[1] - d0[1] * d1[0];
+            if cross.abs() < 1e-9 {
+                continue;
+            }
+            let w = [far1[0] - far0[0], far1[1] - far0[1]];
+            let t = (w[0] * d1[1] - w[1] * d1[0]) / cross;
+            let corner = [far0[0] + d0[0] * t, far0[1] + d0[1] * t];
+            // Past each tangent point, not back along the line, and not far off (a nearly
+            // straight run).
+            if t < 1.0 - 1e-6 || dist(corner, ends[0]) > 3.0 * radius || dist(corner, ends[1]) > 3.0 * radius {
+                continue;
+            }
+            for (l, at_a) in [(l0, a0), (l1, a1)] {
+                if let Shape::Line { a, b } = &mut sharp.entities[l].shape {
+                    if at_a {
+                        *a = corner;
+                    } else {
+                        *b = corner;
+                    }
+                }
+            }
+            sharp.entities[i].style = Style::Hidden;
+            let [lo, hi] = view.extent;
+            let on_part = match view.role {
+                Role::Bottom => [corner[0] - lo[0], hi[1] - corner[1]],
+                Role::Left => [hi[0] - corner[0], corner[1] - lo[1]],
+                _ => [corner[0] - lo[0], corner[1] - lo[1]],
+            };
+            out.push(Fillet { role: view.role, corner: on_part, radius });
+        }
+    }
+    (sharp, out)
+}
+
+/// A straight edge of the solid: its ends and middle, mm.
+pub struct Edge {
+    pub start: [f64; 3],
+    pub end: [f64; 3],
+    pub mid: [f64; 3],
+    /// SolidCraft's name for it (the faces it joins), which follows it when sizes change.
+    pub name: Option<String>,
+}
+
+/// The edges of the solid `design` makes, from SolidCraft.
+pub fn edges(listing: &Value) -> Vec<Edge> {
+    let point = |v: &Value| -> Option<[f64; 3]> {
+        let a = v.as_array()?;
+        Some([a.first()?.as_f64()?, a.get(1)?.as_f64()?, a.get(2)?.as_f64()?])
+    };
+    listing["edges"]
+        .as_array()
+        .map(|list| {
+            list.iter()
+                .filter_map(|e| {
+                    let (start, end, mid) = (point(&e["start"])?, point(&e["end"])?, point(&e["mid"])?);
+                    // Straight: its middle halfway between its ends.
+                    let half = [(start[0] + end[0]) / 2.0, (start[1] + end[1]) / 2.0, (start[2] + end[2]) / 2.0];
+                    let off = (0..3).map(|k| (half[k] - mid[k]).powi(2)).sum::<f64>().sqrt();
+                    let len = e["length"].as_f64()?;
+                    (len > 0.0 && off <= 1e-6 * len.max(1.0)).then_some(Edge { start, end, mid, name: e["name"].as_str().map(str::to_string) })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Puts a fillet on each corner's edges in `design`: the straight edges of the solid at the
+/// corner running along the view's line of sight. `scale` turns drawing units into mm, `round`
+/// rounds a radius (a scan's to its step). Returns the radii of the corners filleted.
+///
+/// A radius a dimension drives in the corner's view (`radii`: the view, mm, its expression) is
+/// the fillet's, so the dimension still sizes the round.
+pub fn add(design: &mut Value, fillets: &[Fillet], edges: &[Edge], radii: &[(Role, f64, String)], scale: f64, tol: f64, round: impl Fn(f64) -> f64) -> Vec<f64> {
+    let mut next = 1 + design_params(design);
+    let mut next_id = design["next_id"].as_u64().unwrap_or(1);
+    let mut made = Vec::new();
+    let mut features = Vec::new();
+    for f in fillets {
+        let Some((shown, along)) = crate::features::axes(f.role) else { continue };
+        let (a0, a1, d) = (shown[0].index(), shown[1].index(), along.index());
+        let at = [f.corner[0] * scale, f.corner[1] * scale];
+        let found: Vec<&Edge> = edges
+            .iter()
+            .filter(|e| {
+                let runs_along = (0..3).filter(|&k| k != d).all(|k| (e.start[k] - e.end[k]).abs() <= tol);
+                runs_along && (e.start[d] - e.end[d]).abs() > tol && (e.mid[a0] - at[0]).abs() <= tol && (e.mid[a1] - at[1]).abs() <= tol
+            })
+            .collect();
+        // Each by its point and, so the fillet keeps to it when sizes change, its name.
+        if found.is_empty() || found.iter().any(|e| e.name.is_none()) {
+            continue;
+        }
+        let picks: Vec<[f64; 3]> = found.iter().map(|e| e.mid).collect();
+        let names: Vec<&str> = found.iter().filter_map(|e| e.name.as_deref()).collect();
+        let radius = round(f.radius * scale);
+        made.push(radius);
+        let driven = radii.iter().find(|(role, r, _)| *role == f.role && (r - f.radius * scale).abs() <= 1e-6 * r.max(1.0) + tol * 0.1).map(|(_, _, e)| e.clone());
+        features.push(json!({
+            "edge_names": names,
+            "edges": picks,
+            "id": next_id,
+            "name": format!("Fillet {}", made.len()),
+            "param_names": [format!("d{next}")],
+            "radius": driven.unwrap_or_else(|| crate::design::number(radius)),
+            "suppressed": false,
+            "turn": "auto",
+            "type": "fillet",
+        }));
+        next += 1;
+        next_id += 1;
+    }
+    if let Some(list) = design["features"].as_array_mut() {
+        list.extend(features);
+    }
+    design["next_id"] = json!(next_id);
+    made
+}
+
+/// The highest dN parameter name the design uses (0 for none).
+fn design_params(design: &Value) -> u64 {
+    let mut most = 0;
+    let mut look = |name: &str| {
+        if let Some(n) = name.strip_prefix('d').and_then(|n| n.parse::<u64>().ok()) {
+            most = most.max(n);
+        }
+    };
+    for p in design["params"].as_array().into_iter().flatten() {
+        if let Some(name) = p["name"].as_str() {
+            look(name);
+        }
+    }
+    for f in design["features"].as_array().into_iter().flatten() {
+        for name in f["param_names"].as_array().into_iter().flatten() {
+            if let Some(name) = name.as_str() {
+                look(name);
+            }
+        }
+    }
+    most
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::dxf::{Entity, Layer, Units};
+    use crate::map::HashMap;
+
+    #[test]
+    fn a_rounded_corner_is_built_sharp_and_kept_to_fillet() {
+        // A plate 100 x 50, seen from the top, with one corner rounded R10.
+        let line = |a: Point, b: Point| Entity { shape: Shape::Line { a, b }, layer: "0".into(), style: Style::Solid };
+        let mut entities = vec![
+            line([0.0, 0.0], [100.0, 0.0]),
+            line([100.0, 0.0], [100.0, 40.0]),
+            Entity { shape: Shape::Arc { centre: [90.0, 40.0], radius: 10.0, start: 0.0, end: 90.0 }, layer: "0".into(), style: Style::Solid },
+            line([90.0, 50.0], [0.0, 50.0]),
+            line([0.0, 50.0], [0.0, 0.0]),
+        ];
+        let mut layers = HashMap::default();
+        layers.insert("0".to_string(), Layer { linetype: "CONTINUOUS".into(), shown: true });
+        let d = Drawing { units: Units::Millimetres, precision: 0.0, layers, entities: std::mem::take(&mut entities) };
+        let layout = crate::views::find(&d, None);
+        let (sharp, corners) = sharpen(&d, &layout, &[]);
+        assert_eq!(corners.len(), 1);
+        assert_eq!(corners[0].corner, [100.0, 50.0]);
+        assert_eq!(corners[0].radius, 10.0);
+        // The arc kept for reference, the lines run on to the corner.
+        assert_eq!(sharp.entities[2].style, Style::Hidden);
+        assert_eq!(sharp.entities[1].shape, Shape::Line { a: [100.0, 0.0], b: [100.0, 50.0] });
+        assert_eq!(sharp.entities[3].shape, Shape::Line { a: [100.0, 50.0], b: [0.0, 50.0] });
+    }
+
+    #[test]
+    fn a_fillet_takes_the_edges_at_its_corner_along_the_line_of_sight() {
+        // The plate's corner seen in the top view: the edge from (100, 50, 0) to (100, 50, 6); the
+        // top face's edges beside it are left alone. Its R10 is the dimension's.
+        let edge = |s: [f64; 3], e: [f64; 3], name: &str| Edge { start: s, end: e, mid: [(s[0] + e[0]) / 2.0, (s[1] + e[1]) / 2.0, (s[2] + e[2]) / 2.0], name: Some(name.into()) };
+        let edges = vec![edge([100.0, 50.0, 0.0], [100.0, 50.0, 6.0], "a|b"), edge([100.0, 0.0, 6.0], [100.0, 50.0, 6.0], "b|top"), edge([0.0, 50.0, 0.0], [0.0, 50.0, 6.0], "c|d")];
+        let mut design = json!({"features": [], "next_id": 7, "params": [{"name": "d4", "expr": "10"}]});
+        let fillets = [Fillet { role: Role::Top, corner: [100.0, 50.0], radius: 10.0 }];
+        let radii = add(&mut design, &fillets, &edges, &[(Role::Top, 10.0, "d4".into())], 1.0, 0.01, |r| r);
+        assert_eq!(radii, vec![10.0]);
+        let f = &design["features"][0];
+        assert_eq!(f["edges"], json!([[100.0, 50.0, 3.0]]));
+        assert_eq!(f["edge_names"], json!(["a|b"]));
+        assert_eq!(f["radius"], "d4");
+        assert_eq!(f["param_names"], json!(["d5"]));
+        assert_eq!(design["next_id"], 8);
+    }
+}

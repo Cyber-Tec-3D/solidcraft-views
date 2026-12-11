@@ -14,7 +14,7 @@
     },
     "reply": {
       "loss_report": {
-        "summary": "Made the part from its one view as a plate 6 mm thick (as given) and cut 4 holes and 1 pocket."
+        "summary": "Made the part from its one view as a plate 6 mm thick (as given), cut 4 holes and 1 pocket and filleted 4 corners."
       }
     },
     "tolerance": 0.001
