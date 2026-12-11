@@ -19,7 +19,7 @@ for the whole idea.
 
 ## What it does now
 
-Version 0.30.0 opens a DXF, vector PDF or scanned drawing as a part, driven by the drawing's dimensions. Open it with **File › Open** or drag it onto
+Version 0.31.0 opens a DXF, vector PDF or scanned drawing as a part, driven by the drawing's dimensions. Open it with **File › Open** or drag it onto
 SolidCraft (or use **Plugins › Model from Views › Drawing views** if SolidCraft's own DXF reader
 takes File › Open), choose the projection if the drawing doesn't make it clear, and it opens as a
 new design with:
@@ -118,8 +118,11 @@ which means something not understood, and it is left uncut. Visible lines at its
 something standing up, such as a boss, and nothing is cut. A loop with another inside it is cut
 whole, so a counterbore is its wide cut plus its hole. A circle whose sides show in another
 view as hidden lines sloping in to a smaller circle is a countersink, cut as a cone (a tapered
-extrude). Slots open to an edge and holes at an angle are not recognised yet; the report counts
-hidden lines it did not use.
+extrude). A slot or step open to an edge is found too: straight lines running in from one side
+of the view and back out to it (a slot), or out to a side meeting it (a step at a corner), closed
+by the outline's edges there. Its depth comes from hidden lines at its one closed side, the other
+being the part's edge. A box cut from two views (a corner step shows in both) is cut once. Holes
+at an angle are not recognised yet; the report counts hidden lines it did not use.
 
 Dimensions, text and other annotation are set aside: entities on layers whose names say so
 (DIM, ANNO, NOTE, TEXT, HATCH, LEADER), and any group of lines with no closed outline, such as a
@@ -307,7 +310,7 @@ Sections drawn apart from the views (A-A), details and pictorial views are not u
    nearest half millimetre. **Done in 0.9.0.**
 
 Next, still for DXF: dimensions to a slot's round end, linear dimensions at an angle, binary DXF,
-section views, and slots and steps open to an edge seen only as hidden lines. For PDF: angular
+and section views. For PDF: angular
 dimensions, more pages, and text drawn as lines. Then the other inputs, each feeding the same
 views, features and dimensions:
 - **Scans of CAD drawings**: flatten the page, threshold it, thin the lines and fit lines and
