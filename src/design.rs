@@ -35,8 +35,9 @@ pub struct Built {
     pub unplaced: Vec<(usize, &'static str)>,
     /// How many extrudes and other views' dimensions take their size from a dimension.
     pub linked: usize,
-    /// The rounded corners made fillets after the part was built (radii, mm).
-    pub fillets: Vec<f64>,
+    /// The corners rounded or chamfered after the part was built: whether a chamfer, and its size
+    /// (radius, or distance along each edge; mm).
+    pub fillets: Vec<(bool, f64)>,
     /// The radii a dimension drives, by view: mm, and the expression giving it (an "R10 TYP"
     /// drives every round of that size in its view).
     pub radii: Vec<(Role, f64, String)>,

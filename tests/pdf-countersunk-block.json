@@ -1,12 +1,17 @@
 {
   "entry": "drawing",
-  "description": "The countersunk block on a page turned 90 degrees: read upright, its countersink and counterbore cut.",
+  "description": "The countersunk block on a page turned 90 degrees: read upright, its countersink and counterbore cut, and its 3 mm chamfer made a chamfer on the edge (built sharp, then chamfered).",
   "file": "drawings/pdf/countersunk-block.pdf",
   "expect": {
     "model": {
       "body_count": 1,
       "total": {
         "volume_mm3": 46218.894
+      }
+    },
+    "reply": {
+      "loss_report": {
+        "summary": "Made the part from its front, top and left views, cut 3 holes and 1 countersink, chamfered 1 corner and placed 3 dimensions (first-angle, as the drawing says)."
       }
     }
   }
