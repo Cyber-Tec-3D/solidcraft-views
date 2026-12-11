@@ -19,7 +19,7 @@ for the whole idea.
 
 ## What it does now
 
-Version 0.31.0 opens a DXF, vector PDF or scanned drawing as a part, driven by the drawing's dimensions. Open it with **File › Open** or drag it onto
+Version 0.32.0 opens a DXF, vector PDF or scanned drawing as a part, driven by the drawing's dimensions. Open it with **File › Open** or drag it onto
 SolidCraft (or use **Plugins › Model from Views › Drawing views** if SolidCraft's own DXF reader
 takes File › Open), choose the projection if the drawing doesn't make it clear, and it opens as a
 new design with:
@@ -45,16 +45,19 @@ new design with:
   sketch has no dimensions, so a dimension that moves such a boss does not move its cut. Bosses
   drawn as whole circles in the outline (a link's two bosses with a web between them) are made
   round above and below the web the same way, so the web is its own thickness beside them;
-- rounded corners as fillets: an arc of a view's outline between two lines that run into it
-  smoothly is built as a sharp corner (the arc kept in the sketch as construction), and the
+- rounded and chamfered corners as features: an arc of a view's outline between two lines
+  that run into it smoothly is built as a sharp corner (the arc kept in the sketch as construction), and the
   edges the solid then has at that corner, along the view's line of sight, are filleted
   ("Fillet 1"), as a designer would model it. Its radius is the "R" dimension's when one drives
   that radius in the view (so "R10 TYP" sizes every such fillet), else a number of its own; the
   edges are picked by their names, so the fillet stays on them when sizes change. Kept only when
   the part then comes out the same size as with the corners drawn round. A slot's or pocket's
   rounded corners stay in their sketch (the cut takes its shape from them), and a scan's traced
-  arcs are filleted only where they meet their lines as smoothly as a drawn one. Chamfers are
-  not made this way yet;
+  arcs are filleted only where they meet their lines as smoothly as a drawn one. Chamfered
+  corners are made the same way ("Chamfer 1"): a short straight line cutting off the corner of
+  two lines square to each other at 45 degrees (as far along each), at most half as long as
+  either, is built sharp and the edges there chamfered that distance. Outlines drawn as one
+  polyline are not split into corners yet, so their rounds and chamfers stay in the sketch;
 - the drawing's dimensions on the sketches, as parameters (d1, d2 and on), angles included.
   The sketches are held the way a CAD user would draw them: lines drawn level or upright are
   held so, lines and arcs that meet smoothly are held tangent, arcs and circles drawn the same
