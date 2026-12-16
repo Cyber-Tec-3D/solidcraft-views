@@ -34,8 +34,11 @@ fn dist(a: Point, b: Point) -> f64 {
 
 /// The drawing with its views' rounded corners sharp, and the corners. Arcs of loops that are
 /// cut (a slot's or a pocket's) are left as they are: the cut takes its shape from them.
-pub fn sharpen(drawing: &Drawing, layout: &Layout, cuts: &[Cut]) -> (Drawing, Vec<Fillet>) {
+pub fn sharpen(drawing: &Drawing, layout: &Layout, cuts: &[Cut]) -> (Drawing, Layout, Vec<Fillet>) {
     let mut sharp = drawing.clone();
+    let mut layout = layout.clone();
+    split_polylines(&mut sharp, &mut layout, cuts);
+    let (drawing, layout) = (&sharp.clone(), layout);
     let mut out = Vec::new();
     let size = layout.part_size();
     let biggest = size.iter().flatten().fold(0.0f64, |a, b| a.max(*b));
@@ -184,7 +187,53 @@ pub fn sharpen(drawing: &Drawing, layout: &Layout, cuts: &[Cut]) -> (Drawing, Ve
             out.push(Fillet { role: view.role, chamfer: true, corner: on_part, radius: (s0 + s1) / 2.0 });
         }
     }
-    (sharp, out)
+    (sharp, layout, out)
+}
+
+/// An outline drawn as one polyline, split into its lines and arcs, so its corners can be found:
+/// the first piece takes the polyline's place, the others go on the end of the drawing and into
+/// its view. Polylines a cut takes its shape from stay whole.
+fn split_polylines(drawing: &mut Drawing, layout: &mut Layout, cuts: &[Cut]) {
+    let in_cuts: Vec<usize> = cuts.iter().flat_map(|c| c.entities.iter().chain(c.inner.iter().flatten()).copied()).collect();
+    for view in layout.views.iter_mut() {
+        let mut added = Vec::new();
+        for &i in &view.entities {
+            let e = &drawing.entities[i];
+            let Shape::Polyline { vertices, closed } = &e.shape else { continue };
+            if e.style != Style::Solid || in_cuts.contains(&i) || vertices.len() < 2 {
+                continue;
+            }
+            let n = vertices.len();
+            let count = if *closed { n } else { n - 1 };
+            let mut pieces = Vec::new();
+            for k in 0..count {
+                let (p0, bulge) = vertices[k];
+                let p1 = vertices[(k + 1) % n].0;
+                if dist(p0, p1) < 1e-12 {
+                    continue;
+                }
+                match (bulge.abs() >= 1e-9).then(|| crate::geom::bulge_centre(p0, p1, bulge)).flatten() {
+                    Some(centre) => {
+                        let ang = |p: Point| (p[1] - centre[1]).atan2(p[0] - centre[0]).to_degrees().rem_euclid(360.0);
+                        let (start, end) = if bulge > 0.0 { (ang(p0), ang(p1)) } else { (ang(p1), ang(p0)) };
+                        pieces.push(Shape::Arc { centre, radius: dist(p0, centre), start, end });
+                    }
+                    None => pieces.push(Shape::Line { a: p0, b: p1 }),
+                }
+            }
+            if pieces.len() < 2 {
+                continue;
+            }
+            let layer = e.layer.clone();
+            let mut rest = pieces.into_iter();
+            drawing.entities[i].shape = rest.next().unwrap();
+            for shape in rest {
+                drawing.entities.push(crate::dxf::Entity { shape, layer: layer.clone(), style: Style::Solid });
+                added.push(drawing.entities.len() - 1);
+            }
+        }
+        view.entities.extend(added);
+    }
 }
 
 /// A straight edge of the solid: its ends and middle, mm.
@@ -330,7 +379,7 @@ mod tests {
         layers.insert("0".to_string(), Layer { linetype: "CONTINUOUS".into(), shown: true });
         let d = Drawing { units: Units::Millimetres, precision: 0.0, layers, entities: std::mem::take(&mut entities) };
         let layout = crate::views::find(&d, None);
-        let (sharp, corners) = sharpen(&d, &layout, &[]);
+        let (sharp, _, corners) = sharpen(&d, &layout, &[]);
         assert_eq!(corners.len(), 1);
         assert_eq!(corners[0].corner, [100.0, 50.0]);
         assert_eq!(corners[0].radius, 10.0);
@@ -357,7 +406,7 @@ mod tests {
         layers.insert("0".to_string(), Layer { linetype: "CONTINUOUS".into(), shown: true });
         let d = Drawing { units: Units::Millimetres, precision: 0.0, layers, entities };
         let layout = crate::views::find(&d, None);
-        let (sharp, corners) = sharpen(&d, &layout, &[]);
+        let (sharp, _, corners) = sharpen(&d, &layout, &[]);
         assert_eq!(corners.len(), 1);
         assert!(corners[0].chamfer);
         assert_eq!(corners[0].corner, [60.0, 20.0]);
@@ -366,6 +415,27 @@ mod tests {
         assert_eq!(sharp.entities[1].shape, Shape::Line { a: [60.0, 0.0], b: [60.0, 20.0] });
         assert_eq!(sharp.entities[3].shape, Shape::Line { a: [60.0, 20.0], b: [4.0, 20.0] });
         assert_eq!(sharp.entities[4].style, Style::Solid);
+    }
+
+    #[test]
+    fn an_outline_drawn_as_one_polyline_is_split_so_its_corners_are_found() {
+        // A closed polyline: a 60 x 20 block with a 3 mm chamfer and an R5 round (bulge tan(22.5)).
+        let b = (22.5f64).to_radians().tan();
+        let vertices = vec![([0.0, 0.0], 0.0), ([60.0, 0.0], 0.0), ([60.0, 17.0], 0.0), ([57.0, 20.0], 0.0), ([5.0, 20.0], b), ([0.0, 15.0], 0.0)];
+        let mut layers = HashMap::default();
+        layers.insert("0".to_string(), Layer { linetype: "CONTINUOUS".into(), shown: true });
+        let entities = vec![Entity { shape: Shape::Polyline { vertices, closed: true }, layer: "0".into(), style: Style::Solid }];
+        let d = Drawing { units: Units::Millimetres, precision: 0.0, layers, entities };
+        let layout = crate::views::find(&d, None);
+        let (sharp, sharp_layout, corners) = sharpen(&d, &layout, &[]);
+        assert_eq!(sharp.entities.len(), 6);
+        assert_eq!(sharp_layout.views[0].entities.len(), 6);
+        assert_eq!(corners.len(), 2);
+        let chamfer = corners.iter().find(|c| c.chamfer).unwrap();
+        assert_eq!(chamfer.corner, [60.0, 20.0]);
+        let round = corners.iter().find(|c| !c.chamfer).unwrap();
+        assert!((round.radius - 5.0).abs() < 1e-6);
+        assert!((round.corner[0] - 0.0).abs() < 1e-6 && (round.corner[1] - 20.0).abs() < 1e-6);
     }
 
     #[test]

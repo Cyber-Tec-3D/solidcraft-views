@@ -185,10 +185,10 @@ impl Guest for Importer {
         // Kept only when it builds and comes out the same size as with the corners drawn round
         // (a fillet that takes the wrong edge, or none, changes it).
         if built.solid && problem.is_none() && cut_problem.is_none() {
-            let (sharp, corners) = fillets::sharpen(&drawing, &layout, &found.cuts);
+            let (sharp, sharp_layout, corners) = fillets::sharpen(&drawing, &layout, &found.cuts);
             if !corners.is_empty() {
                 let expected = layout.part_size().map(|v| v.map(|v| v * scale));
-                let mut trial = design::build(stem, &sharp, &layout, scale, true, &found.cuts);
+                let mut trial = design::build(stem, &sharp, &sharp_layout, scale, true, &found.cuts);
                 if trial.cuts == built.cuts && check(&trial.design, expected).is_ok() {
                     if let Ok(listing) = list_edges(&trial.design) {
                         let edges = fillets::edges(&listing);
