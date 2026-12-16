@@ -260,12 +260,23 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
         let slack = 3.0 * drawing.precision * scale;
         let mut why = "it measures to a point no sketch has, such as the middle of an edge";
         let mut done = false;
+        // First on the sketch of the view both its ends are on; then, for an across or up
+        // dimension one end of which is off to the side of a view (its extension line drawn out
+        // past the outline, from a centre line or an edge), on that view.
+        'passes: for pass in [false, true] {
         for step in steps.iter_mut().filter(|st| st.cut_only.is_none()) {
-            // Only on the sketch of the view it is drawn on.
-            if !step.placement.holds(*from) || !step.placement.holds(*to) {
-                continue;
-            }
-            let (a, b) = (step.placement.place(*from), step.placement.place(*to));
+            let (from, to) = if !pass {
+                if !step.placement.holds(*from) || !step.placement.holds(*to) {
+                    continue;
+                }
+                (*from, *to)
+            } else {
+                match step.placement.beside(*kind, *angle, *from, *to) {
+                    Some(ends) => ends,
+                    None => continue,
+                }
+            };
+            let (a, b) = (step.placement.place(from), step.placement.place(to));
             let param = format!("d{}", next_param + 1);
             let before = step.sketch.dimensions.len();
             let result = step.sketch.dimension(*kind, a, b, *angle, value, &param, slack);
@@ -287,16 +298,17 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
                         sizes.push((shown[ax], value, param, step.role, [a.min(b), a.max(b)]));
                     }
                     done = true;
-                    break;
+                    break 'passes;
                 }
                 Ok(None) => {
                     next_param += 1;
                     done = true;
-                    break;
+                    break 'passes;
                 }
                 Err(Some(reason)) => why = reason,
                 Err(None) => {}
             }
+        }
         }
         if done { placed.push(i) } else { unplaced.push((i, why)) }
     }
@@ -629,6 +641,38 @@ impl Placement {
         let [lo, hi] = self.extent;
         let room = (hi[0] - lo[0]).max(hi[1] - lo[1]) * 1e-3 + 1e-6;
         p[0] >= lo[0] - room && p[0] <= hi[0] + room && p[1] >= lo[1] - room && p[1] <= hi[1] + room
+    }
+
+    /// The ends of an across or up dimension moved onto this view, where one end is on it and
+    /// the other is off to its side: level with the view, but out past it across the dimension
+    /// (an extension line from a centre line or an edge, drawn out to where the dimension is).
+    /// Such a dimension only fixes a difference along its own axis, so the end is moved across
+    /// onto the view's box. None when it is not such a dimension, or both ends are on the view.
+    fn beside(&self, kind: DimensionKind, angle: f64, from: Point, to: Point) -> Option<(Point, Point)> {
+        if kind != DimensionKind::Linear {
+            return None;
+        }
+        let turn = angle.rem_euclid(180.0);
+        let ax = if turn < 1e-6 || turn > 180.0 - 1e-6 {
+            0
+        } else if (turn - 90.0).abs() < 1e-6 {
+            1
+        } else {
+            return None;
+        };
+        let [lo, hi] = self.extent;
+        let room = (hi[0] - lo[0]).max(hi[1] - lo[1]) * 1e-3 + 1e-6;
+        let level = |p: Point| p[ax] >= lo[ax] - room && p[ax] <= hi[ax] + room;
+        let (in_from, in_to) = (self.holds(from), self.holds(to));
+        if in_from == in_to || !level(from) || !level(to) {
+            return None;
+        }
+        let across = 1 - ax;
+        let onto = |mut p: Point| {
+            p[across] = p[across].clamp(lo[across], hi[across]);
+            p
+        };
+        Some((onto(from), onto(to)))
     }
 
     /// Whether the placement mirrors the drawing, which turns arcs the other way.
@@ -1395,6 +1439,31 @@ mod tests {
         let top = b.design["features"].as_array().unwrap().iter().find(|f| f["name"] == "Top view").unwrap();
         let c = top["sketch"]["constraints"].as_array().unwrap().iter().find(|c| c["param"] == name).unwrap();
         assert_eq!((c["type"].as_str(), c["value"].as_f64()), (Some("distance_x"), Some(100.0)));
+    }
+
+    #[test]
+    fn a_dimension_from_an_extension_line_drawn_out_past_the_view_lands() {
+        // The plate's 60 deep, on the top view, with one end out to the left of the view: where a
+        // scan's extension line, drawn out from an edge or a centre line, ends.
+        let path = format!("{}/tests/drawings/plate-with-holes.dxf", env!("CARGO_MANIFEST_DIR"));
+        let mut d = dxf::read(&std::fs::read(path).unwrap()).unwrap();
+        let l = views::find(&d, None);
+        let top = l.views.iter().find(|v| v.role == Role::Top).unwrap();
+        let left = top.extent[0][0];
+        let mut moved = 0;
+        for e in d.entities.iter_mut() {
+            if let Shape::Dimension { value: Some(v), angle, to: Some(to), .. } = &mut e.shape {
+                if (*v - 60.0).abs() < 1e-6 && (angle.rem_euclid(180.0) - 90.0).abs() < 1e-6 {
+                    to[0] = left - 15.0;
+                    moved += 1;
+                }
+            }
+        }
+        assert_eq!(moved, 1);
+        let cuts = crate::features::find(&d, &l).cuts;
+        let b = build("plate-with-holes", &d, &l, 1.0, true, &cuts);
+        assert!(b.unplaced.is_empty(), "{:?}", b.unplaced);
+        assert!(dimensions(&b).contains(&("Top view".into(), "distance_y".into(), 60.0)));
     }
 
     #[test]

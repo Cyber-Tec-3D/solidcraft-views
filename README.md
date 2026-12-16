@@ -135,7 +135,8 @@ dimension exploded into plain lines. Typed dimension texts are read as drafters 
 
 How it places dimensions: each goes on the sketch of the view it is drawn on, between the points
 it measures. An across or up dimension measured from the middle of an edge takes any point level
-with that spot. Where the drafter typed a value over the measurement, the typed value wins.
+with that spot. One whose end is off to the side of a view, where an extension line from an edge
+or a centre line is drawn out past the outline, goes on that view, level with that end. Where the drafter typed a value over the measurement, the typed value wins.
 Angular dimensions go between the two lines they measure. Linear dimensions at an angle,
 ordinate dimensions, and dimensions to a point no sketch has (such as a slot's round end) are not
 placed; the report lists any dimension it could not place, and why.
