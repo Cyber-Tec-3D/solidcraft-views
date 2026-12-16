@@ -9,6 +9,11 @@
         "volume_mm3": 15750
       }
     },
-    "tolerance": 0.001
+    "tolerance": 0.001,
+    "reply": {
+      "loss_report": {
+        "summary": "Made the part from its front, top and left views and placed 1 dimension (first-angle, from the layout)."
+      }
+    }
   }
 }

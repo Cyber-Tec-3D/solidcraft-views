@@ -271,7 +271,7 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
                 }
                 (*from, *to)
             } else {
-                match step.placement.beside(*kind, *angle, *from, *to) {
+                match step.placement.beside(*kind, *angle, *from, *to, slack) {
                     Some(ends) => ends,
                     None => continue,
                 }
@@ -647,8 +647,9 @@ impl Placement {
     /// the other is off to its side: level with the view, but out past it across the dimension
     /// (an extension line from a centre line or an edge, drawn out to where the dimension is).
     /// Such a dimension only fixes a difference along its own axis, so the end is moved across
-    /// onto the view's box. None when it is not such a dimension, or both ends are on the view.
-    fn beside(&self, kind: DimensionKind, angle: f64, from: Point, to: Point) -> Option<(Point, Point)> {
+    /// onto the view's box. Its end may be as far past the view along the dimension as a point
+    /// may be from what it measures (`slack`, a scan's). None when it is not such a dimension, or both ends are on the view.
+    fn beside(&self, kind: DimensionKind, angle: f64, from: Point, to: Point, slack: f64) -> Option<(Point, Point)> {
         if kind != DimensionKind::Linear {
             return None;
         }
@@ -662,7 +663,7 @@ impl Placement {
         };
         let [lo, hi] = self.extent;
         let room = (hi[0] - lo[0]).max(hi[1] - lo[1]) * 1e-3 + 1e-6;
-        let level = |p: Point| p[ax] >= lo[ax] - room && p[ax] <= hi[ax] + room;
+        let level = |p: Point| p[ax] >= lo[ax] - room - slack && p[ax] <= hi[ax] + room + slack;
         let (in_from, in_to) = (self.holds(from), self.holds(to));
         if in_from == in_to || !level(from) || !level(to) {
             return None;
