@@ -814,6 +814,8 @@ struct Sketch {
     dimensions: Vec<(Value, String, f64, Option<String>, &'static str)>,
     /// The curves each of the drawing's entities became, by entity index.
     of_entity: HashMap<usize, Vec<String>>,
+    /// Parameters with no constraint of their own, that dimensions' expressions use: name, value.
+    extra: Vec<(String, f64)>,
 }
 
 fn key(p: Point) -> (i64, i64) {
@@ -832,6 +834,7 @@ impl Sketch {
             counters: HashMap::default(),
             dimensions: Vec::new(),
             of_entity: HashMap::default(),
+            extra: Vec::new(),
         };
         s.points.push(json!({"fixed": true, "id": "origin", "pos": [0.0, 0.0]}));
         s.pos.push([0.0, 0.0]);
@@ -1170,14 +1173,32 @@ impl Sketch {
                 } else if (turn - 90.0).abs() < 1e-6 {
                     Some(1)
                 } else {
-                    return Err(Some("it measures at an angle, which is not placed yet"));
+                    // Turned to another angle: as an aligned one, checked below.
+                    None
                 };
                 // An across or up dimension only fixes a difference along its axis, so where it
                 // measures from the middle of an edge, any point level with that spot will do.
+                // Or, where no point is level with it, to the far side of an arc (a slot's round
+                // end): measured to the arc's centre, the radius taken off (`offsets`).
+                let mut offsets = [0.0, 0.0];
                 let (p, q) = match axis {
                     Some(ax) => {
-                        let Some(p) = self.find(a).or_else(|| self.level(a, ax, None, slack)) else { return Err(None) };
-                        let Some(q) = self.find(b).or_else(|| self.level(b, ax, Some(p), slack)) else { return Err(None) };
+                        let p = match self.find(a).or_else(|| self.level(a, ax, None, slack)) {
+                            Some(p) => p,
+                            None => {
+                                let Some((c, o)) = self.arc_side(a, ax, slack) else { return Err(Some("it measures to a point no sketch has, such as the middle of an edge")) };
+                                offsets[0] = o;
+                                c
+                            }
+                        };
+                        let q = match self.find(b).or_else(|| self.level(b, ax, Some(p), slack)) {
+                            Some(q) => q,
+                            None => {
+                                let Some((c, o)) = self.arc_side(b, ax, slack) else { return Err(Some("it measures to a point no sketch has, such as the middle of an edge")) };
+                                offsets[1] = o;
+                                c
+                            }
+                        };
                         (p, q)
                     }
                     None => match (self.find(a).or_else(|| self.near(a, slack)), self.find(b).or_else(|| self.near(b, slack))) {
@@ -1188,15 +1209,39 @@ impl Sketch {
                 if p == q {
                     return Err(None);
                 }
+                // A linear dimension turned to an angle other than across or up: placed when its
+                // two points lie along that angle (a slanted edge's length, as it usually is).
+                if kind == DimensionKind::Linear && axis.is_none() {
+                    let d = [self.pos[q][0] - self.pos[p][0], self.pos[q][1] - self.pos[p][1]];
+                    let along = d[1].atan2(d[0]).to_degrees().rem_euclid(180.0);
+                    let off = (along - turn).abs().min(180.0 - (along - turn).abs());
+                    if off > 0.5 {
+                        return Err(Some("it measures at an angle across its points, which is not placed yet"));
+                    }
+                }
                 match axis {
                     Some(ax) => {
                         // Measured left to right or bottom to top, so the value is positive.
-                        let (p, q) = if self.pos[p][ax] <= self.pos[q][ax] { (p, q) } else { (q, p) };
+                        let (p, q, offsets) = if self.pos[p][ax] + offsets[0] <= self.pos[q][ax] + offsets[1] { (p, q, offsets) } else { (q, p, [offsets[1], offsets[0]]) };
                         if (self.pos[q][ax] - self.pos[p][ax]).abs() < 1e-6 {
                             return Err(None);
                         }
+                        let constraint = json!({"p": p, "q": q, "type": if ax == 0 { "distance_x" } else { "distance_y" }});
+                        if offsets != [0.0, 0.0] {
+                            // To a round end: the parameter is the length as dimensioned, the
+                            // centres held that less the radii (`{param}_centres`).
+                            if self.dimensions.iter().any(|(c, _, _, _, _)| *c == constraint) {
+                                return Ok(None);
+                            }
+                            let less = offsets[1] - offsets[0];
+                            let centres = format!("{param}_centres");
+                            self.extra.push((param.to_string(), value));
+                            let expr = if less >= 0.0 { format!("{param} - {}", number(less)) } else { format!("{param} + {}", number(-less)) };
+                            self.dimensions.push((constraint, centres, value - less, Some(expr), "mm"));
+                            return Ok(None);
+                        }
                         sizes = Some((ax, self.pos[p][ax], self.pos[q][ax]));
-                        json!({"p": p, "q": q, "type": if ax == 0 { "distance_x" } else { "distance_y" }})
+                        constraint
                     }
                     None => json!({"p": p, "q": q, "type": "distance"}),
                 }
@@ -1221,6 +1266,19 @@ impl Sketch {
         }
         self.dimensions.push((constraint, param.to_string(), value, None, "mm"));
         Ok(sizes)
+    }
+
+    /// The arc (or circle) whose far side along axis `ax` is at `p`: its centre's point and the
+    /// offset from it to `p` along that axis (plus or minus the radius).
+    fn arc_side(&self, p: Point, ax: usize, slack: f64) -> Option<(usize, f64)> {
+        self.round
+            .iter()
+            .filter_map(|&(c, r, _)| {
+                let at = self.pos[c];
+                let o = p[ax] - at[ax];
+                ((o.abs() - r).abs() <= slack && (p[1 - ax] - at[1 - ax]).abs() <= slack.max(0.05 * r)).then_some((c, if o > 0.0 { r } else { -r }))
+            })
+            .min_by(|a, b| (p[ax] - self.pos[a.0][ax] - a.1).abs().total_cmp(&(p[ax] - self.pos[b.0][ax] - b.1).abs()))
     }
 
     /// Whether this sketch already has dimensions along axis `ax` at both of the levels `lo` and
@@ -1378,6 +1436,11 @@ impl Sketch {
             self.constraints.push(constraint);
             params.push(json!({"expr": expr.unwrap_or_else(|| number(value)), "model": true, "name": name, "unit": unit}));
         }
+        // Parameters a dimension's expression uses, not on a constraint of their own (a slot's
+        // length, its centres held that less the radii).
+        for (name, value) in std::mem::take(&mut self.extra) {
+            params.push(json!({"expr": number(value), "model": true, "name": name, "unit": "mm"}));
+        }
         let counters: serde_json::Map<String, Value> =
             self.counters.into_iter().map(|(k, v)| (k.to_string(), json!(v))).collect();
         json!({"constraints": self.constraints, "counters": counters, "curves": self.curves, "points": self.points})
@@ -1522,6 +1585,22 @@ mod tests {
         let top = b.design["features"].as_array().unwrap().iter().find(|f| f["name"] == "Top view").unwrap();
         let c = top["sketch"]["constraints"].as_array().unwrap().iter().find(|c| c["param"] == name).unwrap();
         assert_eq!((c["type"].as_str(), c["value"].as_f64()), (Some("distance_x"), Some(100.0)));
+    }
+
+    #[test]
+    fn a_slots_length_to_its_round_ends_and_a_turned_dimension_are_placed() {
+        // The spacer's slot, 20 over its R4 ends: its centres held 20 - 8 apart, by a parameter
+        // of its own that follows the length.
+        let b = built("real/spacer-r12.dxf");
+        assert!(b.unplaced.is_empty(), "{:?}", b.unplaced);
+        let params = b.design["params"].as_array().unwrap();
+        let centres = params.iter().find(|p| p["name"].as_str().unwrap().ends_with("_centres")).unwrap();
+        let length = centres["name"].as_str().unwrap().trim_end_matches("_centres");
+        assert_eq!(centres["expr"], format!("{length} - 8"));
+        assert!(params.iter().any(|p| p["name"] == length && p["expr"] == "20"));
+        // A linear dimension turned to 135 degrees along the plate's slanted edge.
+        let b = built("real/angled-plate.dxf");
+        assert!(b.unplaced.is_empty(), "{:?}", b.unplaced);
     }
 
     #[test]

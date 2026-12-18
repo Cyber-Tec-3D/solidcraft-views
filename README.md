@@ -148,9 +148,13 @@ How it places dimensions: each goes on the sketch of the view it is drawn on, be
 it measures. An across or up dimension measured from the middle of an edge takes any point level
 with that spot. One whose end is off to the side of a view, where an extension line from an edge
 or a centre line is drawn out past the outline, goes on that view, level with that end. Where the drafter typed a value over the measurement, the typed value wins.
-Angular dimensions go between the two lines they measure. Linear dimensions at an angle,
-ordinate dimensions, and dimensions to a point no sketch has (such as a slot's round end) are not
-placed; the report lists any dimension it could not place, and why.
+Angular dimensions go between the two lines they measure. A linear dimension turned to an angle
+other than across or up is placed as the distance between its points when they lie along that
+angle (a slanted edge's length). An across or up dimension to the far side of an arc, with no
+point there (a slot's length over its round ends), measures to the arc's centre: its parameter
+is the length as dimensioned, the centres held that less the radii (`dN_centres = dN - 8`).
+Ordinate dimensions, and a turned dimension across its points, are not placed; the report lists
+any dimension it could not place, and why.
 
 How it finds the views: entities that touch are one group, so a view's outline, hidden lines and
 centre lines hang together. The group around everything else is the border when it is on a
@@ -356,7 +360,7 @@ Details and pictorial views are not used; a front, top or side view drawn as a s
 8. Scans: PNG and JPEG drawings vectorised, straightened, sorted by line weight and read to the
    nearest half millimetre. **Done in 0.9.0.**
 
-Next, still for DXF: dimensions to a slot's round end, and linear dimensions at an angle. For PDF: angular
+Next, for PDF: angular
 dimensions, more pages, and text drawn as lines. Then the other inputs, each feeding the same
 views, features and dimensions:
 - **Scans of CAD drawings**: flatten the page, threshold it, thin the lines and fit lines and

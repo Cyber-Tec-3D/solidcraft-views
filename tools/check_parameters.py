@@ -77,6 +77,9 @@ CHANGES = [
     # the top view, and its sides stay either side of its centre. At 60 the boss, 34 above the
     # 16 plate, is wider all round, its Ø30 bore the same.
     ("scan-textbook-bracket", "d3", "60", 205623.57350119468 + math.pi * (30 ** 2 - 25 ** 2) * 34, [140, 80, 50]),
+    # A slot's length dimensioned to its round ends (d5, 20 over the R4 ends, 8 wide): its
+    # centres follow it, so at 30 the slot through the 20 tall spacer is 10 longer.
+    ("real-spacer-r12", "d5", "30", 27074.69 - 10 * 8 * 20, [50, 30, 20]),
     # A part photographed on the marker sheet: its thickness, given at import, is a parameter too.
     ("photo-plate", "thickness", "10", (9600 - (4 - math.pi) * 64 - 4 * math.pi * 25 - 800) * 10, [120, 80, 10]),
 ]

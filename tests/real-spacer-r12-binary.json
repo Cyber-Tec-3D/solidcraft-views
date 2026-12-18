@@ -8,6 +8,11 @@
       "total": {
         "volume_mm3": 27074.69
       }
+    },
+    "reply": {
+      "loss_report": {
+        "summary": "Made the part from its front, top and right views, cut 1 cutout and placed 6 dimensions (third-angle, from the layout)."
+      }
     }
   }
 }

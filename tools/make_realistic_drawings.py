@@ -841,6 +841,27 @@ def section_apart():
     return doc
 
 
+def angled_plate():
+    """A plate 60 x 40, 10 thick, one corner cut off at 45 degrees: its top view's outline runs
+    (0,0) (60,0) (60,20) (40,40) (0,40). The slanted edge's length (28.28) is dimensioned by a
+    linear dimension turned to 135 degrees, along the edge (a rotated DIMENSION, as CAD programs
+    make one from the edge's two corners); the width, depth and the right side's 20 are ordinary.
+    Third-angle, top, front and right views. Volume: (60 x 40 - 20 x 20 / 2) x 10 = 22000."""
+    doc, msp = setup(layers=[("DIM", "CONTINUOUS", 2)])
+    pts = [(0, 0), (60, 0), (60, 20), (40, 40), (0, 40)]
+    msp.add_lwpolyline(pts, close=True)
+    dim(msp, (30, -10), (0, 0), (60, 0))
+    dim(msp, (-10, 20), (0, 0), (0, 40), angle=90)
+    dim(msp, (70, 10), (60, 0), (60, 20), angle=90)
+    dim(msp, (58, 38), (60, 20), (40, 40), angle=135)
+    # Front view below (third-angle), right view to the right.
+    box_lines(msp, 0, -40, 60, -30)
+    line(msp, (40, -40), (40, -30))
+    box_lines(msp, 80, -40, 120, -30)
+    line(msp, (100, -40), (100, -30))
+    return doc
+
+
 def notched_boss():
     """A plate 60 x 40 x 15 with a slot 20 wide and 10 deep cut into its front edge (its floor 5
     above the underside, its end round), and in the slot's end a boss of 20 mm standing from the
@@ -928,6 +949,7 @@ DRAWINGS = {
     "sectioned-block": sectioned_block,
     "hatched-block": hatched_block,
     "section-apart": section_apart,
+    "angled-plate": angled_plate,
     "notched-boss": notched_boss,
     "open-slot-block": open_slot_block,
 }
