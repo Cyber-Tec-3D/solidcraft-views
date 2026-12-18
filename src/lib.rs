@@ -24,6 +24,7 @@ mod map {
     pub type HashMap<K, V> = std::collections::HashMap<K, V, BuildHasherDefault<DefaultHasher>>;
 }
 mod ocr;
+mod page;
 mod pdf;
 mod photo;
 mod report;

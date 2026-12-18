@@ -1,0 +1,15 @@
+{
+  "entry": "drawing",
+  "description": "The plate printed on A3 and photographed at an angle on a dark desk (tipped 22 degrees, turned 12, a 12 megapixel JPEG with light falling off to one side): the page is found, flattened to an A3 rectangle and read as a scan, the same part as the flat scan within 0.5%.",
+  "file": "drawings/scan/plate-at-angle.jpg",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 34793.628
+      }
+    },
+    "tolerance": 0.005,
+    "reply": {"loss_report": {"summary": "Made the part from its front and top views, cut 4 holes and placed 1 dimension (first-angle, assumed)."}}
+  }
+}

@@ -460,6 +460,13 @@ pub fn scan_items(reply: &mut Value, file: &str, info: &crate::scan::Read) {
         }
     };
     let halved = if info.halved { ", halved to read it" } else { "" };
+    if let Some(f) = &info.flattened {
+        let shape = match f.page {
+            Some(page) => format!("the shape of {} {page} page", if page.starts_with(['A', 'E', 'I', 'O', 'U']) { "an" } else { "a" }),
+            None => format!("{} wide to 1 high, worked out from the perspective", round(f.aspect)),
+        };
+        add("info", "Page flattened", format!("The page was photographed at an angle: its four corners were found against what it lies on and mapped to a rectangle, {shape}, before it was read."), "scan-flattened");
+    }
     if info.fills > 0 {
         add("info", "Shading set aside", format!("{} of solid ink (a shaded picture, a filled area) set aside: it is not lines.", if info.fills == 1 { "1 area".to_string() } else { format!("{} areas", info.fills) }), "scan-fills");
     }

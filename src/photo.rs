@@ -624,7 +624,7 @@ fn polygon_centroid(p: &[Point; 4]) -> Point {
 }
 
 /// The homography taking `src` to `dst` (four points each), as nine numbers, row by row.
-fn homography(src: &[Point; 4], dst: &[Point; 4]) -> Option<[f64; 9]> {
+pub(crate) fn homography(src: &[Point; 4], dst: &[Point; 4]) -> Option<[f64; 9]> {
     let mut a = [[0f64; 9]; 8];
     for i in 0..4 {
         let ([x, y], [u, v]) = (src[i], dst[i]);
@@ -651,7 +651,7 @@ fn homography(src: &[Point; 4], dst: &[Point; 4]) -> Option<[f64; 9]> {
     Some([hv[0], hv[1], hv[2], hv[3], hv[4], hv[5], hv[6], hv[7], 1.0])
 }
 
-fn apply(hm: &[f64; 9], p: Point) -> Point {
+pub(crate) fn apply(hm: &[f64; 9], p: Point) -> Point {
     let wz = hm[6] * p[0] + hm[7] * p[1] + hm[8];
     [(hm[0] * p[0] + hm[1] * p[1] + hm[2]) / wz, (hm[3] * p[0] + hm[4] * p[1] + hm[5]) / wz]
 }
@@ -751,7 +751,7 @@ fn pose(col: &dyn Fn(usize) -> [f64; 3], c: Point, f: f64, from: Focal) -> Camer
     Camera { f, r: [r1, r2, r3], t, c, centre, lean, from }
 }
 
-fn bilinear(grey: &[u8], w: usize, h: usize, u: f64, v: f64) -> f32 {
+pub(crate) fn bilinear(grey: &[u8], w: usize, h: usize, u: f64, v: f64) -> f32 {
     let (x, y) = (u - 0.5, v - 0.5);
     if x < 0.0 || y < 0.0 || x >= (w - 1) as f64 || y >= (h - 1) as f64 {
         return f32::NAN;
@@ -872,7 +872,7 @@ fn otsu(norm: &[f32]) -> f32 {
 
 /// Connected blobs of `true` (4-connected, or 8 when `eight`): each pixel's blob (0 for none,
 /// else 1 on) and each blob's size.
-fn components(img: &[bool], w: usize, h: usize, eight: bool) -> (Vec<u32>, Vec<usize>) {
+pub(crate) fn components(img: &[bool], w: usize, h: usize, eight: bool) -> (Vec<u32>, Vec<usize>) {
     let mut labels = vec![0u32; w * h];
     let mut sizes = Vec::new();
     let mut stack = Vec::new();
