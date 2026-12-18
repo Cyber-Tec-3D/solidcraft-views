@@ -1,0 +1,16 @@
+{
+  "entry": "drawing",
+  "description": "The plate scan opened as an image to sketch over: no part, the image alone at the part's size (its resolution from the file, 1:1 as given).",
+  "file": "drawings/scan/plate-with-holes.png",
+  "params": {
+    "mode": "image to sketch over",
+    "scale": "1:1"
+  },
+  "expect": {
+    "reply": {
+      "loss_report": {
+        "summary": "Opened the drawing as an image to sketch over, at 1:1: 420 x 296.9 mm at the part's size, on the XY plane. Sketch on it, or trace it with Canvas to Sketch."
+      }
+    }
+  }
+}
