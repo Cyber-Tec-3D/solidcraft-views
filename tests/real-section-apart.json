@@ -1,0 +1,15 @@
+{
+  "entry": "drawing",
+  "description": "A block 60 x 40 x 30 with a blind bore of 20 mm, 18 deep, drawn as its top view and a section A-A placed apart, lined up with nothing: the top view's cutting plane (a centre line, A at either end) runs across it through the bore. There is no front view or hidden line. The section is used as the front view (its plane holds X and the top view's line of sight, Z), its hatching (HATCH entities) is read, and the bore is cut 18 deep. Volume 60 x 40 x 30 - pi x 10^2 x 18 = 66345.133.",
+  "file": "drawings/real/section-apart.dxf",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 66345.133
+      }
+    },
+    "tolerance": 1e-06,
+    "reply": {"loss_report": {"summary": "Made the part from its front and top views and cut 1 hole (first-angle, assumed)."}}
+  }
+}

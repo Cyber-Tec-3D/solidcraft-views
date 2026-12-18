@@ -198,12 +198,21 @@ impl Report {
             item("degraded", "Units assumed", file.into(), "The drawing does not say its units, so they were read as millimetres. If it is drawn in other units, choose them in Units when you open it.".into(), "units-assumed");
         }
         let numbers = layout.numbers();
+        for (label, role, cut_on) in &layout.apart {
+            item(
+                "info",
+                "Section drawn apart",
+                format!("section {label}"),
+                format!("Used as the {} view: its cutting plane is drawn across the {} view, so it shows the part cut along that plane, as the {} view would see it.", role.name(), cut_on.name(), role.name()),
+                "section-apart",
+            );
+        }
         for (k, v) in layout.views.iter().enumerate().filter(|(_, v)| v.role == Role::Other) {
             let size = self.size(&[geom::width(v.extent), geom::height(v.extent)]);
             let why = if layout.roles_given {
                 "Not named in the import form's Views."
             } else {
-                "It does not line up with the front view. Sections drawn apart (A-A), details and pictorial views are not used yet. If it is a front, top or side view, name it in Views when you open the drawing."
+                "It does not line up with the front view. Details and pictorial views are not used yet, nor a section drawn apart unless it is labelled (A-A) and its cutting plane is marked across another view. If it is a front, top or side view, name it in Views when you open the drawing."
             };
             item("dropped", "Views not used", format!("view {} ({size})", numbers[k]), why.into(), "view-not-used");
         }
