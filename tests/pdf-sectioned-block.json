@@ -1,0 +1,14 @@
+{
+  "entry": "drawing",
+  "description": "The sectioned block printed to PDF: its hatching (lines) read, the section read and the bore cut 18 deep.",
+  "file": "drawings/pdf/sectioned-block.pdf",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 66345.133
+      }
+    },
+    "tolerance": 1e-06
+  }
+}

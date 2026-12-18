@@ -15,6 +15,8 @@ the lines, filled arrowheads and text they are drawn with, and text as text. Var
                             "SCALE 1:1"
   cover-plate.pdf           saved with compressed object streams (PDF 1.5)
   two-page-plate.pdf        the plate on page 2, after a cover sheet of notes in a frame (page 1)
+  sectioned-block.pdf       the sectioned block (a full section with its hatching as lines),
+                            printed for the scan of it on a busy sheet (make_test_scans.py)
 
 Run from the repository root:  python tools/make_test_pdfs.py   (needs: pip install ezdxf reportlab pikepdf)
 """
@@ -207,6 +209,7 @@ def main():
     print_pdf(d / "real" / "gasket-plate.dxf", OUT / "gasket-plate.pdf", notes=["SCALE 1:1"])
     print_pdf(d / "real" / "field-sketch.dxf", OUT / "field-sketch.pdf")
     print_pdf(d / "plate-with-holes.dxf", OUT / "two-page-plate.pdf", notes=["SCALE 1:1"], cover=True)
+    print_pdf(d / "real" / "sectioned-block.dxf", OUT / "sectioned-block.pdf", notes=["SCALE 1:1"])
     for f in sorted(OUT.glob("*.pdf")):
         print(f"wrote tests/drawings/pdf/{f.name}")
 

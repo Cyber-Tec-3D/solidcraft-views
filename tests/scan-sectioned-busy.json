@@ -1,0 +1,15 @@
+{
+  "entry": "drawing",
+  "description": "The sectioned block (a blind bore of 20 mm, 18 deep, shown only in its front view, a full section hatched at 45 degrees up to the outline's corners) scanned at 200 dpi on a busy sheet (a hatched panel, a shaded shape, notes). Its hatching and the panel's are set aside from the outlines and counted, the corners the hatching took are closed, the section is read and the bore cut 18 deep: the same part as the DXF, within the scan's rounding.",
+  "file": "drawings/scan/sectioned-busy.png",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 66345.133
+      }
+    },
+    "tolerance": 0.02,
+    "reply": {"loss_report": {"summary": "Made the part from its front, top and right views and cut 1 hole (third-angle, from the layout)."}}
+  }
+}

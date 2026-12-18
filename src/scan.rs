@@ -26,6 +26,8 @@ use crate::pdf;
 /// marks it as annotation.
 const THIN: &str = "SCAN THIN";
 const THIN_ANNOTATION: &str = "SCAN THIN ANNOTATION";
+/// Section hatching, set aside from the outlines (read as hatching where a view is a section).
+const HATCH_LAYER: &str = "SCAN HATCH";
 
 /// What the reader says about the scan, for the report.
 #[derive(Debug, Clone, PartialEq)]
@@ -54,6 +56,8 @@ pub struct Read {
     pub rounded: f64,
     /// A photo of the page taken at an angle, flattened first.
     pub flattened: Option<crate::page::Flattened>,
+    /// Lines of hatching set aside from the outlines.
+    pub hatching: usize,
 }
 
 pub fn is_image(bytes: &[u8]) -> bool {
@@ -220,6 +224,7 @@ pub fn read(bytes: &[u8], scale: Option<f64>, dpi: Option<f64>) -> Result<(Drawi
             }
         }
     }
+    let hatching = set_aside_hatching(&mut out, 1.5 * pt_per_px, 2.5 / pdf::MM_PER_PT);
     square_corners(&mut out, 4.0 * pt_per_px, false);
     square_up(&mut out, 1.5 * pt_per_px);
     join_straight(&mut out, 1.5 * pt_per_px);
@@ -289,7 +294,7 @@ pub fn read(bytes: &[u8], scale: Option<f64>, dpi: Option<f64>) -> Result<(Drawi
         layers.entry(e.layer.clone()).or_insert(Layer { linetype: "CONTINUOUS".into(), shown: true });
     }
     let precision = fuzz * pdf::MM_PER_PT * scale;
-    Ok((Drawing { units: Units::Millimetres, precision, layers, entities }, Read { width: w, height: h, dpi: dpi_value, dpi_from_file, screen_dpi, page, fills, tilt, scale, scale_source, numbers, halved, rounded: 0.0, flattened }))
+    Ok((Drawing { units: Units::Millimetres, precision, layers, entities }, Read { width: w, height: h, dpi: dpi_value, dpi_from_file, screen_dpi, page, fills, tilt, scale, scale_source, numbers, halved, rounded: 0.0, flattened, hatching }))
 }
 
 /// The step to round a scan's sizes to: the one asked for, but at least twice the scan's precision
@@ -2103,9 +2108,10 @@ pub(crate) fn straighten(entities: &mut [Entity]) -> f64 {
 /// left as text. `thin_only`: with two weights, only thin lines
 /// are dimension lines. Page points. Returns the dimensions and the numbers used.
 fn dimensions_from_numbers(entities: &[Entity], words: &[(String, Point, f64, f64)], thin_only: bool, tol: f64) -> (Vec<Entity>, Vec<usize>) {
+    // (Hatching is neither a dimension's line nor its extension.)
     let lines: Vec<(Point, Point, bool)> = entities
         .iter()
-        .filter(|e| e.style == Style::Solid)
+        .filter(|e| e.style == Style::Solid && e.layer != HATCH_LAYER)
         .filter_map(|e| match e.shape {
             Shape::Line { a, b } if dist(a, b) > 1e-9 => Some((a, b, e.layer != "0")),
             _ => None,
@@ -2114,7 +2120,7 @@ fn dimensions_from_numbers(entities: &[Entity], words: &[(String, Point, f64, f6
     // Lines that can end a dimension line: extension lines and centre lines, of any style.
     let crossers: Vec<(Point, Point)> = entities
         .iter()
-        .filter(|e| !thin_only || e.layer != "0")
+        .filter(|e| (!thin_only || e.layer != "0") && e.layer != HATCH_LAYER)
         .filter_map(|e| match e.shape {
             Shape::Line { a, b } if dist(a, b) > 1e-9 => Some((a, b)),
             _ => None,
@@ -2217,9 +2223,10 @@ fn dimensions_from_numbers(entities: &[Entity], words: &[(String, Point, f64, f6
         let Some((_, dir, a, b)) = best else { continue };
         // What a dimension can measure to: the part's corners and the centres of its circles and
         // arcs.
+        // (Hatching's ends too: they end on the outline's edges.)
         let marks: Vec<Point> = entities
             .iter()
-            .filter(|e| e.layer == "0")
+            .filter(|e| e.layer == "0" || e.layer == HATCH_LAYER)
             .flat_map(|e| match e.shape {
                 Shape::Line { a, b } => vec![a, b],
                 Shape::Circle { centre, .. } | Shape::Arc { centre, .. } => vec![centre],
@@ -2497,6 +2504,396 @@ fn leader_corner(lines: &[(Point, Point)], corners: &[Point], centre: Point, hal
         }
     }
     best.map(|b| b.1)
+}
+
+/// Section hatching (and hatched panels): families of six or more parallel slanted lines (20 to
+/// 70 degrees off level, within 3 degrees of each other) spaced evenly across their direction,
+/// as hatching is drawn. They are moved to a hatching layer: not part of any outline (the views
+/// are found without them), but read as hatching where a view is a section. Hatching drawn to
+/// an outline's corner can take the corner's ink, leaving the two edges stopping short: an
+/// outline line's free end within `reach` of a hatch line's end is carried on to meet another
+/// such line, where the two meet within `reach` of both ends. Returns how many lines it set
+/// aside. `tol`: how far apart ends that meet may be.
+pub(crate) fn set_aside_hatching(entities: &mut [Entity], tol: f64, reach: f64) -> usize {
+    // A hatch line is at least an arrowhead or so long (a side of a small hole drawn as a
+    // polygon is not); its shorter pieces, where it meets an outline, go with it after.
+    let least = 0.8 * reach;
+    let slanted: Vec<(usize, f64, Point, Point)> = entities
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| e.style == Style::Solid && !e.layer.contains("TEXT"))
+        .filter_map(|(i, e)| match e.shape {
+            Shape::Line { a, b } if dist(a, b) > 3.0 * tol => {
+                let angle = (b[1] - a[1]).atan2(b[0] - a[0]).to_degrees().rem_euclid(180.0);
+                (20.0..=70.0).contains(&angle.rem_euclid(90.0)).then_some((i, angle, a, b))
+            }
+            _ => None,
+        })
+        .collect();
+    // By direction: sorted, each line with those within 3 degrees.
+    let mut order: Vec<usize> = (0..slanted.len()).collect();
+    order.sort_by(|&x, &y| slanted[x].1.total_cmp(&slanted[y].1));
+    let mut hatch = vec![false; slanted.len()];
+    let mut start = 0;
+    for k in 0..order.len() {
+        while slanted[order[k]].1 - slanted[order[start]].1 > 3.0 {
+            start += 1;
+        }
+        let mut end = k;
+        while end + 1 < order.len() && slanted[order[end + 1]].1 - slanted[order[k]].1 <= 3.0 {
+            end += 1;
+        }
+        let family: Vec<usize> = order[start..=end].iter().copied().filter(|&f| dist(slanted[f].2, slanted[f].3) >= least).collect();
+        if family.len() < 6 || hatch[order[k]] || dist(slanted[order[k]].2, slanted[order[k]].3) < least {
+            continue;
+        }
+        // Evenly spaced: their offsets across the direction, the gaps between them mostly
+        // near the usual gap (a line broken in two has its pieces at one offset).
+        let t = slanted[order[k]].1.to_radians();
+        let n = [-t.sin(), t.cos()];
+        let mut offs: Vec<f64> = family.iter().map(|&f| slanted[f].2[0] * n[0] + slanted[f].2[1] * n[1]).collect();
+        offs.sort_by(f64::total_cmp);
+        // (Pieces of one line, traced a little apart, are nearer than a hatch's spacing: gaps
+        // under half the usual one are not between lines.)
+        let all: Vec<f64> = offs.windows(2).map(|w| w[1] - w[0]).filter(|g| *g > 2.0 * tol).collect();
+        if all.len() < 5 {
+            continue;
+        }
+        let mut sorted = all.clone();
+        sorted.sort_by(f64::total_cmp);
+        let rough = sorted[sorted.len() * 3 / 4];
+        let gaps: Vec<f64> = all.into_iter().filter(|g| *g > 0.5 * rough).collect();
+        if gaps.len() < 5 {
+            continue;
+        }
+        let mut sorted = gaps.clone();
+        sorted.sort_by(f64::total_cmp);
+        let usual = sorted[sorted.len() / 2];
+        let even = gaps.iter().filter(|g| **g >= 0.6 * usual && **g <= 1.6 * usual).count();
+        if even * 10 < gaps.len() * 7 {
+            continue;
+        }
+        // Hatching fills an area: its lines side by side, each beside the next (within twice the
+        // spacing, as a line may be missing) and reaching along to it (overlapping it, or within
+        // half the spacing of its end). Lines that only share a
+        // direction (leaders to a row of rounds, a pictorial view's edges) are not.
+        let u = [t.cos(), t.sin()];
+        let span = |f: usize| {
+            let (_, _, a, b) = slanted[f];
+            let (s0, s1) = (a[0] * u[0] + a[1] * u[1], b[0] * u[0] + b[1] * u[1]);
+            (s0.min(s1), s0.max(s1), a[0] * n[0] + a[1] * n[1])
+        };
+        let spans: Vec<(f64, f64, f64)> = family.iter().map(|&f| span(f)).collect();
+        let mut group: Vec<usize> = (0..family.len()).collect();
+        fn root(g: &mut [usize], mut i: usize) -> usize {
+            while g[i] != i {
+                g[i] = g[g[i]];
+                i = g[i];
+            }
+            i
+        }
+        let mut by_off: Vec<usize> = (0..family.len()).collect();
+        by_off.sort_by(|&x, &y| spans[x].2.total_cmp(&spans[y].2));
+        for x in 0..by_off.len() {
+            for y in x + 1..by_off.len() {
+                let (p, q) = (spans[by_off[x]], spans[by_off[y]]);
+                if q.2 - p.2 > 2.2 * usual {
+                    break;
+                }
+                let overlap = p.1.min(q.1) - p.0.max(q.0);
+                if overlap > -0.5 * usual {
+                    let (rx, ry) = (root(&mut group, by_off[x]), root(&mut group, by_off[y]));
+                    group[rx] = ry;
+                }
+            }
+        }
+        let mut sizes: HashMap<usize, usize> = HashMap::default();
+        for x in 0..family.len() {
+            let r = root(&mut group, x);
+            *sizes.entry(r).or_default() += 1;
+        }
+        for x in 0..family.len() {
+            let r = root(&mut group, x);
+            if sizes[&r] >= 6 {
+                hatch[family[x]] = true;
+            }
+        }
+    }
+    // Short pieces in line with a hatch line, touching it end to end.
+    let lines_of: Vec<(Point, Point)> = slanted.iter().zip(&hatch).filter(|(_, h)| **h).map(|((_, _, a, b), _)| (*a, *b)).collect();
+    for (k, &(_, _, a, b)) in slanted.iter().enumerate() {
+        if hatch[k] || dist(a, b) >= least {
+            continue;
+        }
+        let in_line = |p: Point, q: Point| {
+            let l = dist(p, q).max(1e-9);
+            let off = |x: Point| ((x[0] - p[0]) * (q[1] - p[1]) - (x[1] - p[1]) * (q[0] - p[0])).abs() / l;
+            off(a) <= tol && off(b) <= tol && [p, q].iter().any(|e| dist(*e, a) <= tol || dist(*e, b) <= tol)
+        };
+        if lines_of.iter().any(|&(p, q)| in_line(p, q)) {
+            hatch[k] = true;
+        }
+    }
+    let hatch_ends: Vec<Point> = slanted.iter().zip(&hatch).filter(|(_, h)| **h).flat_map(|((_, _, a, b), _)| [*a, *b]).collect();
+    let mut count = 0usize;
+    for ((i, ..), h) in slanted.iter().zip(&hatch) {
+        if *h {
+            entities[*i].layer = HATCH_LAYER.into();
+            count += 1;
+        }
+    }
+    if count == 0 {
+        return 0;
+    }
+    let by_hatch = |p: Point| hatch_ends.iter().any(|h| dist(*h, p) <= reach);
+    // A hatch line's hook where it met an outline (the stroke bending into it as it was thinned):
+    // a scrap of outline-layer line at a hatch line's end, three ends' tolerance long, or
+    // slanted and shorter than a hatch line, is hatching too.
+    for e in entities.iter_mut() {
+        if let Shape::Line { a, b } = e.shape {
+            let slant = (b[1] - a[1]).atan2(b[0] - a[0]).to_degrees().rem_euclid(90.0);
+            let square = slant < 5.0 || slant > 85.0;
+            let hook = dist(a, b) <= 3.0 * tol || (!square && dist(a, b) <= least);
+            if e.layer == "0" && e.style == Style::Solid && hook && (by_hatch(a) || by_hatch(b)) {
+                e.layer = HATCH_LAYER.into();
+                count += 1;
+            }
+        }
+    }
+    // An outline edge the hatching met is broken where each hatch line met it (and bent a little
+    // there, by its ink): pieces in line (within two ends' tolerance), end to end, by the
+    // hatching, where no other outline line meets, are joined again.
+    loop {
+        let pieces: Vec<(usize, Point, Point)> = entities
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| e.layer == "0" && e.style == Style::Solid)
+            .filter_map(|(i, e)| match e.shape {
+                Shape::Line { a, b } if dist(a, b) > 1e-9 => Some((i, a, b)),
+                _ => None,
+            })
+            .collect();
+        let cell = tol.max(1e-9) * 2.0;
+        let key = |p: Point| ((p[0] / cell).floor() as i64, (p[1] / cell).floor() as i64);
+        let mut grid: HashMap<(i64, i64), Vec<usize>> = HashMap::default();
+        for (n, &(_, a, b)) in pieces.iter().enumerate() {
+            grid.entry(key(a)).or_default().push(n);
+            grid.entry(key(b)).or_default().push(n);
+        }
+        let at = |p: Point| -> Vec<usize> {
+            let (x, y) = key(p);
+            let mut v: Vec<usize> = Vec::new();
+            for dx in -1..=1 {
+                for dy in -1..=1 {
+                    for &n in grid.get(&(x + dx, y + dy)).into_iter().flatten() {
+                        let (_, a, b) = pieces[n];
+                        if (dist(a, p) <= tol || dist(b, p) <= tol) && !v.contains(&n) {
+                            v.push(n);
+                        }
+                    }
+                }
+            }
+            v
+        };
+        let mut joined = None;
+        for (n, &(_, a, b)) in pieces.iter().enumerate() {
+            for (end, far) in [(b, a), (a, b)] {
+                if !hatch_ends.iter().any(|h| dist(*h, end) <= 3.0 * reach) {
+                    continue;
+                }
+                let meet = at(end);
+                if meet.len() != 2 {
+                    continue;
+                }
+                let m = if meet[0] == n { meet[1] } else { meet[0] };
+                let (_, c, d) = pieces[m];
+                let other = if dist(c, end) <= tol { d } else { c };
+                // In line: the far ends' line passes the joint within tolerance.
+                let l = dist(far, other).max(1e-9);
+                let off = ((end[0] - far[0]) * (other[1] - far[1]) - (end[1] - far[1]) * (other[0] - far[0])).abs() / l;
+                if off <= 2.0 * tol && l > dist(far, end) && l > dist(other, end) {
+                    joined = Some((pieces[n].0, pieces[m].0, far, other));
+                    break;
+                }
+            }
+            if joined.is_some() {
+                break;
+            }
+        }
+        let Some((i, j, a, b)) = joined else { break };
+        entities[i].shape = Shape::Line { a, b };
+        entities[j].layer = HATCH_LAYER.into();
+        entities[j].shape = Shape::Line { a: b, b };
+    }
+    // Outline corners the hatching took: free ends by a hatch line's end, carried on to meet.
+    let outline: Vec<usize> = (0..entities.len()).filter(|&i| entities[i].layer == "0" && entities[i].style == Style::Solid && matches!(entities[i].shape, Shape::Line { .. })).collect();
+    let ends = |i: usize| match entities[i].shape {
+        Shape::Line { a, b } => [a, b],
+        _ => unreachable!(),
+    };
+    let all_ends: Vec<Point> = outline.iter().flat_map(|&i| ends(i)).collect();
+    let free = |p: Point| all_ends.iter().filter(|q| dist(**q, p) <= tol).count() == 1;
+    let mut loose: Vec<(usize, usize)> = Vec::new(); // (entity, which end)
+    for &i in &outline {
+        for (k, p) in ends(i).into_iter().enumerate() {
+            if free(p) && hatch_ends.iter().any(|h| dist(*h, p) <= reach) {
+                loose.push((i, k));
+            }
+        }
+    }
+    let mut moved: Vec<(usize, usize, Point)> = Vec::new();
+    let mut taken = vec![false; loose.len()];
+    for x in 0..loose.len() {
+        for y in x + 1..loose.len() {
+            if taken[x] || taken[y] || loose[x].0 == loose[y].0 {
+                continue;
+            }
+            let (ex, ey) = (ends(loose[x].0), ends(loose[y].0));
+            let (p, po) = (ex[loose[x].1], ex[1 - loose[x].1]);
+            let (q, qo) = (ey[loose[y].1], ey[1 - loose[y].1]);
+            let (u, v) = ([p[0] - po[0], p[1] - po[1]], [q[0] - qo[0], q[1] - qo[1]]);
+            let den = u[0] * v[1] - u[1] * v[0];
+            if den.abs() < 0.2 * (u[0].hypot(u[1]) * v[0].hypot(v[1])) {
+                continue; // near parallel
+            }
+            let s = ((qo[0] - po[0]) * v[1] - (qo[1] - po[1]) * v[0]) / den;
+            let r = ((qo[0] - po[0]) * u[1] - (qo[1] - po[1]) * u[0]) / den;
+            let meet = [po[0] + u[0] * s, po[1] + u[1] * s];
+            // Carried on (not cut back), and not far.
+            if s >= 1.0 - 1e-9 && r >= 1.0 - 1e-9 && dist(meet, p) <= reach && dist(meet, q) <= reach {
+                taken[x] = true;
+                taken[y] = true;
+                moved.push((loose[x].0, loose[x].1, meet));
+                moved.push((loose[y].0, loose[y].1, meet));
+            }
+        }
+    }
+    for (i, k, meet) in moved {
+        if let Shape::Line { a, b } = &mut entities[i].shape {
+            if k == 0 {
+                *a = meet;
+            } else {
+                *b = meet;
+            }
+        }
+    }
+    // A corner the hatching cut into steps: two outline lines joined through one or two short
+    // pieces by a hatch line's end. The lines are carried on to meet, where that is within
+    // `reach` of both, and the pieces set aside.
+    loop {
+        let outline: Vec<(usize, Point, Point)> = entities
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| e.layer == "0" && e.style == Style::Solid)
+            .filter_map(|(i, e)| match e.shape {
+                Shape::Line { a, b } if dist(a, b) > 1e-9 => Some((i, a, b)),
+                _ => None,
+            })
+            .collect();
+        let short = |n: usize| dist(outline[n].1, outline[n].2) < least;
+        let touching = |p: Point, not: &[usize]| -> Vec<(usize, Point)> {
+            outline
+                .iter()
+                .enumerate()
+                .filter(|(n, _)| !not.contains(n))
+                .filter_map(|(n, &(_, a, b))| if dist(a, p) <= tol { Some((n, b)) } else if dist(b, p) <= tol { Some((n, a)) } else { None })
+                .collect()
+        };
+        let mut fix: Option<(usize, usize, usize, usize, Point, Vec<usize>)> = None;
+        'search: for (n, &(_, a, b)) in outline.iter().enumerate() {
+            if short(n) {
+                continue;
+            }
+            for (k, p, far) in [(0usize, a, b), (1, b, a)] {
+                // (Where hatching is: the last, short hatch line in a corner is not found as
+                // one, so the corner's hatch end may be missing; one a little further shows the
+                // hatching is there.)
+                let hatched = hatch_ends.iter().any(|h| dist(*h, p) <= 3.0 * reach);
+                // Through one or two short pieces to another long line's end.
+                let mut paths: Vec<(Vec<usize>, Point)> = touching(p, &[n]).into_iter().filter(|(m, _)| short(*m)).map(|(m, e)| (vec![m], e)).collect();
+                let mut more = Vec::new();
+                for (path, e) in &paths {
+                    for (m, e2) in touching(*e, &[n, path[0]]) {
+                        if short(m) {
+                            more.push((vec![path[0], m], e2));
+                        }
+                    }
+                }
+                paths.extend(more);
+                for (path, e) in paths {
+                    for (m, other_far) in touching(e, &[n, path[0], *path.last().unwrap()]) {
+                        if short(m) {
+                            continue;
+                        }
+                        let q = e;
+                        // The two already meet (the corner closed another way): the steps are
+                        // left over, a hatch line's hook or not (the last, short hatch line in a
+                        // corner is not found as one).
+                        let (_, ma, mb) = outline[m];
+                        if [a, b].iter().any(|x| [ma, mb].iter().any(|y| dist(*x, *y) <= 2.0 * tol)) {
+                            fix = Some((outline[n].0, 2, outline[m].0, 2, p, path.iter().map(|&x| outline[x].0).collect()));
+                            break 'search;
+                        }
+                        if !hatched {
+                            continue;
+                        }
+                        let (u, v) = ([p[0] - far[0], p[1] - far[1]], [q[0] - other_far[0], q[1] - other_far[1]]);
+                        let den = u[0] * v[1] - u[1] * v[0];
+                        if den.abs() < 0.2 * (u[0].hypot(u[1]) * v[0].hypot(v[1])) {
+                            continue;
+                        }
+                        let t = ((other_far[0] - far[0]) * v[1] - (other_far[1] - far[1]) * v[0]) / den;
+                        let meet = [far[0] + u[0] * t, far[1] + u[1] * t];
+                        if dist(meet, p) <= reach && dist(meet, q) <= reach {
+                            let (_, ma, _) = outline[m];
+                            let mk = if dist(ma, q) <= tol { 0 } else { 1 };
+                            fix = Some((outline[n].0, k, outline[m].0, mk, meet, path.iter().map(|&x| outline[x].0).collect()));
+                            break 'search;
+                        }
+                    }
+                }
+            }
+        }
+        let Some((i, ki, j, kj, meet, scraps)) = fix else { break };
+        for (e, k) in [(i, ki), (j, kj)] {
+            if let Shape::Line { a, b } = &mut entities[e].shape {
+                if k == 2 {
+                    continue;
+                }
+                if k == 0 {
+                    *a = meet;
+                } else {
+                    *b = meet;
+                }
+            }
+        }
+        for x in scraps {
+            entities[x].layer = HATCH_LAYER.into();
+            count += 1;
+        }
+    }
+    // What is left of steps beside a corner closed: short outline pieces near the hatching that
+    // reach no long outline line's end, hanging only from each other or from a line's side.
+    let outline: Vec<(usize, Point, Point)> = entities
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| e.layer == "0" && e.style == Style::Solid)
+        .filter_map(|(i, e)| match e.shape {
+            Shape::Line { a, b } if dist(a, b) > 1e-9 => Some((i, a, b)),
+            _ => None,
+        })
+        .collect();
+    let long_ends: Vec<Point> = outline.iter().filter(|(_, a, b)| dist(*a, *b) >= least).flat_map(|&(_, a, b)| [a, b]).collect();
+    for &(i, a, b) in &outline {
+        if dist(a, b) >= least || !hatch_ends.iter().any(|h| dist(*h, a) <= 3.0 * reach) {
+            continue;
+        }
+        if !long_ends.iter().any(|p| dist(*p, a) <= tol || dist(*p, b) <= tol) {
+            entities[i].layer = HATCH_LAYER.into();
+            count += 1;
+        }
+    }
+    count
 }
 
 /// A short thin piece of an outline: where a hatch line or a dimension's arrowhead meets an edge,
@@ -4268,6 +4665,32 @@ mod tests {
         let Shape::Dimension { kind, from: Some(from), to: Some(to), .. } = &dims[0].shape else { panic!() };
         assert_eq!(*kind, crate::dxf::DimensionKind::Radius);
         assert!(dist(*from, [0.0, 0.0]) < 1e-9 && from == to);
+    }
+
+    #[test]
+    fn hatching_is_set_aside_and_leaders_at_its_angle_are_not() {
+        let line = |a: Point, b: Point| Entity { shape: Shape::Line { a, b }, layer: "0".into(), style: Style::Solid };
+        // A 100 x 60 outline, hatched at 45 degrees 8 apart, and three leaders at 45 degrees
+        // well apart outside it (to a row of rounds).
+        let mut es = vec![line([0.0, 0.0], [100.0, 0.0]), line([100.0, 0.0], [100.0, 60.0]), line([100.0, 60.0], [0.0, 60.0]), line([0.0, 60.0], [0.0, 0.0])];
+        let mut k = 8.0;
+        while k < 150.0 {
+            // The line x - y = 100 - k (offsets 8 apart across it), clipped to the rectangle.
+            let c = 100.0 - k;
+            let (x0, y0) = if c >= 0.0 { (c, 0.0) } else { (0.0, -c) };
+            let (x1, y1) = if c + 60.0 <= 100.0 { (c + 60.0, 60.0) } else { (100.0, 100.0 - c) };
+            es.push(line([x0, y0], [x1, y1]));
+            k += 8.0 * std::f64::consts::SQRT_2;
+        }
+        let hatch = es.len() - 4;
+        for x in [150.0, 230.0, 330.0] {
+            es.push(line([x, 100.0], [x + 15.0, 115.0]));
+        }
+        let n = set_aside_hatching(&mut es, 0.5, 7.0);
+        assert_eq!(n, hatch);
+        assert!(es[..4].iter().all(|e| e.layer == "0"));
+        assert!(es[4..4 + hatch].iter().all(|e| e.layer == HATCH_LAYER));
+        assert!(es[4 + hatch..].iter().all(|e| e.layer == "0"));
     }
 
     #[test]

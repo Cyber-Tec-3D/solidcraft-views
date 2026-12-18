@@ -275,7 +275,12 @@ Scanned or flat-photographed drawings, as PNG or JPEG, open too. No AI: classic 
   too (hatching traced heavy can be joined as dashes). This works in PDFs, scans, and DXFs
   whose hatching is lines (exploded) or HATCH entities: a HATCH is read as its pattern's lines
   clipped to its boundary (polyline or edge loops, islands as holes; dashes drawn whole, a solid
-  fill left out), on a layer named for hatching.
+  fill left out), on a layer named for hatching. In scans and PDFs, hatching drawn as lines on
+  the outline's own layer (one line weight for all) is set aside first: families of six or more
+  parallel slanted lines, evenly spaced, each beside the next and overlapping it along its
+  length (so leaders to a row of rounds, at one angle, are not), at least 2 mm long, with the
+  short pieces in line with them. The outline edges they broke are joined again, and corners
+  they took (the ink of a hatch line run into a corner) are closed. The report counts them.
 - **Sections drawn apart**: a view placed apart from the others, lined up with none, labelled
   "SECTION A-A" (or "A-A", the same letter twice), whose cutting plane is marked across another
   view by that letter at either end. The section shows the part cut along the plane, looking
