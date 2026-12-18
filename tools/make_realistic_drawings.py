@@ -781,6 +781,36 @@ def sectioned_block():
     return doc
 
 
+def hatched_block():
+    """The sectioned block (60 x 40 x 30, a blind bore of 20 mm, 18 deep, from the top) with its
+    cut faces hatched as CAD programs save them: HATCH entities (ANSI31, 45 degree lines 3.175
+    apart), not lines, on a layer called SECTION. One hatch's boundary is a polyline, the
+    other's is made of line edges, the two ways a HATCH can give it. Third-angle, the front view
+    a full section through the bore, no hidden lines: the bore's depth shows only in the section.
+    Volume: 60 x 40 x 30 - pi x 10^2 x 18."""
+    doc, msp = setup()
+    doc.layers.add("SECTION")
+    box_lines(msp, 0, 0, 60, 30)
+    line(msp, (20, 30), (20, 12))
+    line(msp, (40, 30), (40, 12))
+    line(msp, (20, 12), (40, 12))
+    # The cut face left of the bore: a boundary of line edges.
+    left = msp.add_hatch(dxfattribs={"layer": "SECTION"})
+    left.set_pattern_fill("ANSI31", scale=1.0)
+    edges = left.paths.add_edge_path()
+    for a, b in [((0, 0), (20, 0)), ((20, 0), (20, 30)), ((20, 30), (0, 30)), ((0, 30), (0, 0))]:
+        edges.add_line(a, b)
+    # The rest, under and right of the bore: a polyline boundary.
+    rest = msp.add_hatch(dxfattribs={"layer": "SECTION"})
+    rest.set_pattern_fill("ANSI31", scale=1.0)
+    rest.paths.add_polyline_path([(20, 0), (60, 0), (60, 30), (40, 30), (40, 12), (20, 12)], is_closed=True)
+    # Top view: the bore's circle. Right view: plain.
+    box_lines(msp, 0, 40, 60, 80)
+    msp.add_circle((30, 60), 10)
+    box_lines(msp, 80, 0, 120, 30)
+    return doc
+
+
 def notched_boss():
     """A plate 60 x 40 x 15 with a slot 20 wide and 10 deep cut into its front edge (its floor 5
     above the underside, its end round), and in the slot's end a boss of 20 mm standing from the
@@ -866,6 +896,7 @@ DRAWINGS = {
     "link": link,
     "lug": lug,
     "sectioned-block": sectioned_block,
+    "hatched-block": hatched_block,
     "notched-boss": notched_boss,
     "open-slot-block": open_slot_block,
 }
