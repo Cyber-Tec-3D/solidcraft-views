@@ -2114,7 +2114,8 @@ fn dimensions_from_numbers(entities: &[Entity], words: &[(String, Point, f64, f6
     let mut out = Vec::new();
     let mut used = Vec::new();
     for (k, (text, centre, angle, height)) in words.iter().enumerate() {
-        if text.chars().any(|c| matches!(c, 'R' | 'Ø' | '°' | 'M')) {
+        // (A diameter can be one too, across a cylinder's side view.)
+        if text.chars().any(|c| matches!(c, 'R' | '°' | 'M')) {
             continue;
         }
         let t = angle.to_radians();

@@ -12,7 +12,7 @@
     "tolerance": 0.001,
     "reply": {
       "loss_report": {
-        "summary": "Made the part from its front, top and right views, cut 3 holes, made 1 boss round and placed 7 dimensions (third-angle, from the projection symbol).",
+        "summary": "Made the part from its front, top and right views, cut 3 holes, made 1 boss round and placed 8 dimensions (third-angle, from the projection symbol).",
         "details": {
           "dimensions": [
             {
@@ -23,6 +23,11 @@
             {
               "kind": "linear",
               "text": "80",
+              "value": null
+            },
+            {
+              "kind": "linear",
+              "text": "Ø50",
               "value": null
             },
             {
