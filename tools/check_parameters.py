@@ -70,6 +70,9 @@ CHANGES = [
     ("real/boss-plate", "d2", "10", 100 * 60 * 10 + math.pi * 225 * 18 - math.pi * 36 * 28, [100, 60, 28]),
     ("real/boss-plate", "d6", "40", 100 * 60 * 8 + math.pi * 400 * 20 - math.pi * 36 * 28, [100, 60, 28]),
     ("real/boss-plate", "d3", "40", 100 * 60 * 8 + math.pi * 225 * 32 - math.pi * 36 * 40, [100, 60, 40]),
+    # A scan's diameter, read from its number by its leader: the gasket's four Ø10 holes (d3, held
+    # equal) go to 12, from the scan's volume (its test case's).
+    ("scan-gasket-plate", "d3", "12", 50615.35294303068 - 4 * math.pi * (36 - 25) * 6, [120, 80, 6]),
     # A part photographed on the marker sheet: its thickness, given at import, is a parameter too.
     ("photo-plate", "thickness", "10", (9600 - (4 - math.pi) * 64 - 4 * math.pi * 25 - 800) * 10, [120, 80, 10]),
 ]

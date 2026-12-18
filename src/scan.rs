@@ -249,8 +249,11 @@ pub fn read(bytes: &[u8], scale: Option<f64>, dpi: Option<f64>) -> Result<(Drawi
 
     // The straight dimensions, from their numbers; the other numbers (diameters, radii, angles)
     // as text, for their leaders to be found by.
-    let (dims, used) = dimensions_from_numbers(&out, &numbers_pt, weights.is_some(), 1.5 * pt_per_px);
+    let (dims, mut used) = dimensions_from_numbers(&out, &numbers_pt, weights.is_some(), 1.5 * pt_per_px);
+    let (radial, radial_used) = radial_from_numbers(&out, &numbers_pt, &used, 3.5 / pdf::MM_PER_PT);
+    used.extend(radial_used);
     out.extend(dims);
+    out.extend(radial);
     for (k, (text, centre, _, _)) in numbers_pt.iter().enumerate() {
         if !used.contains(&k) {
             let span = text.chars().count() as f64 * 6.0;
@@ -2293,6 +2296,106 @@ fn dimensions_from_numbers(entities: &[Entity], words: &[(String, Point, f64, f6
     (out, used)
 }
 
+/// Diameters and radii, from their numbers: a number starting with R or holding Ø, printed on or
+/// beside a straight line (its leader, or a line across the circle) that runs through a circle's
+/// or an arc's centre and ends on it, give or take an arrowhead (`arrow`, on the paper), is that
+/// circle's diameter or that arc's radius. The line must reach out to the number. Returns the
+/// dimensions and the numbers used (indices into `words`); `taken`, those already used.
+fn radial_from_numbers(entities: &[Entity], words: &[(String, Point, f64, f64)], taken: &[usize], arrow: f64) -> (Vec<Entity>, Vec<usize>) {
+    let circles: Vec<(Point, f64, bool)> = entities
+        .iter()
+        .filter(|e| e.layer == "0")
+        .filter_map(|e| match e.shape {
+            Shape::Circle { centre, radius } => Some((centre, radius, true)),
+            Shape::Arc { centre, radius, .. } => Some((centre, radius, false)),
+            _ => None,
+        })
+        .collect();
+    let lines: Vec<(Point, Point)> = entities
+        .iter()
+        .filter(|e| e.style == Style::Solid)
+        .filter_map(|e| match e.shape {
+            Shape::Line { a, b } if dist(a, b) > arrow * 0.5 => Some((a, b)),
+            _ => None,
+        })
+        .collect();
+    let mut out = Vec::new();
+    let mut used = Vec::new();
+    let mut circle_used = vec![false; circles.len()];
+    for (k, (text, centre, _, height)) in words.iter().enumerate() {
+        if taken.contains(&k) || text.contains('°') {
+            continue;
+        }
+        let radius_text = text.trim_start().starts_with('R');
+        if !radius_text && !text.contains('Ø') {
+            continue;
+        }
+        let half = text.chars().count() as f64 * 0.35 * height;
+        // (closeness, circle, tip on the circle)
+        let mut best: Option<(f64, usize, Point)> = None;
+        for &(a, b) in &lines {
+            let len = dist(a, b);
+            let u = [(b[0] - a[0]) / len, (b[1] - a[1]) / len];
+            // The number on or beside the line, within its length or just past its end.
+            let rel = [centre[0] - a[0], centre[1] - a[1]];
+            let along = rel[0] * u[0] + rel[1] * u[1];
+            let off = (rel[0] * u[1] - rel[1] * u[0]).abs();
+            if off > 1.5 * height || along < -(half + height) || along > len + half + height {
+                continue;
+            }
+            for (c, &(cc, r, whole)) in circles.iter().enumerate() {
+                if radius_text == whole && radius_text {
+                    // An R is an arc's (a whole circle is given by its diameter).
+                    continue;
+                }
+                // Through the centre: the line, carried on, passes it within a tenth of the radius.
+                let rc = [cc[0] - a[0], cc[1] - a[1]];
+                let pass = (rc[0] * u[1] - rc[1] * u[0]).abs();
+                if pass > (0.1 * r).max(arrow * 0.25) {
+                    continue;
+                }
+                // An end on the circle, the line running out from it (away from the centre), or a
+                // line across it with both ends on it.
+                let on = |p: Point| (dist(p, cc) - r).abs() < arrow;
+                let (tip_end, other) = if on(a) && dist(b, cc) > dist(a, cc) - 1e-9 {
+                    (a, b)
+                } else if on(b) && dist(a, cc) > dist(b, cc) - 1e-9 {
+                    (b, a)
+                } else if on(a) && on(b) {
+                    (a, b)
+                } else {
+                    continue;
+                };
+                // The number is out along the line, past the circle's middle (not across the
+                // circle from where the line leaves it).
+                let out_dir = [other[0] - tip_end[0], other[1] - tip_end[1]];
+                let to_text = [centre[0] - cc[0], centre[1] - cc[1]];
+                if !(on(a) && on(b)) && out_dir[0] * to_text[0] + out_dir[1] * to_text[1] <= 0.0 {
+                    continue;
+                }
+                let d = dist(tip_end, cc).max(1e-9);
+                let tip = [cc[0] + (tip_end[0] - cc[0]) / d * r, cc[1] + (tip_end[1] - cc[1]) / d * r];
+                let score = off / height + pass / r.max(1e-9);
+                if best.is_none_or(|b| score < b.0) && !circle_used[c] {
+                    best = Some((score, c, tip));
+                }
+            }
+        }
+        let Some((_, c, tip)) = best else { continue };
+        let (cc, _, _) = circles[c];
+        let shape = if radius_text {
+            Shape::Dimension { kind: crate::dxf::DimensionKind::Radius, value: None, text: Some(text.clone()), at: Some(tip), from: Some(cc), to: Some(tip), angle: 0.0, lines: None }
+        } else {
+            let opposite = [2.0 * cc[0] - tip[0], 2.0 * cc[1] - tip[1]];
+            Shape::Dimension { kind: crate::dxf::DimensionKind::Diameter, value: None, text: Some(text.clone()), at: Some(tip), from: Some(tip), to: Some(opposite), angle: 0.0, lines: None }
+        };
+        circle_used[c] = true;
+        used.push(k);
+        out.push(Entity { shape, layer: pdf::DIMENSION_LAYER.into(), style: Style::Solid });
+    }
+    (out, used)
+}
+
 /// A short thin piece of an outline: where a hatch line or a dimension's arrowhead meets an edge,
 /// the edge is cut there, and the short piece beyond can measure thin (the junction's ink is
 /// shared, a JPEG blurs it). A thin straight line under `short` long whose both ends meet the
@@ -4024,6 +4127,30 @@ mod tests {
         assert_eq!(es.len(), 3, "the edges and the arc: {es:?}");
         let ends: Vec<Point> = es.iter().filter(|e| matches!(e.shape, Shape::Line { .. })).flat_map(|e| geom_ends(&e.shape)).collect();
         assert!(ends.iter().any(|&p| dist(p, [8.0, 0.0]) < 0.05) && ends.iter().any(|&p| dist(p, [0.0, 8.0]) < 0.05), "{ends:?}");
+    }
+
+    #[test]
+    fn a_number_on_a_leader_into_a_circle_is_its_diameter() {
+        let line = |a: Point, b: Point, layer: &str| Entity { shape: Shape::Line { a, b }, layer: layer.into(), style: Style::Solid };
+        let s = std::f64::consts::FRAC_1_SQRT_2;
+        let entities = vec![
+            Entity { shape: Shape::Circle { centre: [0.0, 0.0], radius: 10.0 }, layer: "0".into(), style: Style::Solid },
+            // The leader, from the circle out to the number at 45 degrees.
+            line([10.0 * s, 10.0 * s], [30.0, 30.0], THIN),
+            // A centre line across the circle, its end by nothing.
+            line([-14.0, 0.0], [14.0, 0.0], THIN),
+            Entity { shape: Shape::Arc { centre: [60.0, 0.0], radius: 5.0, start: 0.0, end: 90.0 }, layer: "0".into(), style: Style::Solid },
+        ];
+        let words = vec![
+            ("Ø20".to_string(), [32.0, 34.0], 45.0, 5.0),
+            // An R by the circle's centre line: a whole circle is given by its diameter.
+            ("R10".to_string(), [18.0, 3.0], 0.0, 5.0),
+        ];
+        let (dims, used) = radial_from_numbers(&entities, &words, &[], 3.5 / pdf::MM_PER_PT);
+        assert_eq!(used, vec![0]);
+        let Shape::Dimension { kind, from: Some(from), to: Some(to), .. } = &dims[0].shape else { panic!() };
+        assert_eq!(*kind, crate::dxf::DimensionKind::Diameter);
+        assert!((dist(*from, *to) - 20.0).abs() < 1e-9 && (from[0] - 10.0 * s).abs() < 1e-9);
     }
 
     #[test]
