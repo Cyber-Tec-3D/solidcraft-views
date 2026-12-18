@@ -197,7 +197,6 @@ pub struct Drawing {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum ReadError {
-    Binary,
     Empty,
     Malformed(String),
 }
@@ -205,9 +204,6 @@ pub enum ReadError {
 impl std::fmt::Display for ReadError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            ReadError::Binary => {
-                write!(f, "this is a binary DXF; save it as an ASCII (text) DXF and try again")
-            }
             ReadError::Empty => write!(f, "the file is empty"),
             ReadError::Malformed(why) => write!(f, "this does not read as a DXF file: {why}"),
         }
@@ -218,6 +214,81 @@ impl std::fmt::Display for ReadError {
 struct Group<'a> {
     code: i32,
     value: &'a str,
+}
+
+/// The sentinel a binary DXF starts with.
+const BINARY: &[u8] = b"AutoCAD Binary DXF\r\n\x1a\x00";
+
+/// A binary DXF's groups as ASCII DXF text. After the sentinel, each group is its code (two
+/// bytes, little-endian; one byte in files before AutoCAD R13, 255 then two bytes for codes
+/// over 254) and its value, typed by the code's range: a string ends with a zero byte, numbers
+/// are little-endian (doubles 8 bytes, 16, 32 and 64 bit integers), a flag 1 byte, binary data
+/// a length byte then that many bytes (written as hex, as ASCII DXF has it).
+fn binary_to_text(bytes: &[u8]) -> Result<String, ReadError> {
+    let mut at = BINARY.len();
+    if bytes.len() < at + 2 {
+        return Err(ReadError::Empty);
+    }
+    // R13 on: the first group, code 0, is two zero bytes; before, one.
+    let wide = bytes[at + 1] == 0;
+    let cut = |at: usize| ReadError::Malformed(format!("the binary DXF ends in the middle of a group (byte {at})"));
+    let take = |at: &mut usize, n: usize| -> Result<&[u8], ReadError> {
+        let piece = bytes.get(*at..*at + n).ok_or_else(|| cut(*at))?;
+        *at += n;
+        Ok(piece)
+    };
+    let mut out = String::with_capacity(bytes.len() * 2);
+    while at < bytes.len() {
+        let code = if wide {
+            let b = take(&mut at, 2)?;
+            i16::from_le_bytes([b[0], b[1]]) as i32
+        } else {
+            let b = take(&mut at, 1)?[0];
+            if b == 255 {
+                let b = take(&mut at, 2)?;
+                i16::from_le_bytes([b[0], b[1]]) as i32
+            } else {
+                b as i32
+            }
+        };
+        let value = match code {
+            10..=59 | 110..=149 | 210..=239 | 460..=469 | 1010..=1059 => {
+                let b = take(&mut at, 8)?;
+                format!("{}", f64::from_le_bytes(b.try_into().unwrap()))
+            }
+            60..=79 | 170..=179 | 270..=289 | 370..=389 | 400..=409 | 1060..=1070 => {
+                let b = take(&mut at, 2)?;
+                i16::from_le_bytes([b[0], b[1]]).to_string()
+            }
+            90..=99 | 420..=429 | 440..=459 | 1071 => {
+                let b = take(&mut at, 4)?;
+                i32::from_le_bytes(b.try_into().unwrap()).to_string()
+            }
+            160..=169 => {
+                let b = take(&mut at, 8)?;
+                i64::from_le_bytes(b.try_into().unwrap()).to_string()
+            }
+            290..=299 => take(&mut at, 1)?[0].to_string(),
+            310..=319 | 1004 => {
+                let n = take(&mut at, 1)?[0] as usize;
+                take(&mut at, n)?.iter().map(|b| format!("{b:02X}")).collect()
+            }
+            _ => {
+                let end = bytes[at..].iter().position(|&b| b == 0).ok_or_else(|| cut(at))?;
+                let text = String::from_utf8_lossy(&bytes[at..at + end]).replace(['\r', '\n'], " ");
+                at += end + 1;
+                text
+            }
+        };
+        out.push_str(&code.to_string());
+        out.push('\n');
+        out.push_str(&value);
+        out.push('\n');
+        if code == 0 && value == "EOF" {
+            break;
+        }
+    }
+    Ok(out)
 }
 
 fn groups(text: &str) -> Result<Vec<Group<'_>>, ReadError> {
@@ -306,9 +377,15 @@ fn sections<'a>(groups: &'a [Group<'a>]) -> HashMap<String, Vec<Record<'a>>> {
 }
 
 pub fn read(bytes: &[u8]) -> Result<Drawing, ReadError> {
-    if bytes.starts_with(b"AutoCAD Binary DXF") {
-        return Err(ReadError::Binary);
-    }
+    // A binary DXF holds the same groups as an ASCII one: written out as text, it is read the
+    // same way.
+    let ascii;
+    let bytes = if bytes.starts_with(BINARY) {
+        ascii = binary_to_text(bytes)?;
+        ascii.as_bytes()
+    } else {
+        bytes
+    };
     // Files from AutoCAD 2007 on are UTF-8; older ones use a code page. Text outside ASCII may
     // come out wrong in those, but the geometry does not depend on it.
     let text = String::from_utf8_lossy(bytes);
@@ -1150,10 +1227,20 @@ mod tests {
     }
 
     #[test]
-    fn a_binary_dxf_is_refused_with_a_way_out() {
-        let err = read(b"AutoCAD Binary DXF\r\n\x1a\x00").unwrap_err();
-        assert_eq!(err, ReadError::Binary);
-        assert!(err.to_string().contains("ASCII"));
+    fn a_binary_dxf_reads_as_its_ascii_copy() {
+        // The plate, saved by ezdxf as ASCII and as binary DXF (tools/make_realistic_drawings.py).
+        let dir = format!("{}/tests/drawings/real", env!("CARGO_MANIFEST_DIR"));
+        let ascii = read(&std::fs::read(format!("{dir}/cover-plate.dxf")).unwrap()).unwrap();
+        let binary = read(&std::fs::read(format!("{dir}/cover-plate-binary.dxf")).unwrap()).unwrap();
+        assert_eq!(ascii.entities.len(), binary.entities.len());
+        for (a, b) in ascii.entities.iter().zip(&binary.entities) {
+            assert_eq!(format!("{:?}", a.shape), format!("{:?}", b.shape));
+            assert_eq!(a.layer, b.layer);
+        }
+        assert_eq!(ascii.units, binary.units);
+        // Cut short in the middle of a group, it says so.
+        let bytes = std::fs::read(format!("{dir}/cover-plate-binary.dxf")).unwrap();
+        assert!(read(&bytes[..bytes.len() - 2]).is_err());
     }
 
     #[test]

@@ -325,12 +325,12 @@ one way, then the other, fitted to its own pixels.
 
 ### DXF
 
-It reads ASCII DXF files up to 32 MB, AutoCAD R12 to current. Blocks are read where they are
+It reads ASCII and binary DXF files up to 32 MB, AutoCAD R12 to current. Blocks are read where they are
 inserted (scaled, turned, mirrored, in arrays, nested), so a view or title block drawn as a block
 counts. Entities AutoCAD saves facing down after a mirror are read the right way round. Ellipses
 are read as true ellipses (an elliptical arc as a polyline along it), and splines as polylines
-through points along them. Binary DXF is not read yet.
-Sections drawn apart from the views (A-A), details and pictorial views are not used; a front, top or side view drawn as a section is.
+through points along them. A binary DXF is read as the same groups as an ASCII one.
+Details and pictorial views are not used; a front, top or side view drawn as a section is, and so is a section drawn apart (A-A) when it is labelled and its cutting plane is marked.
 
 ## Roadmap
 
@@ -356,8 +356,7 @@ Sections drawn apart from the views (A-A), details and pictorial views are not u
 8. Scans: PNG and JPEG drawings vectorised, straightened, sorted by line weight and read to the
    nearest half millimetre. **Done in 0.9.0.**
 
-Next, still for DXF: dimensions to a slot's round end, linear dimensions at an angle, binary DXF,
-and section views. For PDF: angular
+Next, still for DXF: dimensions to a slot's round end, and linear dimensions at an angle. For PDF: angular
 dimensions, more pages, and text drawn as lines. Then the other inputs, each feeding the same
 views, features and dimensions:
 - **Scans of CAD drawings**: flatten the page, threshold it, thin the lines and fit lines and

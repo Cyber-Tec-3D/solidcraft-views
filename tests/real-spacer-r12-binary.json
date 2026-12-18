@@ -1,0 +1,13 @@
+{
+  "entry": "drawing",
+  "description": "The binary DXF copy (ezdxf, fmt=bin) of: An AutoCAD R12 file with no units, read as millimetres: a spacer with an obround slot through it.",
+  "file": "drawings/real/spacer-r12-binary.dxf",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 27074.69
+      }
+    }
+  }
+}
