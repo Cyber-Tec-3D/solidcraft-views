@@ -1,0 +1,15 @@
+{
+  "entry": "drawing",
+  "description": "A plate 60 x 40, 10 thick, one corner cut off at 45 degrees, the slanted edge's length dimensioned by a linear dimension turned to 135 degrees (a rotated DIMENSION) along it: placed as the distance between the edge's corners. Volume (60 x 40 - 20 x 20 / 2) x 10 = 22000.",
+  "file": "drawings/real/angled-plate.dxf",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 22000.0
+      }
+    },
+    "tolerance": 1e-06,
+    "reply": {"loss_report": {"summary": "Made the part from its front, top and right views and placed 4 dimensions (third-angle, from the layout)."}}
+  }
+}
