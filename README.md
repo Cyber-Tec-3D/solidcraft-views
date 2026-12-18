@@ -199,6 +199,15 @@ dimensions.
 
 Scanned or flat-photographed drawings, as PNG or JPEG, open too. No AI: classic image processing.
 
+- **Photos taken at an angle**: a phone photo of a drawing lying on a desk shows the page as a
+  four-sided shape. The paper is found against what it lies on (all that is not reached from the
+  photo's edge through what is darker than the paper), its four edges fitted as lines, and its
+  corners mapped back to a rectangle, its shape worked out from the perspective (a camera with
+  square pixels looking through the photo's middle) and taken as a standard page's (A4, A3,
+  Letter, Tabloid) when within 4% of one. The flattened page is then read as a scan, its
+  resolution from the page. The whole sheet must be in the photo, on something darker than it;
+  a scan, whose paper runs off its edges, is read as it is.
+
 - The ink is split from the paper (Otsu's threshold), with hairlines lighter than it kept (a
   thin line falling between two rows of pixels is two light greys, neither ink alone; where such
   pairs run straight, the darker of each is ink), thinned to lines one pixel wide, traced,
@@ -296,7 +305,7 @@ Scanned or flat-photographed drawings, as PNG or JPEG, open too. No AI: classic 
   hole's or fillet's centre, a centre line runs a little past the view it crosses, and lettering
   is a small cluster of strokes. Dashes (hidden and centre lines) are kept and joined.
 
-Not yet: a scan's angles, and photos taken at an angle. A chamfer smaller than one and a half
+Not yet: a scan's angles. A chamfer smaller than one and a half
 rounding steps (under about 0.75 mm) cannot be told from a corner the scan rounded, so it is
 squared off. Fillets are found inside traced lines: a short curved stretch between two
 straight edges is fitted as the arc tangent to both (only its radius is fitted, to every pixel of

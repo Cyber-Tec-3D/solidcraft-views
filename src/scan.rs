@@ -52,6 +52,8 @@ pub struct Read {
     pub halved: bool,
     /// The step sizes were rounded to, in mm (0 for none).
     pub rounded: f64,
+    /// A photo of the page taken at an angle, flattened first.
+    pub flattened: Option<crate::page::Flattened>,
 }
 
 pub fn is_image(bytes: &[u8]) -> bool {
@@ -63,6 +65,13 @@ pub fn is_image(bytes: &[u8]) -> bool {
 /// does not say.
 pub fn read(bytes: &[u8], scale: Option<f64>, dpi: Option<f64>) -> Result<(Drawing, Read), ReadError> {
     let (mut w, mut h, mut grey, file_dpi) = decode(bytes)?;
+    // A photo of the page taken at an angle: flattened to the page first. Its resolution is the
+    // page's, as for a file that does not say one.
+    let flattened = crate::page::flatten(&grey, w, h).map(|(fw, fh, fg, done)| {
+        (w, h, grey) = (fw, fh, fg);
+        done
+    });
+    let file_dpi = file_dpi.filter(|_| flattened.is_none());
     // 72 and 96 dpi are screens' defaults, which images saved for the web say whatever their
     // size: a page at 72 dpi would be 260 x 367 mm for an A4 scan of 736 x 1041 pixels. Such a
     // resolution is not taken; the page says it, as for a file that gives none.
@@ -280,7 +289,7 @@ pub fn read(bytes: &[u8], scale: Option<f64>, dpi: Option<f64>) -> Result<(Drawi
         layers.entry(e.layer.clone()).or_insert(Layer { linetype: "CONTINUOUS".into(), shown: true });
     }
     let precision = fuzz * pdf::MM_PER_PT * scale;
-    Ok((Drawing { units: Units::Millimetres, precision, layers, entities }, Read { width: w, height: h, dpi: dpi_value, dpi_from_file, screen_dpi, page, fills, tilt, scale, scale_source, numbers, halved, rounded: 0.0 }))
+    Ok((Drawing { units: Units::Millimetres, precision, layers, entities }, Read { width: w, height: h, dpi: dpi_value, dpi_from_file, screen_dpi, page, fills, tilt, scale, scale_source, numbers, halved, rounded: 0.0, flattened }))
 }
 
 /// The step to round a scan's sizes to: the one asked for, but at least twice the scan's precision

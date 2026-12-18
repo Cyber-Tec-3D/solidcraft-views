@@ -15,6 +15,11 @@ edges and true widths, as a scanner gives. Variants:
                             within its fuel, and the bracket is still read
   field-sketch.jpg          150 dpi JPEG of a plate sketched in one view, turned 0.8 degrees; its
                             thickness is given in the import form
+  plate-at-angle.jpg        the plate printed on A3, photographed at an angle on a dark desk: the
+                            page tipped 22 degrees back and turned 12 degrees, seen by a camera
+                            with a 3800 pixel focal length through the photo's middle (4000 x
+                            3000 pixels, a phone's 12 megapixels; JPEG), light falling off to one
+                            side; no resolution in the file. It must open as the flat scan does
   plate-no-dpi.png          the plate at 150 dpi, the resolution not written in the file, as web
                             images and screenshots come: it is worked out from the A3 page
   gasket-plate.png          200 dpi PNG of a plate drawn in one view, with round corners that
@@ -111,6 +116,63 @@ def busy(img, seed=5):
         text = " ".join(random.choice(words) for _ in range(6))
         d.text((int(w * 0.60), int(h * 0.66) + row * 22), text, fill=0)
     return img
+
+
+def solve(a, b):
+    """x with a x = b (Gaussian elimination, partial pivoting)."""
+    n = len(b)
+    m = [row[:] + [b[i]] for i, row in enumerate(a)]
+    for c in range(n):
+        p = max(range(c, n), key=lambda r: abs(m[r][c]))
+        m[c], m[p] = m[p], m[c]
+        for r in range(n):
+            if r != c:
+                f = m[r][c] / m[c][c]
+                m[r] = [x - f * y for x, y in zip(m[r], m[c])]
+    return [m[i][n] / m[i][i] for i in range(n)]
+
+
+def photographed(page, tip, turn, f, size, seed=7):
+    """The page photographed at an angle on a dark desk: tipped `tip` degrees back about its level
+    middle line and turned `turn` degrees about its upright one, 1.25 focal lengths (`f`, pixels)
+    from a camera looking through the middle of a photo `size` pixels, its light falling off to
+    one side, and a little noise."""
+    w, h = size
+    pw, ph = page.size
+    a, b = math.radians(tip), math.radians(turn)
+    # The page's longer side seen 0.75 of the photo's width across, square on.
+    k = 0.75 * w / pw
+
+    def seen(x, y):
+        x, y = (x - pw / 2) * k, (y - ph / 2) * k
+        x1, z1 = x * math.cos(b), -x * math.sin(b)
+        y2, z2 = y * math.cos(a) - z1 * math.sin(a), y * math.sin(a) + z1 * math.cos(a)
+        z = z2 + 1.25 * f
+        return w / 2 + f * x1 / z, h / 2 + f * y2 / z
+
+    src = [(0, 0), (pw, 0), (pw, ph), (0, ph)]
+    dst = [seen(*p) for p in src]
+    # PIL's PERSPECTIVE maps each photo pixel to the page: the eight coefficients from the photo's
+    # corners to the page's.
+    rows, rhs = [], []
+    for (x, y), (u, v) in zip(dst, src):
+        rows.append([x, y, 1, 0, 0, 0, -u * x, -u * y])
+        rhs.append(u)
+        rows.append([0, 0, 0, x, y, 1, -v * x, -v * y])
+        rhs.append(v)
+    coeffs = solve(rows, rhs)
+    shot = page.transform(size, Image.PERSPECTIVE, coeffs, resample=Image.BICUBIC, fillcolor=255)
+    mask = Image.new("L", page.size, 255).transform(size, Image.PERSPECTIVE, coeffs, resample=Image.BILINEAR, fillcolor=0)
+    desk = Image.new("L", size, 70)
+    shot = Image.composite(shot, desk, mask)
+    # Light falling off from left to right (paper 250 to about 215), and noise.
+    random.seed(seed)
+    px = shot.load()
+    for y in range(h):
+        for x in range(w):
+            v = px[x, y] * (1.0 - 0.14 * x / w) + random.gauss(0, 3)
+            px[x, y] = max(0, min(255, int(v)))
+    return shot
 
 
 MM = 72 / 25.4
@@ -341,6 +403,7 @@ def main():
     roughen(render(PDFS / "mounting-bracket.pdf", 150), 1.2).save(OUT / "mounting-bracket.jpg", quality=75, dpi=(150, 150))
     busy(render(PDFS / "mounting-bracket.pdf", 200)).save(OUT / "busy-sheet.png", dpi=(200, 200))
     render(PDFS / "gasket-plate.pdf", 200).save(OUT / "gasket-plate.png", dpi=(200, 200))
+    photographed(render(PDFS / "plate-with-holes.pdf", 200), 22, 12, 3800, (4000, 3000)).save(OUT / "plate-at-angle.jpg", quality=85)
     render(PDFS / "plate-with-holes.pdf", 150).save(OUT / "plate-no-dpi.png")
     render(PDFS / "plate-with-holes.pdf", 150).save(OUT / "plate-screen-dpi.jpg", quality=90, dpi=(72, 72))
     with tempfile.TemporaryDirectory() as tmp:
