@@ -41,6 +41,9 @@ pub struct Built {
     /// The radii a dimension drives, by view: mm, and the expression giving it (an "R10 TYP"
     /// drives every round of that size in its view).
     pub radii: Vec<(Role, f64, String)>,
+    /// Radius dimensions on a sharp corner (a round too small to trace), left for the corner's
+    /// fillet: entity indexes, neither placed nor unplaced yet.
+    pub corners: Vec<usize>,
 }
 
 /// One view's sketch to write, and the extrude after it.
@@ -221,6 +224,7 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
     // Diameters given straight across a side view (a boss's or a bore's sides): the axis, value,
     // parameter, view and span, as `sizes`.
     let mut across: Vec<(Axis, f64, String, Role, [f64; 2])> = Vec::new();
+    let mut corners: Vec<usize> = Vec::new();
     for (i, entity) in drawing.entities.iter().enumerate() {
         let Shape::Dimension { kind, value, text, from, to, angle, lines, .. } = &entity.shape else { continue };
         if *kind == DimensionKind::Angular {
@@ -257,6 +261,10 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
             unplaced.push((i, "the file does not say what it measures"));
             continue;
         };
+        if *kind == DimensionKind::Radius && from == to {
+            corners.push(i);
+            continue;
+        }
         let value = (value * scale * 1e6).round() / 1e6;
         // How far a scan's dimension may land from the point it measures to: its ends are found
         // on the unrounded lines, the part's points were rounded since.
@@ -570,7 +578,7 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
         "reserved_body_names": if outline.is_empty() { json!([]) } else { json!([body_name(name)]) },
         "units": "mm",
     });
-    Built { design, sketched, solid, cuts: made, placed, unplaced, linked: linked + linked_sizes, fillets: Vec::new(), radii }
+    Built { design, sketched, solid, cuts: made, placed, unplaced, linked: linked + linked_sizes, fillets: Vec::new(), radii, corners }
 }
 
 /// Which way a sketch's axis runs against the world axis it shows: the Front plane's sketch y is
