@@ -110,10 +110,7 @@ impl Guest for Importer {
             let (d, info) = pdf::read(&bytes).map_err(|e| invalid("file", e))?;
             (d, Some(info))
         } else {
-            let d = dxf::read(&bytes).map_err(|e| match e {
-                dxf::ReadError::Binary => PluginError::Unsupported(e.to_string()),
-                _ => invalid("file", e),
-            })?;
+            let d = dxf::read(&bytes).map_err(|e| invalid("file", e))?;
             (d, None)
         };
         let mut drawing = drawing;

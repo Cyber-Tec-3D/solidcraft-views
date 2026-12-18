@@ -936,7 +936,12 @@ DRAWINGS = {
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
     for name, make in DRAWINGS.items():
-        make().saveas(OUT / f"{name}.dxf")
+        doc = make()
+        doc.saveas(OUT / f"{name}.dxf")
+        # Binary copies, as some programs save by default: one R2018 (two-byte group codes), one
+        # R12 (one-byte codes).
+        if name in ("cover-plate", "spacer-r12"):
+            doc.saveas(OUT / f"{name}-binary.dxf", fmt="bin")
         print(f"wrote tests/drawings/real/{name}.dxf")
 
 
