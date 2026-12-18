@@ -1,7 +1,7 @@
 {
   "id": "solidcraft-views",
   "name": "Model from Views",
-  "version": "0.44.0",
+  "version": "0.45.0",
   "description": "Opens a DXF, vector PDF or scanned drawing, or a photo of a flat part on a printed marker sheet, as a part driven by its dimensions.",
   "min_host_version": "0.52.0",
   "updates": {
@@ -115,6 +115,12 @@
               "default": 0,
               "minimum": 0,
               "description": "For a part photo, if the marker sheet did not print at 100%: the distance between the centres of its bottom two squares, as measured. 0 takes the sheet as printed at 100% (160 mm)."
+            },
+            "page": {
+              "type": "integer",
+              "minimum": 1,
+              "title": "PDF page",
+              "description": "For a PDF of more than one page, the page to read (1 is the first). Left empty, the page with the most drawing on it is read."
             }
           }
         }

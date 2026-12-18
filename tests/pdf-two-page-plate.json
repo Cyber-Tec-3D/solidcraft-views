@@ -1,0 +1,14 @@
+{
+  "entry": "drawing",
+  "description": "The plate's PDF on page 2, after a cover sheet of notes in a frame: the page with the most drawing on it (page 2) is read, as the plate's one-page PDF is.",
+  "file": "drawings/pdf/two-page-plate.pdf",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 34793.628
+      }
+    },
+    "reply": {"loss_report": {"summary": "Made the part from its front and top views, cut 4 holes and placed 5 dimensions (third-angle, as the drawing says)."}}
+  }
+}

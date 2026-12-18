@@ -107,7 +107,8 @@ impl Guest for Importer {
                 (d, None)
             }
         } else if pdf::is_pdf(&bytes) {
-            let (d, info) = pdf::read(&bytes).map_err(|e| invalid("file", e))?;
+            let page = options.get("page").and_then(Value::as_u64).map(|n| n as usize);
+            let (d, info) = pdf::read(&bytes, page).map_err(|e| invalid("page", e))?;
             (d, Some(info))
         } else {
             let d = dxf::read(&bytes).map_err(|e| invalid("file", e))?;
@@ -434,7 +435,7 @@ mod print_reports {
                     from_scan = Some(info);
                     (d, None)
                 } else if pdf::is_pdf(&bytes) {
-                    let (d, info) = pdf::read(&bytes).unwrap();
+                    let (d, info) = pdf::read(&bytes, None).unwrap();
                     (d, Some(info))
                 } else {
                     (dxf::read(&bytes).unwrap(), None)
