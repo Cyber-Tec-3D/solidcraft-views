@@ -188,7 +188,9 @@ dimensions.
 
 Scanned or flat-photographed drawings, as PNG or JPEG, open too. No AI: classic image processing.
 
-- The ink is split from the paper (Otsu's threshold), thinned to lines one pixel wide, traced,
+- The ink is split from the paper (Otsu's threshold), with hairlines lighter than it kept (a
+  thin line falling between two rows of pixels is two light greys, neither ink alone; where such
+  pairs run straight, the darker of each is ink), thinned to lines one pixel wide, traced,
   and fitted: straight lines, and circles and arcs where the ink follows one. A circle split by
   lines crossing it is one circle again, even in a coarse image where a 15 mm hole is 30 pixels
   across and its centre marks cut it in four. A long edge running into a round corner stays a
@@ -255,7 +257,8 @@ Scanned or flat-photographed drawings, as PNG or JPEG, open too. No AI: classic 
   FreeSans and a stroke font, upright and slanted; made by `tools/make_glyphs.py`), at any angle.
   Only what a dimension can say is taken ("240", "R15", "2xØ10", "45°"; never a lone "0", which
   is a hole). A straight dimension is found from its number: the thin line it is written along
-  or beside (or broken around it), followed to its ends or to the extension or centre lines
+  or beside (or, only when there is none, broken around it: a centre line can run through a
+  stack of numbers), followed to its ends or to the extension or centre lines
   across it, and each end to the corner or centre of the part level with its extension line.
   Those measuring to the part are placed as parameters, as a PDF's are. **Scale** "auto" (the
   default) works the scale out from them: each number over the length it measures on the paper,

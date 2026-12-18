@@ -80,6 +80,7 @@ pub fn read(bytes: &[u8], scale: Option<f64>, dpi: Option<f64>) -> Result<(Drawi
     }
     let mut ink = threshold(&grey);
     let (black, white) = levels(&grey, &ink);
+    faint_lines(&mut ink, &mut grey, w, h, black, white);
     // Solid shading (a shaded picture, a filled area) is ink far deeper than any line: set it
     // aside before thinning, which would turn it into a tangle of lines.
     let fills = remove_fills(&mut ink, &mut grey, w, h, 1.5 / 25.4 * dpi_value, white);
@@ -591,6 +592,70 @@ fn threshold(grey: &[u8]) -> Vec<bool> {
         }
     }
     grey.iter().map(|&g| (g as usize) <= level).collect()
+}
+
+/// Thin lines printed lighter than the threshold: a hairline that falls between two rows (or
+/// columns) of pixels is two light greys, neither dark enough to be ink alone, though together
+/// they hold as much ink as a dark pixel (a dimension line on a drawing saved at a low
+/// resolution). The darker of each such pair is made ink (and as dark as ink), where the paper is clear on both sides
+/// of it and the pair runs on along the line, so a line is found where a speck is not.
+fn faint_lines(ink: &mut [bool], grey: &mut [u8], w: usize, h: usize, black: f64, white: f64) {
+    let range = white - black;
+    if range <= 0.0 || w < 4 || h < 4 {
+        return;
+    }
+    let dark = |i: usize| (white - grey[i] as f64).max(0.0);
+    let clear = |i: usize| !ink[i] && dark(i) < 0.25 * range;
+    // For a pair across axis (0: one above the other, the line running across; 1: side by side,
+    // the line running up), whether the pixel at i is the darker of a faint pair.
+    let pair = |i: usize, step: usize| -> bool {
+        if ink[i] || dark(i) < 0.25 * range {
+            return false;
+        }
+        [(i + step, i.wrapping_sub(step)), (i.wrapping_sub(step), i + step)].iter().any(|&(q, beyond)| {
+            let far = if q > i { q + step } else { q.wrapping_sub(step) };
+            q < ink.len() && beyond < ink.len() && far < ink.len() && !ink[q] && dark(q) <= dark(i) && dark(i) + dark(q) >= 0.5 * range && clear(beyond) && clear(far)
+        })
+    };
+    // Straight runs of such pairs, at least `run` pixels long with gaps of a pixel at most:
+    // a level or upright hairline.
+    let run = 12;
+    let mut add = Vec::new();
+    for (step, outer, inner, at) in [(w, h, w, Box::new(|o: usize, k: usize| o * w + k) as Box<dyn Fn(usize, usize) -> usize>), (1, w, h, Box::new(|o: usize, k: usize| k * w + o))] {
+        for o in 2..outer - 2 {
+            let mut start: Option<usize> = None;
+            let mut last = 0;
+            let mut found: Vec<usize> = Vec::new();
+            for k in 2..=inner - 2 {
+                let hit = k < inner - 2 && pair(at(o, k), step);
+                if hit {
+                    if start.is_none() || k > last + 2 {
+                        if let Some(s0) = start {
+                            if last + 1 - s0 >= run {
+                                add.extend(found.iter().copied());
+                            }
+                        }
+                        start = Some(k);
+                        found.clear();
+                    }
+                    last = k;
+                    found.push(at(o, k));
+                } else if k == inner - 2 || start.is_some_and(|_| k > last + 2) {
+                    if let Some(s0) = start.take() {
+                        if last + 1 - s0 >= run {
+                            add.extend(found.iter().copied());
+                        }
+                    }
+                    found.clear();
+                }
+            }
+        }
+    }
+    // Ink as dark as the rest, for what is measured on the grey image after (dashes, widths).
+    for i in add {
+        ink[i] = true;
+        grey[i] = black.round().clamp(0.0, 255.0) as u8;
+    }
 }
 
 /// The ink's and the paper's grey levels: the middle of each side of the threshold.
@@ -2126,7 +2191,10 @@ fn dimensions_from_numbers(entities: &[Entity], words: &[(String, Point, f64, f6
                 if hi - lo < 2.0 * half {
                     continue;
                 }
-                let score = o.abs() / across;
+                // A number is printed along its dimension line, or level across an upright one
+                // (unidirectional): a line along it is taken first, as a centre line or an
+                // extension line can run through a number printed along its own line.
+                let score = o.abs() / across + if dir == along { 0.0 } else { 1.0 };
                 if best.as_ref().is_none_or(|bst| score < bst.0) {
                     best = Some((score, dir, a, b));
                 }
@@ -3956,6 +4024,30 @@ mod tests {
         assert_eq!(es.len(), 3, "the edges and the arc: {es:?}");
         let ends: Vec<Point> = es.iter().filter(|e| matches!(e.shape, Shape::Line { .. })).flat_map(|e| geom_ends(&e.shape)).collect();
         assert!(ends.iter().any(|&p| dist(p, [8.0, 0.0]) < 0.05) && ends.iter().any(|&p| dist(p, [0.0, 8.0]) < 0.05), "{ends:?}");
+    }
+
+    #[test]
+    fn a_hairline_between_two_rows_of_pixels_is_ink() {
+        // White paper, a black ink level of 20, and a line 40 pixels long that falls between rows
+        // 10 and 11: 201 above, 172 below, neither dark enough for the threshold alone. A short
+        // pair (a speck) and a lone light pixel are left as paper.
+        let (w, h) = (60, 30);
+        let mut grey = vec![255u8; w * h];
+        for x in 10..50 {
+            grey[10 * w + x] = 201;
+            grey[11 * w + x] = 172;
+        }
+        grey[20 * w + 30] = 201;
+        grey[21 * w + 30] = 172;
+        grey[20 * w + 31] = 201;
+        grey[21 * w + 31] = 172;
+        grey[25 * w + 5] = 172;
+        let mut ink = vec![false; w * h];
+        faint_lines(&mut ink, &mut grey, w, h, 20.0, 255.0);
+        assert!((10..50).all(|x| ink[11 * w + x] && !ink[10 * w + x]));
+        assert_eq!(grey[11 * w + 30], 20);
+        assert!(!ink[21 * w + 30] && !ink[25 * w + 5]);
+        assert_eq!(ink.iter().filter(|&&i| i).count(), 40);
     }
 
     #[test]
