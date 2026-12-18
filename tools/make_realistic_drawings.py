@@ -811,6 +811,36 @@ def hatched_block():
     return doc
 
 
+def section_apart():
+    """A block 60 x 40 x 30 with a blind bore of 20 mm, 18 deep, from the top, drawn as its top
+    view and a section A-A placed apart (down and to the right, lined up with nothing), as
+    drawings often place a section: the top view's cutting plane runs across it through the
+    bore, a centre line with A at either end; the section shows the cut faces hatched (ANSI31
+    HATCH entities), the bore's walls and bottom as visible lines, "SECTION A-A" under it. There
+    is no front view and no hidden line: the bore's depth shows only in the section.
+    Volume: 60 x 40 x 30 - pi x 10^2 x 18."""
+    doc, msp = setup(layers=[("CENTER", "CENTER", 1), ("TEXT", "CONTINUOUS", 7)])
+    doc.layers.add("SECTION")
+    # Top view, the bore's circle, and the cutting plane across it at the bore's centre.
+    box_lines(msp, 0, 0, 60, 40)
+    msp.add_circle((30, 20), 10)
+    line(msp, (-8, 20), (68, 20), layer="CENTER", linetype="CENTER")
+    msp.add_text("A", dxfattribs={"layer": "TEXT", "height": 4, "insert": (-12, 22)})
+    msp.add_text("A", dxfattribs={"layer": "TEXT", "height": 4, "insert": (70, 22)})
+    # Section A-A, apart: as a front view would show it, cut through the bore.
+    ox, oy = 110, -75
+    box_lines(msp, ox, oy, ox + 60, oy + 30)
+    line(msp, (ox + 20, oy + 30), (ox + 20, oy + 12))
+    line(msp, (ox + 40, oy + 30), (ox + 40, oy + 12))
+    line(msp, (ox + 20, oy + 12), (ox + 40, oy + 12))
+    for boundary in ([(0, 0), (20, 0), (20, 30), (0, 30)], [(20, 0), (60, 0), (60, 30), (40, 30), (40, 12), (20, 12)]):
+        h = msp.add_hatch(dxfattribs={"layer": "SECTION"})
+        h.set_pattern_fill("ANSI31", scale=1.0)
+        h.paths.add_polyline_path([(ox + x, oy + y) for x, y in boundary], is_closed=True)
+    msp.add_mtext("\\A1;SECTION A-A", dxfattribs={"layer": "TEXT", "char_height": 4, "insert": (ox + 15, oy - 8)})
+    return doc
+
+
 def notched_boss():
     """A plate 60 x 40 x 15 with a slot 20 wide and 10 deep cut into its front edge (its floor 5
     above the underside, its end round), and in the slot's end a boss of 20 mm standing from the
@@ -897,6 +927,7 @@ DRAWINGS = {
     "lug": lug,
     "sectioned-block": sectioned_block,
     "hatched-block": hatched_block,
+    "section-apart": section_apart,
     "notched-boss": notched_boss,
     "open-slot-block": open_slot_block,
 }

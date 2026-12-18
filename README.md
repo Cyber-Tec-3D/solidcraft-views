@@ -268,6 +268,14 @@ Scanned or flat-photographed drawings, as PNG or JPEG, open too. No AI: classic 
   whose hatching is lines (exploded) or HATCH entities: a HATCH is read as its pattern's lines
   clipped to its boundary (polyline or edge loops, islands as holes; dashes drawn whole, a solid
   fill left out), on a layer named for hatching.
+- **Sections drawn apart**: a view placed apart from the others, lined up with none, labelled
+  "SECTION A-A" (or "A-A", the same letter twice), whose cutting plane is marked across another
+  view by that letter at either end. The section shows the part cut along the plane, looking
+  across it: the plane holds the cutting line's direction and that view's line of sight, so
+  the section is used as the view (front, top or side) that shows those two axes, when that
+  view is not drawn already and the section is the part's size along both. Its hatching is
+  then read as for any section. With only the plan and the section on the drawing, the view
+  the cutting plane crosses is taken as the plan.
 - **Sizes**: the pixel size comes from the resolution in the file, or the one given when it is
   opened. When neither says (web images and screenshots), an image the shape of a whole standard
   page is taken as that page, the size (A4, A3, ...) that gives its outlines ISO 128's usual

@@ -96,6 +96,9 @@ pub struct Layout {
     pub thickness: Option<(f64, Source)>,
     /// The views' roles were given in the import form, not worked out.
     pub roles_given: bool,
+    /// Sections drawn apart that are used: their label ("A-A"), the role they take and the view
+    /// their cutting plane is drawn on.
+    pub apart: Vec<(String, Role, Role)>,
 }
 
 /// One group of touching entities.
@@ -135,7 +138,7 @@ pub fn find(drawing: &Drawing, setting: Option<Projection>) -> Layout {
             (None, None) => (Projection::First, Source::Assumed),
         },
     };
-    let empty = Layout { views: Vec::new(), border: Vec::new(), projection, source, loose: 0, annotation: 0, thickness: None, roles_given: false };
+    let empty = Layout { views: Vec::new(), border: Vec::new(), projection, source, loose: 0, annotation: 0, thickness: None, roles_given: false, apart: Vec::new() };
     let Some(all) = pieces.iter().filter_map(|(_, s, _)| geom::extent_of(s)).reduce(geom::union) else {
         return empty;
     };
@@ -234,9 +237,152 @@ pub fn find(drawing: &Drawing, setting: Option<Projection>) -> Layout {
     });
 
     // 4 and 5.
-    let mut layout = Layout { views, border, projection, source, loose, annotation, thickness: None, roles_given: false };
+    let mut layout = Layout { views, border, projection, source, loose, annotation, thickness: None, roles_given: false, apart: Vec::new() };
     name_views(&mut layout, tol);
+    sections_apart(drawing, &mut layout, tol);
     layout
+}
+
+/// A section drawn apart: a view labelled "SECTION A-A" (or "A-A") that does not line up with
+/// the others, and a cutting plane marked A at either end across one of the views that does.
+/// The section shows the part cut along that plane, looking across it: the plane holds the
+/// cutting line's direction and the view's line of sight, so the section is the view (front,
+/// top or side) that shows those two axes. When that view is not on the drawing already, and
+/// the section is the part's size along both, the section is used as it, and its hatching
+/// read as for any section.
+fn sections_apart(drawing: &Drawing, layout: &mut Layout, tol: f64) {
+    let texts: Vec<(Point, String)> = drawing
+        .entities
+        .iter()
+        .filter_map(|e| match &e.shape {
+            Shape::Text { at, text } => Some((*at, plain_text(text))),
+            _ => None,
+        })
+        .collect();
+    for (at, text) in &texts {
+        let Some(letter) = section_label(text) else { continue };
+        // The section: the unused view the label is nearest, beside it.
+        let near = |v: &View| {
+            let [lo, hi] = v.extent;
+            let dx = (lo[0] - at[0]).max(at[0] - hi[0]).max(0.0);
+            let dy = (lo[1] - at[1]).max(at[1] - hi[1]).max(0.0);
+            dx.hypot(dy)
+        };
+        let Some(k) = (0..layout.views.len())
+            .filter(|&k| layout.views[k].role == Role::Other)
+            .min_by(|&a, &b| near(&layout.views[a]).total_cmp(&near(&layout.views[b])))
+        else {
+            continue;
+        };
+        let section = &layout.views[k];
+        let big = geom::width(section.extent).max(geom::height(section.extent));
+        if near(section) > 0.5 * big {
+            continue;
+        }
+        // The cutting plane: two lone letters, one either side of another view.
+        let marks: Vec<Point> = texts.iter().filter(|(_, t)| t.len() == 1 && t.starts_with(letter)).map(|(p, _)| *p).collect();
+        let mut plane = None;
+        for (i, a) in marks.iter().enumerate() {
+            for b in &marks[i + 1..] {
+                let across = (b[0] - a[0]).abs() >= (b[1] - a[1]).abs();
+                let (ax, other) = if across { (0, 1) } else { (1, 0) };
+                let (lo, hi) = (a[ax].min(b[ax]), a[ax].max(b[ax]));
+                let level = (a[other] + b[other]) / 2.0;
+                if let Some(j) = (0..layout.views.len()).find(|&j| {
+                    let v = &layout.views[j];
+                    j != k && v.extent[0][ax] >= lo - tol && v.extent[1][ax] <= hi + tol && level >= v.extent[0][other] - tol && level <= v.extent[1][other] + tol
+                }) {
+                    plane = Some((j, ax));
+                }
+            }
+        }
+        let Some((j, ax)) = plane else { continue };
+        // A drawing of that view and the section alone: nothing lines up to say what the view is,
+        // so it is the plan, the cut drawn across it as usual.
+        let cut_was_other = layout.views[j].role == Role::Other;
+        if cut_was_other {
+            if layout.views.iter().any(|v| v.role != Role::Other) {
+                continue;
+            }
+            layout.views[j].role = Role::Top;
+        }
+        let cut_on = layout.views[j].role;
+        let Some((shown, along)) = crate::features::axes(cut_on) else { continue };
+        let want = [shown[ax], along];
+        let Some(role) = [Role::Front, Role::Top, Role::Right].into_iter().find(|&r| {
+            crate::features::axes(r).is_some_and(|(s, _)| (s[0] == want[0] && s[1] == want[1]) || (s[0] == want[1] && s[1] == want[0]))
+        }) else {
+            if cut_was_other {
+                layout.views[j].role = Role::Other;
+            }
+            continue;
+        };
+        let taken = layout.views.iter().any(|v| v.role == role || (role == Role::Top && v.role == Role::Bottom) || (role == Role::Right && v.role == Role::Left));
+        if taken {
+            if cut_was_other {
+                layout.views[j].role = Role::Other;
+            }
+            continue;
+        }
+        // The part's size along the two axes the section shows, as the other views draw it.
+        let size = layout.part_size();
+        let (s, _) = crate::features::axes(role).unwrap();
+        let sizes = [size[s[0].index()], size[s[1].index()]];
+        let fits = |want: Option<f64>, got: f64| want.is_none_or(|w| (got - w).abs() <= 0.02 * w + tol);
+        let ext = layout.views[k].extent;
+        let fits_size = fits(sizes[0], geom::width(ext)) && fits(sizes[1], geom::height(ext));
+        if !fits_size {
+            // (The plan given its role above stays: the section did not fit, so leave both.)
+            if cut_was_other {
+                layout.views[j].role = Role::Other;
+            }
+            continue;
+        }
+        layout.views[k].role = role;
+        layout.apart.push((format!("{letter}-{letter}"), role, cut_on));
+    }
+    let rank = |r: Role| [Role::Front, Role::Top, Role::Bottom, Role::Right, Role::Left, Role::Other].iter().position(|&x| x == r);
+    layout.views.sort_by_key(|v| rank(v.role));
+}
+
+/// A text as it reads: an MTEXT's formatting codes (\A1; \P {\fArial|b0;...}) and braces
+/// taken out, upper case, trimmed.
+fn plain_text(text: &str) -> String {
+    let mut out = String::new();
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => match chars.next() {
+                Some('P') | Some('~') => out.push(' '),
+                Some('\\') => out.push('\\'),
+                Some(c) if c.is_ascii_alphabetic() => {
+                    // A code with a value runs to its semicolon.
+                    if matches!(c, 'A' | 'C' | 'c' | 'F' | 'f' | 'H' | 'h' | 'Q' | 'q' | 'T' | 't' | 'W' | 'w' | 'p') {
+                        for c in chars.by_ref() {
+                            if c == ';' {
+                                break;
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            },
+            '{' | '}' => {}
+            c => out.push(c),
+        }
+    }
+    out.trim().to_ascii_uppercase()
+}
+
+/// The letter of a section's label: "SECTION A-A", "A-A", "SECTION A - A" (the same letter
+/// twice, a dash between).
+fn section_label(text: &str) -> Option<char> {
+    let t: String = text.trim_start_matches("SECTION").chars().filter(|c| !c.is_whitespace()).map(|c| if c == '–' || c == '—' { '-' } else { c }).collect();
+    let mut cs = t.chars();
+    match (cs.next(), cs.next(), cs.next(), cs.next()) {
+        (Some(a), Some('-'), Some(b), None) if a == b && a.is_ascii_uppercase() => Some(a),
+        _ => None,
+    }
 }
 
 /// Whether a layer's name says it holds dimensions, text or other annotation.
@@ -898,6 +1044,16 @@ impl Layout {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_sections_label_is_read() {
+        assert_eq!(section_label(&plain_text("SECTION A-A")), Some('A'));
+        assert_eq!(section_label(&plain_text("\\A1;{\\fArial|b0;Section B - B}")), Some('B'));
+        assert_eq!(section_label(&plain_text("C–C")), Some('C'));
+        assert_eq!(section_label(&plain_text("A-B")), None);
+        assert_eq!(section_label(&plain_text("DETAIL A")), None);
+        assert_eq!(plain_text("\\A1;SECTION A-A\\Pscale 1:1"), "SECTION A-A SCALE 1:1");
+    }
     use crate::dxf;
 
     #[test]
