@@ -389,7 +389,11 @@ pub fn pdf_items(reply: &mut Value, file: &str, info: &crate::pdf::Read) {
         add("degraded", "Scale note does not match", format!("The note says {}, but the dimensions say {}; the dimensions were used.", ratio(note), ratio(info.scale)), "pdf-scale-mismatch");
     }
     if info.pages > 1 {
-        add("dropped", "Pages not read", format!("Only the first of its {} pages was read.", info.pages), "pdf-pages");
+        let why = match info.page_source {
+            crate::pdf::PageSource::Given => "as chosen in Page".to_string(),
+            _ => "the one with the most drawing on it; choose another in Page when you open it".to_string(),
+        };
+        add("info", "Page read", format!("Page {} of {} was read, {why}. The others were not.", info.page, info.pages), "pdf-pages");
     }
 }
 

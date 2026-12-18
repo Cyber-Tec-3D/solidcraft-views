@@ -179,7 +179,10 @@ set aside so it is never taken for a view.
 Vector PDFs from CAD programs open the same way. A PDF has no dimension entities or layers in the
 CAD sense, so the plugin works them out:
 
-- **Lines and curves**: the first page is read with its transforms, forms and rotation. Circles
+- **Pages**: of a PDF with more than one page, the page picked in **PDF page** is read; left
+  empty, the page with the most drawing on it (stroked lines and curves), so a cover sheet or
+  a page of notes before the views is passed over. The report says which page was read.
+- **Lines and curves**: the page is read with its transforms, forms and rotation. Circles
   and arcs, which PDF draws as Bézier curves, become circles and arcs again. Dash patterns give
   hidden and centre lines; dashes printed as separate strokes (as AutoCAD prints linetypes) are
   joined, and short centre lines printed as one dash are recognised by running through a
@@ -189,15 +192,16 @@ CAD sense, so the plugin works them out:
   line, and lines square to its ends are its extension lines; these are set aside from the
   views. Each is paired with the number nearest it and becomes a real dimension between its
   extension lines' feet; a line or leader running into a circle is its diameter, or its radius
-  when its number starts with R.
+  when its number starts with R. An arc ending at arrowheads, with a number in degrees by it,
+  is an angle between the two lines through its centre nearest its ends (the part's own edges,
+  drawn or hidden, else its extension lines), placed as the angle between them.
 - **Scale**: each dimension's number against the length it sits by on the paper gives the scale,
   when they agree; else a "SCALE 1:2" note; else full size, which the report flags. A note the
   dimensions disagree with is reported, and the dimensions are used.
 - Sizes are snapped to the micrometre, so the PDF's rounding does not leave faces that should
   meet a hair apart.
 
-Not yet: encrypted PDFs, pages after the first, text drawn as lines read as text, and angular
-dimensions.
+Not yet: encrypted PDFs, more than one page read together, and text drawn as lines read as text.
 
 ### Scans
 
@@ -360,8 +364,7 @@ Details and pictorial views are not used; a front, top or side view drawn as a s
 8. Scans: PNG and JPEG drawings vectorised, straightened, sorted by line weight and read to the
    nearest half millimetre. **Done in 0.9.0.**
 
-Next, for PDF: angular
-dimensions, more pages, and text drawn as lines. Then the other inputs, each feeding the same
+Next, for PDF: text drawn as lines. Then the other inputs, each feeding the same
 views, features and dimensions:
 - **Scans of CAD drawings**: flatten the page, threshold it, thin the lines and fit lines and
   arcs, then as for PDF; straight dimensions, diameters and radii found from their printed

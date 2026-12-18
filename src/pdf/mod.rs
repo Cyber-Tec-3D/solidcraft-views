@@ -1,7 +1,7 @@
 //! Reads a vector PDF drawing into the same `Drawing` a DXF gives, so the views, holes, pockets
 //! and design are found the same way.
 //!
-//! The first page's content is run: each stroked path becomes lines, arcs and circles (PDF draws
+//! One page's content is run (the one picked, else the one with the most drawing on it): each stroked path becomes lines, arcs and circles (PDF draws
 //! circles and arcs as Bézier curves; those that follow a circle become arcs and circles again),
 //! its dash pattern says hidden or centre line, and the optional-content layer it is in (as CAD
 //! programs export layers) becomes its layer. Text comes out as text, decoded through each font's
@@ -42,21 +42,58 @@ pub struct Read {
     /// A scale note the dimensions do not agree with.
     pub note_disagrees: Option<f64>,
     pub pages: usize,
+    /// The page read (from 1), and how it was chosen.
+    pub page: usize,
+    pub page_source: PageSource,
+}
+
+/// How the page read was chosen.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum PageSource {
+    /// The file has one page.
+    Only,
+    /// Picked in the import form.
+    Given,
+    /// The one with the most drawing on it.
+    Most,
 }
 
 pub fn is_pdf(bytes: &[u8]) -> bool {
     bytes.len() > 5 && bytes[..bytes.len().min(1024)].windows(5).any(|w| w == b"%PDF-")
 }
 
-pub fn read(bytes: &[u8]) -> Result<(Drawing, Read), ReadError> {
+/// Reads page `pick` (from 1), or, when none is given, the page with the most drawing on it
+/// (stroked lines and curves): a cover sheet or a page of notes before the views is passed over.
+pub fn read(bytes: &[u8], pick: Option<usize>) -> Result<(Drawing, Read), ReadError> {
     let file = File::read(bytes);
     let pages = file.pages();
-    let Some(page) = pages.first() else {
+    if pages.is_empty() {
         return Err(ReadError::Malformed("it has no pages".into()));
-    };
+    }
     if file.objects.values().any(|o| o.dict().and_then(|d| d.get("Filter")).is_some_and(|f| f.name() == Some("Standard"))) {
         return Err(ReadError::Malformed("it is encrypted; save it without a password and try again".into()));
     }
+    let (index, chosen) = match pick {
+        Some(n) if n >= 1 && n <= pages.len() => (n - 1, PageSource::Given),
+        Some(n) => {
+            let have = if pages.len() == 1 { "1 page".to_string() } else { format!("{} pages", pages.len()) };
+            return Err(ReadError::Malformed(format!("there is no page {n}: it has {have}")));
+        }
+        None if pages.len() == 1 => (0, PageSource::Only),
+        None => {
+            let drawn = |page: &Dict| {
+                let resources = file.key(page, "Resources").and_then(Obj::dict).cloned().unwrap_or_default();
+                let mut run = Run { file: &file, out: Vec::new(), fills: 0, arrows: Vec::new(), fonts: HashMap::default() };
+                run.content(&contents(&file, page), &resources, Gfx { ctm: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], dash: Vec::new(), width: 1.0 }, 0);
+                run.out.iter().filter(|e| !matches!(e.shape, Shape::Text { .. })).count()
+            };
+            let counts: Vec<usize> = pages.iter().map(drawn).collect();
+            // The first of the pages with the most.
+            let most = counts.iter().copied().max().unwrap_or(0);
+            (counts.iter().position(|&c| c == most).unwrap_or(0), PageSource::Most)
+        }
+    };
+    let page = &pages[index];
     let media = file
         .key(page, "CropBox")
         .or_else(|| file.key(page, "MediaBox"))
@@ -84,7 +121,7 @@ pub fn read(bytes: &[u8]) -> Result<(Drawing, Read), ReadError> {
     for e in &entities {
         layers.entry(e.layer.clone()).or_insert(Layer { linetype: "CONTINUOUS".into(), shown: true });
     }
-    Ok((Drawing { units: Units::Millimetres, precision: 0.0, layers, entities }, Read { scale, source, note_disagrees: disagree, pages: pages.len() }))
+    Ok((Drawing { units: Units::Millimetres, precision: 0.0, layers, entities }, Read { scale, source, note_disagrees: disagree, pages: pages.len(), page: index + 1, page_source: chosen }))
 }
 
 /// From a page's entities, in points on the paper, to the drawing's, in millimetres at full size:
@@ -255,7 +292,7 @@ fn scaled(shape: Shape, k: f64) -> Shape {
     let r = |v: f64| snap(v * k);
     match shape {
         Shape::Dimension { kind, value, text, at, from, to, angle, lines } => {
-            Shape::Dimension { kind, value, text, at: at.map(p), from: from.map(p), to: to.map(p), angle, lines }
+            Shape::Dimension { kind, value, text, at: at.map(p), from: from.map(p), to: to.map(p), angle, lines: lines.map(|l| l.map(|pair| pair.map(p))) }
         }
         Shape::Line { a, b } => Shape::Line { a: p(a), b: p(b) },
         Shape::Circle { centre, radius } => Shape::Circle { centre: p(centre), radius: r(radius) },
@@ -874,6 +911,8 @@ struct Marked {
     leaders: Vec<(Point, Point)>,
     /// Extension lines' ends.
     extensions: Vec<(Point, Point)>,
+    /// Angle dimension lines: arcs marked at both ends, by their centre and ends.
+    angles: Vec<(Point, Point, Point)>,
 }
 
 /// `thin`: with two weights (a scan's), the layer of the thin lines: only they can be dimension,
@@ -968,6 +1007,7 @@ fn mark_dimensions(entities: &mut [Entity], arrows: &[[Point; 2]], fuzz: f64, th
     let mut dims: Vec<(Point, Point)> = Vec::new();
     let mut leaders: Vec<(Point, Point)> = Vec::new();
     let mut extensions: Vec<(Point, Point)> = Vec::new();
+    let mut angles: Vec<(Point, Point, Point)> = Vec::new();
     for e in entities.iter_mut() {
         // Ticks and arrowheads' own sides are marks, not lines ending at them.
         if e.style != Style::Solid || e.layer == DIMENSION_LAYER || heavy(e) {
@@ -996,6 +1036,8 @@ fn mark_dimensions(entities: &mut [Entity], arrows: &[[Point; 2]], fuzz: f64, th
                     dims.push((reach(a, b), reach(b, a)));
                 } else if matches!(e.shape, Shape::Line { .. }) && !(at_a && at_b) {
                     leaders.push(if at_a { (a, b) } else { (b, a) });
+                } else if let (Shape::Arc { centre, .. }, true) = (&e.shape, at_a && at_b) {
+                    angles.push((*centre, a, b));
                 }
             }
         }
@@ -1029,7 +1071,7 @@ fn mark_dimensions(entities: &mut [Entity], arrows: &[[Point; 2]], fuzz: f64, th
             extensions.push((a, b));
         }
     }
-    Marked { dims, leaders, extensions }
+    Marked { dims, leaders, extensions, angles }
 }
 
 /// The drawing's dimensions, rebuilt from their pieces: a dimension line with the number nearest
@@ -1165,6 +1207,55 @@ fn dimensions(entities: &[Entity], marked: &Marked) -> Vec<Entity> {
         };
         piece_used[k] = true;
         text_used[t] = true;
+        out.push(Entity { shape, layer: DIMENSION_LAYER.to_string(), style: Style::Solid });
+    }
+    // Angles: an arc marked at both ends, with a number in degrees by it, measures the angle
+    // between the two lines from its centre through its ends: the part's edges (or their
+    // extension lines) that run that way, each by two points on it.
+    let lines: Vec<([Point; 2], bool)> = entities.iter().filter_map(|e| match e.shape {
+        Shape::Line { a, b } if dist(a, b) > 1e-6 => Some(([a, b], e.layer != DIMENSION_LAYER)),
+        _ => None,
+    }).collect();
+    // The line through the centre nearest the arc's end in direction (the arc stops at its
+    // arrowheads' bases, short of the lines by an arrowhead or so): the part's own edge first
+    // (drawn or hidden), else an extension line; within 25 degrees.
+    let along = |c: Point, end: Point| -> [Point; 2] {
+        let want = (end[1] - c[1]).atan2(end[0] - c[0]);
+        let turn = |l: &[Point; 2]| {
+            let far = if dist(l[0], c) > dist(l[1], c) { l[0] } else { l[1] };
+            let a = (far[1] - c[1]).atan2(far[0] - c[0]);
+            let d = (a - want).rem_euclid(std::f64::consts::TAU);
+            d.min(std::f64::consts::TAU - d)
+        };
+        let through = |l: &[Point; 2]| {
+            let len = dist(l[0], l[1]);
+            ((c[0] - l[0][0]) * (l[1][1] - l[0][1]) - (c[1] - l[0][1]) * (l[1][0] - l[0][0])).abs() / len < 0.5
+        };
+        lines
+            .iter()
+            .filter(|(l, _)| through(l) && turn(l) < 25f64.to_radians())
+            .min_by(|x, y| y.1.cmp(&x.1).then(turn(&x.0).total_cmp(&turn(&y.0))))
+            .map(|x| x.0)
+            .unwrap_or([c, end])
+    };
+    let mut used_text = text_used;
+    for &(c, a, b) in &marked.angles {
+        let r = dist(c, a).max(1e-9);
+        let m = [(a[0] + b[0]) / 2.0 - c[0], (a[1] + b[1]) / 2.0 - c[1]];
+        let ml = (m[0] * m[0] + m[1] * m[1]).sqrt().max(1e-9);
+        let mid = [c[0] + m[0] / ml * r, c[1] + m[1] / ml * r];
+        let Some((t, _)) = texts
+            .iter()
+            .enumerate()
+            .filter(|(t, text)| !used_text[*t] && text.2.contains('°'))
+            .map(|(t, text)| (t, near(mid, text)))
+            .filter(|(_, d)| *d < reach)
+            .min_by(|x, y| x.1.total_cmp(&y.1))
+        else {
+            continue;
+        };
+        used_text[t] = true;
+        let shape = Shape::Dimension { kind: crate::dxf::DimensionKind::Angular, value: None, text: Some(texts[t].2.clone()), at: Some(mid), from: None, to: None, angle: 0.0, lines: Some([along(c, a), along(c, b)]) };
         out.push(Entity { shape, layer: DIMENSION_LAYER.to_string(), style: Style::Solid });
     }
     out
@@ -1522,11 +1613,35 @@ mod tests {
 #[cfg(test)]
 mod debug {
     #[test]
+    fn the_page_with_the_views_is_read_and_an_angle_is_rebuilt() {
+        let dir = format!("{}/tests/drawings/pdf", env!("CARGO_MANIFEST_DIR"));
+        // A cover sheet, then the plate: page 2 is read, unless page 1 is picked.
+        let bytes = std::fs::read(format!("{dir}/two-page-plate.pdf")).unwrap();
+        let (_, info) = super::read(&bytes, None).unwrap();
+        assert_eq!((info.page, info.pages, info.page_source), (2, 2, super::PageSource::Most));
+        let (_, info) = super::read(&bytes, Some(1)).unwrap();
+        assert_eq!((info.page, info.page_source), (1, super::PageSource::Given));
+        assert!(super::read(&bytes, Some(3)).is_err());
+        // The countersunk block's 90 degrees, between its cone's two sides.
+        let bytes = std::fs::read(format!("{dir}/countersunk-block.pdf")).unwrap();
+        let (d, _) = super::read(&bytes, None).unwrap();
+        let angle = d.entities.iter().find_map(|e| match &e.shape {
+            crate::dxf::Shape::Dimension { kind: crate::dxf::DimensionKind::Angular, text, lines: Some(lines), .. } => Some((text.clone(), *lines)),
+            _ => None,
+        });
+        let (text, lines) = angle.expect("an angle");
+        assert_eq!(text.as_deref(), Some("90°"));
+        let dir = |l: [crate::dxf::Point; 2]| (l[1][1] - l[0][1]).atan2(l[1][0] - l[0][0]).to_degrees().rem_euclid(180.0);
+        let between = (dir(lines[0]) - dir(lines[1])).abs();
+        assert!((between - 90.0).abs() < 0.5, "{between}");
+    }
+
+    #[test]
     #[ignore]
     fn dump() {
         let name = std::env::var("PDF").unwrap();
         let bytes = std::fs::read(format!("{}/tests/drawings/pdf/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap();
-        let (d, _) = super::read(&bytes).unwrap();
+        let (d, _) = super::read(&bytes, None).unwrap();
         let json: Vec<serde_json::Value> = d.entities.iter().filter_map(|e| {
             let kind = match &e.shape {
                 crate::dxf::Shape::Line { a, b } => serde_json::json!({"line": [a, b]}),

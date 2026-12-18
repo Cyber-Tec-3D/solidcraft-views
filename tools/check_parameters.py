@@ -42,6 +42,13 @@ CHANGES = [
      48000 - 270 - math.pi * 5.5 ** 2 * 4 - math.pi * 9 * 16 - math.pi * 9 * 17
      - math.pi * 3 / 3 * ((3 + 3 * math.tan(math.radians(60))) ** 2 + (3 + 3 * math.tan(math.radians(60))) * 3 + 9),
      [60, 40, 20]),
+    # The countersunk block's PDF: its 90 degree angle, rebuilt from the arc between its
+    # arrowheads and the number by it (d4), drives the countersink as the DXF's does: at 120
+    # degrees, the same part.
+    ("pdf/countersunk-block", "d4", "120",
+     48000 - 270 - math.pi * 5.5 ** 2 * 4 - math.pi * 9 * 16 - math.pi * 9 * 17
+     - math.pi * 3 / 3 * ((3 + 3 * math.tan(math.radians(60))) ** 2 + (3 + 3 * math.tan(math.radians(60))) * 3 + 9),
+     [60, 40, 20]),
     # PDF drawings: their dimensions read back from lines, arrowheads and text drive them too.
     # The plate: 100 wide (d3), 6 thick (d1), holes 8 across (d5).
     ("pdf/plate-with-holes", "d3", "120", 120 * 60 * 6 - 4 * math.pi * 16 * 6, [120, 60, 6]),

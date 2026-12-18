@@ -1,0 +1,9 @@
+{
+  "entry": "drawing",
+  "description": "The two-page plate PDF with page 1 picked in the import form: its cover sheet has no views (only its frame is taken for one), so no part is made, and the report says so.",
+  "file": "drawings/pdf/two-page-plate.pdf",
+  "params": {"page": 1},
+  "expect": {
+    "reply": {"loss_report": {"summary": "Only the front view could be used, so it is in the design as a sketch."}}
+  }
+}

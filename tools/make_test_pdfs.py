@@ -14,6 +14,7 @@ the lines, filled arrowheads and text they are drawn with, and text as text. Var
                             prints linetypes; its title block, an inserted block, says
                             "SCALE 1:1"
   cover-plate.pdf           saved with compressed object streams (PDF 1.5)
+  two-page-plate.pdf        the plate on page 2, after a cover sheet of notes in a frame (page 1)
 
 Run from the repository root:  python tools/make_test_pdfs.py   (needs: pip install ezdxf reportlab pikepdf)
 """
@@ -141,7 +142,7 @@ class Printer:
                 self.entity(doc, v, None if t == "INSERT" else "THIN")
 
 
-def print_pdf(dxf, pdf, scale=1.0, notes=(), broken_dashes=False, rotate=False, one_weight=None, weights=(0.5, 0.25), dash=1.0, hidden=None):
+def print_pdf(dxf, pdf, scale=1.0, notes=(), broken_dashes=False, rotate=False, one_weight=None, weights=(0.5, 0.25), dash=1.0, hidden=None, cover=False):
     """`dash`: the dash patterns' unit, in points (1: the patterns' numbers are points; PT: they
     are millimetres, as ISO 128 dashes on a printed page are). `hidden`: the hidden lines' own
     pattern (dash, gap), in the same unit, in place of the usual."""
@@ -151,6 +152,17 @@ def print_pdf(dxf, pdf, scale=1.0, notes=(), broken_dashes=False, rotate=False, 
     box = bbox.extents(msp)
     origin = (box.extmin.x, box.extmin.y)
     c = canvas.Canvas(str(pdf), pagesize=landscape(A3))
+    if cover:
+        # A cover sheet: a frame, a title and notes, no views.
+        w, h = landscape(A3)
+        c.setLineWidth(0.7 * PT)
+        c.rect(10 * PT, 10 * PT, w - 20 * PT, h - 20 * PT)
+        c.setFont("Helvetica", 14)
+        c.drawString(30 * PT, h - 40 * PT, "PLATE WITH HOLES - DRAWING SET")
+        c.setFont("Helvetica", 10)
+        for i, line in enumerate(["GENERAL NOTES", "1. ALL DIMENSIONS IN MM", "2. REMOVE SHARP EDGES", "3. MATERIAL: 6082-T6", "SHEET 2: VIEWS"]):
+            c.drawString(30 * PT, h - (60 + 8 * i) * PT, line)
+        c.showPage()
     printer = Printer(c, scale, origin, broken_dashes, one_weight, weights, dash, hidden)
     for e in msp:
         printer.entity(doc, e)
@@ -194,6 +206,7 @@ def main():
     compress(OUT / "cover-plate.pdf")
     print_pdf(d / "real" / "gasket-plate.dxf", OUT / "gasket-plate.pdf", notes=["SCALE 1:1"])
     print_pdf(d / "real" / "field-sketch.dxf", OUT / "field-sketch.pdf")
+    print_pdf(d / "plate-with-holes.dxf", OUT / "two-page-plate.pdf", notes=["SCALE 1:1"], cover=True)
     for f in sorted(OUT.glob("*.pdf")):
         print(f"wrote tests/drawings/pdf/{f.name}")
 
