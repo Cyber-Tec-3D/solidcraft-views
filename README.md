@@ -275,8 +275,11 @@ Scanned or flat-photographed drawings, as PNG or JPEG, open too. No AI: classic 
   the most that agree (three at least, within 6%), rounded to a usual scale within 3% (a figure
   drawn out of scale gets their middle); one that disagrees with the scale by over 8% is left
   out. With too few, the scale is 1:1 and the report flags it; give the scale when opening the
-  scan. Diameters, radii and angles are not found from their numbers yet, and words (notes,
-  titles) are not read. Check the sizes against the drawing.
+  scan. A diameter or radius is found from its number too ("Ø30", "2xØ10", "R10"): printed on
+  or beside a straight leader (or a line across the circle) that runs through a circle's or an
+  arc's centre and ends on it, it is that circle's diameter or that arc's radius (an R only an
+  arc's), placed as a parameter like the rest. Not yet: a diameter given as a straight dimension
+  across a cylinder's side, angles, and words (notes, titles), which are not read. Check the sizes against the drawing.
 
 - **One line weight** (hand drawings, some CAD prints): with no thin lines to set aside, a
   dimension is told by its shape. Its line ends square on an extension line that runs a little
@@ -286,7 +289,7 @@ Scanned or flat-photographed drawings, as PNG or JPEG, open too. No AI: classic 
   hole's or fillet's centre, a centre line runs a little past the view it crosses, and lettering
   is a small cluster of strokes. Dashes (hidden and centre lines) are kept and joined.
 
-Not yet: a scan's diameters, radii and angles from their numbers, and photos taken at an angle. A chamfer smaller than one and a half
+Not yet: a scan's angles and its diameters dimensioned across a side view, and photos taken at an angle. A chamfer smaller than one and a half
 rounding steps (under about 0.75 mm) cannot be told from a corner the scan rounded, so it is
 squared off. Fillets are found inside traced lines: a short curved stretch between two
 straight edges is fitted as the arc tangent to both (only its radius is fitted, to every pixel of
@@ -332,8 +335,8 @@ and section views. For PDF: angular
 dimensions, more pages, and text drawn as lines. Then the other inputs, each feeding the same
 views, features and dimensions:
 - **Scans of CAD drawings**: flatten the page, threshold it, thin the lines and fit lines and
-  arcs, then as for PDF; straight dimensions found from their printed numbers. Next: diameters,
-  radii and angles from theirs.
+  arcs, then as for PDF; straight dimensions, diameters and radii found from their printed
+  numbers. Next: diameters across side views, and angles.
 - **Photos and field sketches**: forgiving snapping, and the user types each dimension's value.
 - **Photos of the object**, with a printed marker for scale.
 
