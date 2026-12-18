@@ -116,7 +116,11 @@ pub fn read(bytes: &[u8], pick: Option<usize>) -> Result<(Drawing, Read), ReadEr
     let mut run = Run { file: &file, out: Vec::new(), fills: 0, arrows: Vec::new(), fonts: HashMap::default() };
     let state = Gfx { ctm: base, dash: Vec::new(), width: 1.0 };
     run.content(&content, &resources, state, 0);
-    let (entities, scale, source, disagree) = assemble(run.out, &run.arrows, run.fills, 0.0, None, None);
+    // Hatching drawn as lines (as most programs print it): set aside from the outlines, and read
+    // as hatching where a view is a section.
+    let mut out = run.out;
+    crate::scan::set_aside_hatching(&mut out, 0.05, 2.5 / MM_PER_PT);
+    let (entities, scale, source, disagree) = assemble(out, &run.arrows, run.fills, 0.0, None, None);
     let mut layers: HashMap<String, Layer> = HashMap::default();
     for e in &entities {
         layers.entry(e.layer.clone()).or_insert(Layer { linetype: "CONTINUOUS".into(), shown: true });

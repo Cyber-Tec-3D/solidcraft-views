@@ -480,6 +480,9 @@ pub fn scan_items(reply: &mut Value, file: &str, info: &crate::scan::Read) {
         };
         add("info", "Page flattened", format!("The page was photographed at an angle: its four corners were found against what it lies on and mapped to a rectangle, {shape}, before it was read."), "scan-flattened");
     }
+    if info.hatching > 0 {
+        add("info", "Hatching set aside", format!("{} of hatching (evenly spaced parallel slanted lines) set aside from the outlines: read as hatching where a view is a section, not as edges.", if info.hatching == 1 { "1 line".to_string() } else { format!("{} lines", info.hatching) }), "scan-hatching");
+    }
     if info.fills > 0 {
         add("info", "Shading set aside", format!("{} of solid ink (a shaded picture, a filled area) set aside: it is not lines.", if info.fills == 1 { "1 area".to_string() } else { format!("{} areas", info.fills) }), "scan-fills");
     }

@@ -9,6 +9,10 @@ edges and true widths, as a scanner gives. Variants:
   block-with-pocket.jpg     200 dpi JPEG (quality 85), drawn at 1:2
   mounting-bracket.jpg      150 dpi JPEG (quality 75), turned 1.2 degrees, with speckle and a
                             grey cast, as a quick scan of a print comes out
+  sectioned-busy.png        the sectioned block (its front view a full section, hatched at 45
+                            degrees to the outline's corners) at 200 dpi on the same busy sheet:
+                            its hatching and the panel's must be set aside, the outline's
+                            corners the hatching took closed again, and the bore cut 18 deep
   busy-sheet.png            the mounting bracket at 200 dpi with a busy sheet around it: a
                             hatched panel, a shaded block and a page of notes, as textbook
                             sheets have. Thousands of traced lines: it checks the reader stays
@@ -402,6 +406,7 @@ def main():
     render(PDFS / "block-with-pocket.pdf", 200).save(OUT / "block-with-pocket.jpg", quality=85, dpi=(200, 200))
     roughen(render(PDFS / "mounting-bracket.pdf", 150), 1.2).save(OUT / "mounting-bracket.jpg", quality=75, dpi=(150, 150))
     busy(render(PDFS / "mounting-bracket.pdf", 200)).save(OUT / "busy-sheet.png", dpi=(200, 200))
+    busy(render(PDFS / "sectioned-block.pdf", 200)).save(OUT / "sectioned-busy.png", dpi=(200, 200))
     render(PDFS / "gasket-plate.pdf", 200).save(OUT / "gasket-plate.png", dpi=(200, 200))
     photographed(render(PDFS / "plate-with-holes.pdf", 200), 22, 12, 3800, (4000, 3000)).save(OUT / "plate-at-angle.jpg", quality=85)
     render(PDFS / "plate-with-holes.pdf", 150).save(OUT / "plate-no-dpi.png")
