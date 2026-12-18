@@ -1,0 +1,14 @@
+{
+  "entry": "drawing",
+  "description": "The sectioned block with its cut faces hatched by HATCH entities (ANSI31) on layer SECTION, as CAD programs save them, one bounded by a polyline and one by line edges. The hatches are read as their pattern lines, the section is read, and the bore is cut 18 deep. Volume 60 x 40 x 30 - pi x 10^2 x 18 = 66345.133.",
+  "file": "drawings/real/hatched-block.dxf",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 66345.133
+      }
+    },
+    "tolerance": 1e-06
+  }
+}

@@ -466,6 +466,19 @@ impl Reader<'_, '_> {
                 self.insert(record, &local, &layer, depth);
                 continue;
             }
+            // A HATCH: its pattern's lines inside its boundary, as a CAD program explodes it, on a
+            // layer named for hatching (a section's cut faces are told by them).
+            if record.kind == "HATCH" {
+                let layer = if layer.to_ascii_uppercase().contains("HATCH") { layer } else { format!("{layer} HATCH") };
+                let lines = hatch(record);
+                if lines.is_empty() {
+                    self.out.push(Entity { shape: Shape::Other("HATCH (a solid fill, or with no boundary read)".into()), layer: layer.clone(), style: Style::Solid });
+                }
+                for (a, b) in lines {
+                    self.out.push(Entity { shape: moved(Shape::Line { a, b }, &local), layer: layer.clone(), style: Style::Solid });
+                }
+                continue;
+            }
             let shape = match record.kind {
                 "LINE" => match (record.point(10), record.point(11)) {
                     (Some(a), Some(b)) => Shape::Line { a, b },
@@ -667,6 +680,200 @@ fn style_of(record: &Record, layer: &str, layers: &HashMap<String, Layer>) -> St
         Some(linetype) => Style::from_linetype(linetype),
         None => Style::from_linetype(layers.get(layer).map(|l| l.linetype.as_str()).unwrap_or("CONTINUOUS")),
     }
+}
+
+/// A HATCH's pattern lines, clipped to its boundary: each pattern line (its angle, a point on
+/// it and the offset to the next, already scaled and turned in the file) repeated across the
+/// boundary's box, and kept where it is inside the boundary's loops (even-odd, as islands are
+/// holes). Dashes are drawn whole. Arcs and ellipses in the boundary are taken as short straight
+/// pieces. Empty for a solid fill. At most 4000 lines: a finer pattern is drawn sparser.
+fn hatch(record: &Record) -> Vec<(Point, Point)> {
+    let f = &record.fields;
+    let num = |i: usize| f.get(i).and_then(|g| g.value.trim().parse::<f64>().ok()).unwrap_or(0.0);
+    let int = |i: usize| f.get(i).and_then(|g| g.value.trim().parse::<i64>().ok()).unwrap_or(0);
+    // Walk the fields in order: codes repeat for each loop, edge and pattern line.
+    let mut loops: Vec<Vec<Point>> = Vec::new();
+    let mut patterns: Vec<(f64, Point, Point)> = Vec::new();
+    let mut solid = false;
+    let mut i = 0;
+    // The value of code `code` at or after `i`, before the next field of code `stop`.
+    let find = |from: usize, code: i32| (from..f.len()).find(|&k| f[k].code == code);
+    while i < f.len() {
+        match f[i].code {
+            70 if loops.is_empty() && patterns.is_empty() => solid = int(i) == 1,
+            92 => {
+                let flags = int(i);
+                if flags & 2 != 0 {
+                    // A polyline: 72 has bulges, 73 closed, 93 count, then 10/20 (42).
+                    let Some(n93) = find(i, 93) else { break };
+                    let count = int(n93).clamp(0, 100_000) as usize;
+                    let mut pts: Vec<(Point, f64)> = Vec::new();
+                    let mut k = n93 + 1;
+                    while pts.len() < count && k < f.len() {
+                        if f[k].code == 10 {
+                            let p = [num(k), if f.get(k + 1).is_some_and(|g| g.code == 20) { num(k + 1) } else { 0.0 }];
+                            let bulge = if f.get(k + 2).is_some_and(|g| g.code == 42) { num(k + 2) } else { 0.0 };
+                            pts.push((p, bulge));
+                        }
+                        k += 1;
+                    }
+                    let mut ring = Vec::new();
+                    for j in 0..pts.len() {
+                        let (p, b) = pts[j];
+                        let q = pts[(j + 1) % pts.len()].0;
+                        ring.push(p);
+                        if b.abs() > 1e-9 {
+                            ring.extend(bulge_points(p, q, b));
+                        }
+                    }
+                    loops.push(ring);
+                    i = k;
+                    continue;
+                }
+                // Edges: 93 count, each 72 type then its fields.
+                let Some(n93) = find(i, 93) else { break };
+                let count = int(n93).clamp(0, 100_000) as usize;
+                let mut ring: Vec<Point> = Vec::new();
+                let mut k = n93 + 1;
+                let mut done = 0;
+                while done < count && k < f.len() {
+                    if f[k].code != 72 {
+                        k += 1;
+                        continue;
+                    }
+                    let kind = int(k);
+                    let at = |code: i32| (k + 1..f.len().min(k + 16)).find(|&j| f[j].code == code).map(num);
+                    match kind {
+                        1 => {
+                            if let (Some(x0), Some(y0), Some(x1), Some(y1)) = (at(10), at(20), at(11), at(21)) {
+                                ring.push([x0, y0]);
+                                ring.push([x1, y1]);
+                            }
+                        }
+                        2 => {
+                            if let (Some(cx), Some(cy), Some(r), Some(a0), Some(a1)) = (at(10), at(20), at(40), at(50), at(51)) {
+                                let ccw = at(73).is_none_or(|v| v != 0.0);
+                                // A clockwise edge gives its angles measured clockwise.
+                                let (a0, mut a1) = if ccw { (a0.to_radians(), a1.to_radians()) } else { (-a0.to_radians(), -a1.to_radians()) };
+                                if ccw { while a1 < a0 { a1 += std::f64::consts::TAU; } } else { while a1 > a0 { a1 -= std::f64::consts::TAU; } }
+                                let steps = (((a1 - a0).abs() / 0.1).ceil() as usize).clamp(1, 200);
+                                for s in 0..=steps {
+                                    let t = a0 + (a1 - a0) * s as f64 / steps as f64;
+                                    ring.push([cx + r * t.cos(), cy + r * t.sin()]);
+                                }
+                            }
+                        }
+                        3 => {
+                            if let (Some(cx), Some(cy), Some(mx), Some(my), Some(ratio), Some(a0), Some(a1)) = (at(10), at(20), at(11), at(21), at(40), at(50), at(51)) {
+                                let ccw = at(73).is_none_or(|v| v != 0.0);
+                                let (a0, mut a1) = (a0.to_radians(), a1.to_radians());
+                                if ccw { while a1 < a0 { a1 += std::f64::consts::TAU; } } else { while a1 > a0 { a1 -= std::f64::consts::TAU; } }
+                                let steps = (((a1 - a0).abs() / 0.1).ceil() as usize).clamp(1, 200);
+                                let minor = [-my * ratio, mx * ratio];
+                                for s in 0..=steps {
+                                    let t = a0 + (a1 - a0) * s as f64 / steps as f64;
+                                    ring.push([cx + mx * t.cos() + minor[0] * t.sin(), cy + my * t.cos() + minor[1] * t.sin()]);
+                                }
+                            }
+                        }
+                        _ => {
+                            // A spline edge: its control points, roughly.
+                            let mut j = k + 1;
+                            while j < f.len() && f[j].code != 72 && f[j].code != 97 && f[j].code != 92 {
+                                if f[j].code == 10 && f.get(j + 1).is_some_and(|g| g.code == 20) {
+                                    ring.push([num(j), num(j + 1)]);
+                                }
+                                j += 1;
+                            }
+                        }
+                    }
+                    done += 1;
+                    k += 1;
+                }
+                ring.dedup_by(|a, b| (a[0] - b[0]).abs() < 1e-9 && (a[1] - b[1]).abs() < 1e-9);
+                loops.push(ring);
+                i = k;
+                continue;
+            }
+            53 => {
+                // A pattern line: 53 angle, 43/44 base, 45/46 offset.
+                let ang = num(i);
+                let get = |code: i32| (i + 1..f.len().min(i + 6)).find(|&j| f[j].code == code).map(num).unwrap_or(0.0);
+                patterns.push((ang, [get(43), get(44)], [get(45), get(46)]));
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    loops.retain(|l| l.len() >= 3);
+    if solid || loops.is_empty() || patterns.is_empty() {
+        return Vec::new();
+    }
+    let pts = loops.iter().flatten();
+    let (lo, hi) = pts.fold(([f64::MAX; 2], [f64::MIN; 2]), |(lo, hi), p| ([lo[0].min(p[0]), lo[1].min(p[1])], [hi[0].max(p[0]), hi[1].max(p[1])]));
+    let diag = (hi[0] - lo[0]).hypot(hi[1] - lo[1]);
+    let mut out = Vec::new();
+    for (ang, base, offset) in patterns {
+        let u = [ang.to_radians().cos(), ang.to_radians().sin()];
+        let n = [-u[1], u[0]];
+        // The spacing between lines, across them.
+        let gap = (offset[0] * n[0] + offset[1] * n[1]).abs();
+        if gap < 1e-9 {
+            continue;
+        }
+        let across = |p: Point| (p[0] - base[0]) * n[0] + (p[1] - base[1]) * n[1];
+        let corners = [lo, [hi[0], lo[1]], hi, [lo[0], hi[1]]];
+        let (amin, amax) = corners.iter().map(|&c| across(c)).fold((f64::MAX, f64::MIN), |(a, b), v| (a.min(v), b.max(v)));
+        let mut step = gap;
+        while (amax - amin) / step > 4000.0 {
+            step *= 2.0;
+        }
+        let mut k = (amin / step).ceil();
+        while k * step <= amax {
+            let o = [base[0] + n[0] * k * step, base[1] + n[1] * k * step];
+            // Where the line o + t u crosses the loops.
+            let mut ts: Vec<f64> = Vec::new();
+            for ring in &loops {
+                for j in 0..ring.len() {
+                    let (p, q) = (ring[j], ring[(j + 1) % ring.len()]);
+                    let d = [q[0] - p[0], q[1] - p[1]];
+                    let den = u[0] * d[1] - u[1] * d[0];
+                    if den.abs() < 1e-12 {
+                        continue;
+                    }
+                    let w = [p[0] - o[0], p[1] - o[1]];
+                    let s = (w[0] * u[1] - w[1] * u[0]) / den;
+                    // Half-open, so a line through a vertex crosses once.
+                    if (0.0..1.0).contains(&s) {
+                        ts.push((w[0] * d[1] - w[1] * d[0]) / den);
+                    }
+                }
+            }
+            ts.sort_by(f64::total_cmp);
+            for pair in ts.chunks(2) {
+                if let [t0, t1] = pair {
+                    if t1 - t0 > 1e-6 * diag {
+                        out.push(([o[0] + u[0] * t0, o[1] + u[1] * t0], [o[0] + u[0] * t1, o[1] + u[1] * t1]));
+                    }
+                }
+            }
+            k += 1.0;
+        }
+    }
+    out
+}
+
+/// The points along a bulged polyline segment from `p` to `q`, after `p` and before `q`.
+fn bulge_points(p: Point, q: Point, bulge: f64) -> Vec<Point> {
+    let Some(c) = crate::geom::bulge_centre(p, q, bulge) else { return Vec::new() };
+    let r = (p[0] - c[0]).hypot(p[1] - c[1]);
+    let a0 = (p[1] - c[1]).atan2(p[0] - c[0]);
+    let sweep = 4.0 * bulge.atan();
+    let steps = ((sweep.abs() / 0.1).ceil() as usize).clamp(1, 200);
+    (1..steps).map(|s| {
+        let t = a0 + sweep * s as f64 / steps as f64;
+        [c[0] + r * t.cos(), c[1] + r * t.sin()]
+    }).collect()
 }
 
 fn lwpolyline(record: &Record) -> Shape {
@@ -912,6 +1119,34 @@ mod tests {
         let Shape::Polyline { vertices, closed } = d.entities[0].shape.clone() else { panic!() };
         assert!(!closed && vertices.len() == 33);
         assert!(vertices.iter().any(|v| close(v.0, [0.0, 5.0])) && close(vertices.last().unwrap().0, [-10.0, 0.0]));
+    }
+
+    #[test]
+    fn a_hatch_is_read_as_its_pattern_lines_inside_its_boundary() {
+        // Two ANSI31 hatches (45 degrees, 3.175 apart) on layer SECTION: a 20 x 30 rectangle of
+        // line edges, and a polyline round the rest of a 60 x 30 block, a 20 x 18 bore left out.
+        let path = format!("{}/tests/drawings/real/hatched-block.dxf", env!("CARGO_MANIFEST_DIR"));
+        let d = read(&std::fs::read(path).unwrap()).unwrap();
+        let lines: Vec<(Point, Point)> = d
+            .entities
+            .iter()
+            .filter(|e| e.layer == "SECTION HATCH")
+            .filter_map(|e| match e.shape { Shape::Line { a, b } => Some((a, b)), _ => None })
+            .collect();
+        assert!(lines.len() > 20, "{}", lines.len());
+        for (a, b) in &lines {
+            // At 45 degrees, inside the block and out of the bore.
+            assert!(((b[1] - a[1]) - (b[0] - a[0])).abs() < 1e-6);
+            for p in [a, b] {
+                assert!(p[0] > -1e-6 && p[0] < 60.0 + 1e-6 && p[1] > -1e-6 && p[1] < 30.0 + 1e-6, "{p:?}");
+            }
+            let mid = [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0];
+            assert!(!(mid[0] > 20.0 && mid[0] < 40.0 && mid[1] > 12.0), "{mid:?}");
+        }
+        // The hatched area is covered: 3.175 apart, its lines' total length is its area / 3.175.
+        let total: f64 = lines.iter().map(|(a, b)| (b[0] - a[0]).hypot(b[1] - a[1])).sum();
+        let area = 60.0 * 30.0 - 20.0 * 18.0;
+        assert!((total * 3.175 / area - 1.0).abs() < 0.05, "{}", total * 3.175 / area);
     }
 
     #[test]

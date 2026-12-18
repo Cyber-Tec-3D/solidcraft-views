@@ -264,8 +264,10 @@ Scanned or flat-photographed drawings, as PNG or JPEG, open too. No AI: classic 
   as a bore has its other wall; an outline edge, or the edge of a face seen beyond the cut, has
   no cut face across from it. The hatching is the slanted lines most of which run together (a
   leader or a radius's dimension among them left out); on a scan, slanted dashed lines count
-  too (hatching traced heavy can be joined as dashes). This works in PDFs and in DXFs whose
-  hatching is lines (exploded); DXF hatch entities are not read yet.
+  too (hatching traced heavy can be joined as dashes). This works in PDFs, scans, and DXFs
+  whose hatching is lines (exploded) or HATCH entities: a HATCH is read as its pattern's lines
+  clipped to its boundary (polyline or edge loops, islands as holes; dashes drawn whole, a solid
+  fill left out), on a layer named for hatching.
 - **Sizes**: the pixel size comes from the resolution in the file, or the one given when it is
   opened. When neither says (web images and screenshots), an image the shape of a whole standard
   page is taken as that page, the size (A4, A3, ...) that gives its outlines ISO 128's usual
