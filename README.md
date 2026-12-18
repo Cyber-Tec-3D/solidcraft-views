@@ -86,6 +86,16 @@ thick, with every hole and shape inside it cut through. The thickness comes from
 extrude and the through cuts follow. (A scan's words are not read, only its numbers, so give a
 scan's thickness in the form.)
 
+**Sketching over the image by hand.** When the plugin gets a scan wrong, set **Mode** to
+*image to sketch over*: a PNG or JPEG drawing opens as a canvas image instead, on the XY plane,
+centred on the origin, half see-through, and nothing is traced. It is sized to the part's full
+size from the scan's resolution (from the file, the page it fills, or **Scan resolution**) and
+its scale (**Drawing scale**, or worked out from the numbers printed on it), and turned straight
+if it was scanned turned, so a length drawn over it is the part's length. The report says what
+the size came from; check it on a length you know with Calibrate Canvas, then sketch over the
+views (or trace one with Canvas to Sketch). DXF and PDF drawings are read as they are and are
+not opened this way.
+
 **Photos of parts.** Print `docs/marker-sheet-a4.pdf` at 100% (its scale bar should measure
 100 mm), lay a flat part on it between the corner ticks, and photograph it from above with all
 four black squares in view. Open the photo with the part's **Thickness** and it opens as a plate:

@@ -1,7 +1,7 @@
 {
   "id": "solidcraft-views",
   "name": "Model from Views",
-  "version": "0.35.0",
+  "version": "0.36.0",
   "description": "Opens a DXF, vector PDF or scanned drawing, or a photo of a flat part on a printed marker sheet, as a part driven by its dimensions.",
   "min_host_version": "0.52.0",
   "updates": {
@@ -30,6 +30,16 @@
         "input_schema": {
           "type": "object",
           "properties": {
+            "mode": {
+              "type": "string",
+              "title": "Mode",
+              "enum": [
+                "build the part",
+                "image to sketch over"
+              ],
+              "default": "build the part",
+              "description": "Build the part from the drawing's views, or, for a PNG or JPEG, open the drawing as an image at the part's full size (from its resolution and scale) to sketch over by hand."
+            },
             "projection": {
               "type": "string",
               "title": "Projection",

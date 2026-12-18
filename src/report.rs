@@ -522,7 +522,7 @@ fn plural(n: usize, word: &str) -> String {
 
 /// Rounds to 0.001, which is finer than any drawing is dimensioned, so test results and the
 /// summary do not carry floating-point noise.
-fn round(v: f64) -> f64 {
+pub(crate) fn round(v: f64) -> f64 {
     let r = (v * 1000.0).round() / 1000.0;
     if r == 0.0 { 0.0 } else { r }
 }

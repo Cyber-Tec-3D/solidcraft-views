@@ -15,6 +15,7 @@ mod features;
 mod fillets;
 mod geom;
 mod glyphs;
+mod manual;
 /// Maps that iterate in the same order on every run: the readers' results never depend on a
 /// random hash seed (std's HashMap is seeded randomly on most targets, not in the sandbox).
 mod map {
@@ -63,6 +64,24 @@ impl Guest for Importer {
             )));
         }
         let bytes = read_all(file.size)?;
+        let scale = match options.get("scale").and_then(Value::as_str).map(str::trim) {
+            None | Some("") => None,
+            Some(s) if s.eq_ignore_ascii_case("auto") => None,
+            Some(s) => Some(parse_scale(s).ok_or_else(|| invalid("scale", "write the drawing's scale as 1:1, 1:2, 2:1 and so on, or auto"))?),
+        };
+        let dpi = options.get("dpi").and_then(Value::as_f64).filter(|d| *d > 0.0);
+        match options.get("mode").and_then(Value::as_str).unwrap_or("build the part") {
+            "build the part" => {}
+            "image to sketch over" => {
+                let stem = file.name.rsplit_once('.').map_or(file.name.as_str(), |(s, _)| s);
+                let (design, reply) = manual::open(&file.name, stem, &bytes, scale, dpi)?;
+                for chunk in design.to_string().as_bytes().chunks(CHUNK) {
+                    host_design::write(chunk)?;
+                }
+                return Ok(reply.to_string());
+            }
+            other => return Err(invalid("mode", format!("`{other}` is not build the part or image to sketch over"))),
+        }
         let mut from_scan = None;
         let mut from_photo = None;
         let thickness_mm = options.get("thickness").and_then(Value::as_f64).filter(|t| *t > 0.0);
@@ -82,12 +101,6 @@ impl Guest for Importer {
                 return Err(invalid("file", "the marker sheet's four black squares were not found: print docs/marker-sheet-a4.pdf at 100%, lay the part on it and photograph it with all four squares in view"));
             } else {
                 // "auto" (or nothing): the numbers printed on the scan say the scale, else 1:1.
-                let scale = match options.get("scale").and_then(Value::as_str).map(str::trim) {
-                    None | Some("") => None,
-                    Some(s) if s.eq_ignore_ascii_case("auto") => None,
-                    Some(s) => Some(parse_scale(s).ok_or_else(|| invalid("scale", "write the drawing's scale as 1:1, 1:2, 2:1 and so on, or auto"))?),
-                };
-                let dpi = options.get("dpi").and_then(Value::as_f64).filter(|d| *d > 0.0);
                 let (d, info) = scan::read(&bytes, scale, dpi).map_err(|e| invalid("file", e))?;
                 from_scan = Some(info);
                 (d, None)
@@ -315,7 +328,7 @@ fn too_small(got: [f64; 3], expected: [Option<f64>; 3]) -> Option<String> {
     })
 }
 
-fn invalid(field: &str, reason: impl ToString) -> PluginError {
+pub(crate) fn invalid(field: &str, reason: impl ToString) -> PluginError {
     PluginError::InvalidInput(FieldFailure { field: field.into(), reason: reason.to_string() })
 }
 

@@ -1,0 +1,9 @@
+{
+  "entry": "drawing",
+  "description": "A JPEG scan turned 1.2 degrees opened as an image to sketch over: turned back, at its size from the file's 150 dpi; its numbers do not say a scale, so 1:1, flagged.",
+  "file": "drawings/scan/mounting-bracket.jpg",
+  "params": {"mode": "image to sketch over"},
+  "expect": {
+    "reply": {"loss_report": {"summary": "Opened the drawing as an image to sketch over, at 1:1: 419.9 x 297 mm at the part's size, on the XY plane. Sketch on it, or trace it with Canvas to Sketch."}}
+  }
+}
