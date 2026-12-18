@@ -279,7 +279,11 @@ Scanned or flat-photographed drawings, as PNG or JPEG, open too. No AI: classic 
   scan. A diameter or radius is found from its number too ("Ø30", "2xØ10", "R10"): printed on
   or beside a straight leader (or a line across the circle) that runs through a circle's or an
   arc's centre and ends on it, it is that circle's diameter or that arc's radius (an R only an
-  arc's), placed as a parameter like the rest. A diameter given as a straight dimension across a
+  arc's), placed as a parameter like the rest. The leader may be traced as any kind of line
+  (one crossing hatching can read as dashed). A round too small to trace (an R3 at 1:2 is 1.5 mm
+  on the paper) shows as a sharp corner: an R whose leader ends on a sharp corner of the outline
+  is that corner's radius, and the corner is filleted to it once the part is built (if the
+  app cannot make that fillet, the corner stays sharp and the R is reported not placed). A diameter given as a straight dimension across a
   cylinder's side ("Ø50" across a boss in the front view) drives the circle it is the width of
   in the other view, with the sides kept either side of its centre. Not yet: angles, and words
   (notes, titles), which are not read. Check the sizes against the drawing.

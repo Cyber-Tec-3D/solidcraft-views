@@ -2314,12 +2314,12 @@ fn radial_from_numbers(entities: &[Entity], words: &[(String, Point, f64, f64)],
         .collect();
     let lines: Vec<(Point, Point)> = entities
         .iter()
-        .filter(|e| e.style == Style::Solid)
         .filter_map(|e| match e.shape {
             Shape::Line { a, b } if dist(a, b) > arrow * 0.5 => Some((a, b)),
             _ => None,
         })
         .collect();
+    let corners = outline_corners(entities, arrow * 0.25);
     let mut out = Vec::new();
     let mut used = Vec::new();
     let mut circle_used = vec![false; circles.len()];
@@ -2382,7 +2382,22 @@ fn radial_from_numbers(entities: &[Entity], words: &[(String, Point, f64, f64)],
                 }
             }
         }
-        let Some((_, c, tip)) = best else { continue };
+        let Some((_, c, tip)) = best else {
+            // An R with no arc: a round too small to trace (a millimetre or two on the paper)
+            // shows as a sharp corner of the outline, where its leader ends. Given as a radius
+            // whose centre and tip are that corner, for the corner to be filleted.
+            if radius_text {
+                if let Some(corner) = leader_corner(&lines, &corners, *centre, half, *height, arrow) {
+                    used.push(k);
+                    out.push(Entity {
+                        shape: Shape::Dimension { kind: crate::dxf::DimensionKind::Radius, value: None, text: Some(text.clone()), at: Some(corner), from: Some(corner), to: Some(corner), angle: 0.0, lines: None },
+                        layer: pdf::DIMENSION_LAYER.into(),
+                        style: Style::Solid,
+                    });
+                }
+            }
+            continue;
+        };
         let (cc, _, _) = circles[c];
         let shape = if radius_text {
             Shape::Dimension { kind: crate::dxf::DimensionKind::Radius, value: None, text: Some(text.clone()), at: Some(tip), from: Some(cc), to: Some(tip), angle: 0.0, lines: None }
@@ -2395,6 +2410,84 @@ fn radial_from_numbers(entities: &[Entity], words: &[(String, Point, f64, f64)],
         out.push(Entity { shape, layer: pdf::DIMENSION_LAYER.into(), style: Style::Solid });
     }
     (out, used)
+}
+
+/// The sharp corners of the outline: where the ends of two outline lines meet (within `tol`),
+/// at between 30 and 150 degrees to each other.
+fn outline_corners(entities: &[Entity], tol: f64) -> Vec<Point> {
+    let ends: Vec<(Point, [f64; 2])> = entities
+        .iter()
+        .filter(|e| e.layer == "0" && e.style == Style::Solid)
+        .filter_map(|e| match e.shape {
+            Shape::Line { a, b } if dist(a, b) > 1e-9 => {
+                let l = dist(a, b);
+                let u = [(b[0] - a[0]) / l, (b[1] - a[1]) / l];
+                Some([(a, u), (b, [-u[0], -u[1]])])
+            }
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    let cell = tol.max(1e-9) * 2.0;
+    let key = |p: Point| ((p[0] / cell).floor() as i64, (p[1] / cell).floor() as i64);
+    let mut grid: HashMap<(i64, i64), Vec<usize>> = HashMap::default();
+    for (i, (p, _)) in ends.iter().enumerate() {
+        grid.entry(key(*p)).or_default().push(i);
+    }
+    let mut out: Vec<Point> = Vec::new();
+    for (i, &(p, u)) in ends.iter().enumerate() {
+        let (cx, cy) = key(p);
+        for dx in -1..=1 {
+            for dy in -1..=1 {
+                for &j in grid.get(&(cx + dx, cy + dy)).into_iter().flatten() {
+                    let (q, v) = ends[j];
+                    let cos = u[0] * v[0] + u[1] * v[1];
+                    if j > i && dist(p, q) <= tol && cos.abs() < 0.87 {
+                        let m = [(p[0] + q[0]) / 2.0, (p[1] + q[1]) / 2.0];
+                        if !out.iter().any(|o| dist(*o, m) <= tol) {
+                            out.push(m);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The outline corner a radius's leader points at: a straight line by the number (as for a
+/// radius on an arc) with an end within `arrow` of the corner, the line carried on passing it
+/// within half that. The nearest such corner to its line.
+fn leader_corner(lines: &[(Point, Point)], corners: &[Point], centre: Point, half: f64, height: f64, arrow: f64) -> Option<Point> {
+    let mut best: Option<(f64, Point)> = None;
+    for &(a, b) in lines {
+        let len = dist(a, b);
+        let u = [(b[0] - a[0]) / len, (b[1] - a[1]) / len];
+        let rel = [centre[0] - a[0], centre[1] - a[1]];
+        let along = rel[0] * u[0] + rel[1] * u[1];
+        let off = (rel[0] * u[1] - rel[1] * u[0]).abs();
+        if off > 1.5 * height || along < -(half + height) || along > len + half + height {
+            continue;
+        }
+        for &c in corners {
+            // The end nearer the corner is the tip; the number is out the other way.
+            let (tip, other) = if dist(a, c) < dist(b, c) { (a, b) } else { (b, a) };
+            if dist(tip, c) > arrow {
+                continue;
+            }
+            let rc = [c[0] - a[0], c[1] - a[1]];
+            let pass = (rc[0] * u[1] - rc[1] * u[0]).abs();
+            let towards = (centre[0] - tip[0]) * (other[0] - tip[0]) + (centre[1] - tip[1]) * (other[1] - tip[1]);
+            if pass > 0.5 * arrow || towards <= 0.0 {
+                continue;
+            }
+            let score = dist(tip, c) + pass;
+            if best.is_none_or(|b| score < b.0) {
+                best = Some((score, c));
+            }
+        }
+    }
+    best.map(|b| b.1)
 }
 
 /// A short thin piece of an outline: where a hatch line or a dimension's arrowhead meets an edge,
@@ -4152,6 +4245,20 @@ mod tests {
         let Shape::Dimension { kind, from: Some(from), to: Some(to), .. } = &dims[0].shape else { panic!() };
         assert_eq!(*kind, crate::dxf::DimensionKind::Diameter);
         assert!((dist(*from, *to) - 20.0).abs() < 1e-9 && (from[0] - 10.0 * s).abs() < 1e-9);
+    }
+
+    #[test]
+    fn an_r_on_a_leader_to_a_sharp_corner_is_that_corners_radius() {
+        // An outline's corner at the origin, a leader from just off it out to an R3 at 45
+        // degrees: the round is too small to trace, so the R is given at the corner.
+        let line = |a: Point, b: Point, layer: &str| Entity { shape: Shape::Line { a, b }, layer: layer.into(), style: Style::Solid };
+        let entities = vec![line([0.0, -40.0], [0.0, 0.0], "0"), line([0.0, 0.0], [-40.0, 0.0], "0"), line([1.0, 1.0], [20.0, 20.0], THIN)];
+        let words = vec![("R3".to_string(), [22.0, 25.0], 45.0, 5.0)];
+        let (dims, used) = radial_from_numbers(&entities, &words, &[], 3.5 / pdf::MM_PER_PT);
+        assert_eq!(used, vec![0]);
+        let Shape::Dimension { kind, from: Some(from), to: Some(to), .. } = &dims[0].shape else { panic!() };
+        assert_eq!(*kind, crate::dxf::DimensionKind::Radius);
+        assert!(dist(*from, [0.0, 0.0]) < 1e-9 && from == to);
     }
 
     #[test]

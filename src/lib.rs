@@ -198,7 +198,7 @@ impl Guest for Importer {
         // Kept only when it builds and comes out the same size as with the corners drawn round
         // (a fillet that takes the wrong edge, or none, changes it).
         if built.solid && problem.is_none() && cut_problem.is_none() {
-            let (sharp, sharp_layout, corners) = fillets::sharpen(&drawing, &layout, &found.cuts);
+            let (sharp, sharp_layout, corners) = fillets::sharpen(&drawing, &layout, &found.cuts, scale);
             if !corners.is_empty() {
                 let expected = layout.part_size().map(|v| v.map(|v| v * scale));
                 let mut trial = design::build(stem, &sharp, &sharp_layout, scale, true, &found.cuts);
@@ -209,11 +209,22 @@ impl Guest for Importer {
                         let tol = ((biggest * 1e-3).max(3.0 * drawing.precision) + 1e-6) * scale;
                         let step = if drawing.precision > 0.0 { 0.5 } else { 1e-3 };
                         let driven = trial.radii.clone();
-                        let radii = fillets::add(&mut trial.design, &corners, &edges, &driven, scale, tol, |r| ((r / step).round() * step).max(step));
-                        if !radii.is_empty() {
+                        let mut made = fillets::add(&mut trial.design, &corners, &edges, &driven, scale, tol, |r| ((r / step).round() * step).max(step));
+                        // Those the app cannot make (a round larger than the faces beside its
+                        // edge allow) are left out, the corner sharp.
+                        if let Ok(failing) = failing_features(&trial.design) {
+                            if made.iter().any(|m| failing.contains(&m.name)) {
+                                if let Some(list) = trial.design["features"].as_array_mut() {
+                                    list.retain(|f| f["name"].as_str().is_none_or(|n| !failing.iter().any(|x| x == n)));
+                                }
+                                made.retain(|m| !failing.contains(&m.name));
+                            }
+                        }
+                        if !made.is_empty() {
                             if let (Ok(after), Ok(before)) = (check(&trial.design, expected), check(&built.design, expected)) {
                                 if (after - before).abs() <= 0.005 * before {
-                                    trial.fillets = radii;
+                                    trial.fillets = made.iter().map(|m| (m.chamfer, m.size)).collect();
+                                    trial.placed.extend(made.iter().filter_map(|m| m.dim));
                                     built = trial;
                                 }
                             }
@@ -223,6 +234,12 @@ impl Guest for Importer {
             }
         }
 
+        // A radius on a sharp corner is placed when the corner was filleted.
+        for i in std::mem::take(&mut built.corners) {
+            if !built.placed.contains(&i) {
+                built.unplaced.push((i, "it rounds a corner too small to trace, which could not be filleted"));
+            }
+        }
         let text = built.design.to_string();
         for chunk in text.as_bytes().chunks(CHUNK) {
             host_design::write(chunk)?;
@@ -308,6 +325,19 @@ fn check(design: &Value, expected: [Option<f64>; 3]) -> Result<f64, String> {
         }
     }
     Ok(reply["bodies"][0]["volume_mm3"].as_f64().or_else(|| reply["total"]["volume_mm3"].as_f64()).unwrap_or(0.0))
+}
+
+/// The names of the design's features the app could not make.
+fn failing_features(design: &Value) -> Result<Vec<String>, String> {
+    let text = design.to_string();
+    for chunk in text.as_bytes().chunks(CHUNK) {
+        evaluate::stage(chunk).map_err(|e| format!("{e:?}"))?;
+    }
+    let reply = evaluate::run("document.inspect", "{}").map_err(|e| format!("{e:?}"));
+    evaluate::reset();
+    let reply: Value = serde_json::from_str(&reply?).map_err(|e| e.to_string())?;
+    let timeline = reply["timeline"].as_array().ok_or("no timeline")?;
+    Ok(timeline.iter().filter(|f| !f["error"].is_null()).filter_map(|f| f["name"].as_str().map(str::to_string)).collect())
 }
 
 /// Whether a solid `got` (its box's sizes, mm) is far smaller than the views say the part is
