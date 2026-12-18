@@ -218,6 +218,9 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
     // Diameters and radii placed: the view, the circle's centre and radius on its sketch, and
     // the parameter as a diameter (an expression for a radius).
     let mut rounds: Vec<(Role, Point, f64, String)> = Vec::new();
+    // Diameters given straight across a side view (a boss's or a bore's sides): the axis, value,
+    // parameter, view and span, as `sizes`.
+    let mut across: Vec<(Axis, f64, String, Role, [f64; 2])> = Vec::new();
     for (i, entity) in drawing.entities.iter().enumerate() {
         let Shape::Dimension { kind, value, text, from, to, angle, lines, .. } = &entity.shape else { continue };
         if *kind == DimensionKind::Angular {
@@ -295,6 +298,9 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
                     if let Some((shown, _)) = axes(step.role) {
                         let s = sign(step.role, shown[ax]);
                         let (a, b) = (s * lo, s * hi);
+                        if text.as_deref().is_some_and(|t| t.contains('Ø')) {
+                            across.push((shown[ax], value, param.clone(), step.role, [a.min(b), a.max(b)]));
+                        }
                         sizes.push((shown[ax], value, param, step.role, [a.min(b), a.max(b)]));
                     }
                     done = true;
@@ -318,6 +324,7 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
     // Where another view has its own dimension of that span, that one becomes the expression.
     let full = [x, y, z].map(|v| v.map(|v| v * scale));
     let mut linked_sizes = 0;
+    let mut linked_sizes_across = 0;
     let mut derived: Vec<String> = Vec::new();
     for (axis, value, param, role, span) in sizes.clone() {
         if derived.contains(&param) {
@@ -349,6 +356,53 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
             }
         }
     }
+    // A diameter given straight across a side view drives the circle it is the width of in
+    // another view (the same size, spanning the same levels): the circle's diameter is that
+    // parameter, and so (below) the circle drives the sides in the other views as well.
+    for (axis, value, param, role, span) in across {
+        let mut driven = false;
+        for step in steps.iter_mut().filter(|st| st.role != role) {
+            let Some((shown, _)) = axes(step.role) else { continue };
+            let Some(k) = shown.iter().position(|&a| a == axis) else { continue };
+            let s = sign(step.role, axis);
+            let slack = 3.0 * drawing.precision * scale + 1e-3;
+            let found = step.sketch.round.iter().copied().find(|&(pc, r, _)| {
+                let c = step.sketch.pos[pc][k];
+                let (a, b) = (s * (c - r), s * (c + r));
+                (2.0 * r - value).abs() <= slack && (a.min(b) - span[0]).abs() <= slack && (a.max(b) - span[1]).abs() <= slack
+            });
+            let Some((pc, r, curve)) = found else { continue };
+            if step.sketch.diameter_of(curve, value, &format!("d{}", next_param + 1), &param) {
+                next_param += 1;
+                linked_sizes_across += 1;
+                driven = true;
+                if step.cut_only.is_none() {
+                    rounds.push((step.role, step.sketch.pos[pc], r, param.clone()));
+                }
+            }
+        }
+        // On its own view, the near side stays the circle's centre less half the diameter, so
+        // the sides spread either side of the centre as the circle does.
+        if driven {
+            let (near, middle) = (span[0], (span[0] + span[1]) / 2.0);
+            for step in steps.iter_mut().filter(|st| st.role == role && st.cut_only.is_none()) {
+                let Some((shown, _)) = axes(step.role) else { continue };
+                let Some(ax) = shown.iter().position(|&a| a == axis) else { continue };
+                let s2 = sign(step.role, axis);
+                let (from, to) = ((s2 * near).min(0.0), (s2 * near).max(0.0));
+                // (Its other dimensions may touch both levels, each to a third: unlike in the
+                // other views, check for one between these two.)
+                if near > 1e-3 && !step.sketch.measures(ax, from, to) {
+                    let name = format!("d{}", next_param + 1);
+                    if step.sketch.link(ax, from, to, near, &name, &format!("{} - ({param}) / 2", number(middle))) {
+                        next_param += 1;
+                        linked_sizes_across += 1;
+                    }
+                }
+            }
+        }
+    }
+    linked_sizes += linked_sizes_across;
     // A circle's diameter drives the lines at its sides in the other views (a boss's or a hole's
     // sides), and keeps them either side of its centre.
     let radii: Vec<(Role, f64, String)> = rounds
@@ -1174,6 +1228,16 @@ impl Sketch {
         touches(lo) && touches(hi)
     }
 
+    /// Whether this sketch has a dimension along axis `ax` from level `lo` to level `hi`.
+    fn measures(&self, ax: usize, lo: f64, hi: f64) -> bool {
+        let kind = if ax == 0 { "distance_x" } else { "distance_y" };
+        let at = |c: &Value, k: &str| c[k].as_u64().map(|i| self.pos[i as usize][ax]);
+        self.dimensions.iter().any(|(c, _, _, _, _)| {
+            c["type"] == kind
+                && matches!((at(c, "p"), at(c, "q")), (Some(p), Some(q)) if (p.min(q) - lo).abs() < 1e-3 && (p.max(q) - hi).abs() < 1e-3)
+        })
+    }
+
     /// This sketch's own dimension along axis `ax` from level `lo` to `hi`, if it has one with no
     /// expression yet: it becomes the expression `expr`. Returns its parameter.
     fn tie(&mut self, ax: usize, lo: f64, hi: f64, expr: &str) -> Option<String> {
@@ -1216,6 +1280,16 @@ impl Sketch {
         let (p, q) = if self.pos[p][ax] <= self.pos[q][ax] { (p, q) } else { (q, p) };
         let constraint = json!({"p": p, "q": q, "type": if ax == 0 { "distance_x" } else { "distance_y" }});
         self.dimensions.push((constraint, param.to_string(), value, Some(expr.to_string()), "mm"));
+        true
+    }
+
+    /// A diameter on circle (or arc) `curve` whose parameter `param` is the expression `expr`,
+    /// unless it has one already.
+    fn diameter_of(&mut self, curve: usize, value: f64, param: &str, expr: &str) -> bool {
+        if self.dimensions.iter().any(|(c, _, _, _, _)| c["c"].as_u64() == Some(curve as u64)) {
+            return false;
+        }
+        self.dimensions.push((json!({"c": curve, "type": "diameter"}), param.to_string(), value, Some(expr.to_string()), "mm"));
         true
     }
 

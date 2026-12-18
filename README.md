@@ -69,7 +69,8 @@ new design with:
   views that show the same span (the whole part's size, or edges at both ends of it), as the
   expression naming it; where another view has its own dimension of that span, it becomes that
   expression. A circle's diameter drives the lines at its sides in the other views, either side
-  of its centre, so a boss's or a hole's diameter changes it everywhere. The extrudes that run
+  of its centre, so a boss's or a hole's diameter changes it everywhere; a diameter dimensioned
+  across the sides instead (a "Ø" width) drives the circle the same way. The extrudes that run
   through the part take their distance from it. A blind hole or pocket takes its depth from the
   dimension of that size, and one cut from a face starts at the part's size less that depth. A
   countersink's draft is half its angle dimension. So changing a dimension in **Parameters**
@@ -278,8 +279,10 @@ Scanned or flat-photographed drawings, as PNG or JPEG, open too. No AI: classic 
   scan. A diameter or radius is found from its number too ("Ø30", "2xØ10", "R10"): printed on
   or beside a straight leader (or a line across the circle) that runs through a circle's or an
   arc's centre and ends on it, it is that circle's diameter or that arc's radius (an R only an
-  arc's), placed as a parameter like the rest. Not yet: a diameter given as a straight dimension
-  across a cylinder's side, angles, and words (notes, titles), which are not read. Check the sizes against the drawing.
+  arc's), placed as a parameter like the rest. A diameter given as a straight dimension across a
+  cylinder's side ("Ø50" across a boss in the front view) drives the circle it is the width of
+  in the other view, with the sides kept either side of its centre. Not yet: angles, and words
+  (notes, titles), which are not read. Check the sizes against the drawing.
 
 - **One line weight** (hand drawings, some CAD prints): with no thin lines to set aside, a
   dimension is told by its shape. Its line ends square on an extension line that runs a little
@@ -289,7 +292,7 @@ Scanned or flat-photographed drawings, as PNG or JPEG, open too. No AI: classic 
   hole's or fillet's centre, a centre line runs a little past the view it crosses, and lettering
   is a small cluster of strokes. Dashes (hidden and centre lines) are kept and joined.
 
-Not yet: a scan's angles and its diameters dimensioned across a side view, and photos taken at an angle. A chamfer smaller than one and a half
+Not yet: a scan's angles, and photos taken at an angle. A chamfer smaller than one and a half
 rounding steps (under about 0.75 mm) cannot be told from a corner the scan rounded, so it is
 squared off. Fillets are found inside traced lines: a short curved stretch between two
 straight edges is fitted as the arc tangent to both (only its radius is fitted, to every pixel of
@@ -336,7 +339,7 @@ dimensions, more pages, and text drawn as lines. Then the other inputs, each fee
 views, features and dimensions:
 - **Scans of CAD drawings**: flatten the page, threshold it, thin the lines and fit lines and
   arcs, then as for PDF; straight dimensions, diameters and radii found from their printed
-  numbers. Next: diameters across side views, and angles.
+  numbers. Next: angles.
 - **Photos and field sketches**: forgiving snapping, and the user types each dimension's value.
 - **Photos of the object**, with a printed marker for scale.
 
