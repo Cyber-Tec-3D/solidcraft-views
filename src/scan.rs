@@ -283,8 +283,11 @@ pub fn read(bytes: &[u8], scale: Option<f64>, dpi: Option<f64>) -> Result<(Drawi
         }
     }
     used.extend(radial_used);
+    let (angles, angles_used) = angles_from_numbers(&out, &numbers_pt, &used, 1.5 * pt_per_px);
+    used.extend(angles_used);
     out.extend(dims);
     out.extend(radial);
+    out.extend(angles);
     let mut unmatched = Vec::new();
     for (k, (text, centre, _, _)) in numbers_pt.iter().enumerate() {
         if !used.contains(&k) {
@@ -309,6 +312,8 @@ pub fn read(bytes: &[u8], scale: Option<f64>, dpi: Option<f64>) -> Result<(Drawi
     for e in entities.iter_mut().filter(|e| e.layer == THIN) {
         e.layer = if e.style == Style::Solid { THIN_ANNOTATION.into() } else { "0".into() };
     }
+    hidden_to_edges(&mut entities, 1.5 * scale, fuzz * pdf::MM_PER_PT * scale);
+    angles_to_edges(&mut entities, fuzz * pdf::MM_PER_PT * scale);
     let mut layers: HashMap<String, Layer> = HashMap::default();
     for e in &entities {
         layers.entry(e.layer.clone()).or_insert(Layer { linetype: "CONTINUOUS".into(), shown: true });
@@ -2288,6 +2293,167 @@ fn sharpen_tiny_rounds(entities: &mut Vec<Entity>, small: f64, tol: f64) {
         n += 1;
         !gone[n - 1]
     });
+}
+
+/// Angles printed on a scan ("90°"): the arc by the number (it sweeps past the number, which sits
+/// on it or beside it, inside or out), and the lines from its centre through its ends (the part's
+/// edges, or their extension lines), as a PDF's angle is rebuilt. `tol`: a scan's pixel fuzz.
+fn angles_from_numbers(entities: &[Entity], words: &[(String, Point, f64, f64)], taken: &[usize], tol: f64) -> (Vec<Entity>, Vec<usize>) {
+    let lines: Vec<([Point; 2], bool)> = entities
+        .iter()
+        .filter_map(|e| match e.shape {
+            Shape::Line { a, b } if dist(a, b) > 2.0 / pdf::MM_PER_PT => Some(([a, b], e.layer == "0")),
+            _ => None,
+        })
+        .collect();
+    let mut out = Vec::new();
+    let mut used = Vec::new();
+    let mut arc_used: Vec<usize> = Vec::new();
+    for (k, (text, centre, _, height)) in words.iter().enumerate() {
+        if taken.contains(&k) || !text.ends_with('°') {
+            continue;
+        }
+        // The arc it is printed by: within one and a half heights of it, across its sweep.
+        let best = entities
+            .iter()
+            .enumerate()
+            .filter(|(i, e)| e.layer != "0" && !arc_used.contains(i) && matches!(e.shape, Shape::Arc { .. }))
+            .filter_map(|(i, e)| {
+                let Shape::Arc { centre: c, radius, start, end } = e.shape else { return None };
+                let off = (dist(*centre, c) - radius).abs();
+                let at = (centre[1] - c[1]).atan2(centre[0] - c[0]).to_degrees();
+                let sweep = (end - start).rem_euclid(360.0);
+                let into = (at - start).rem_euclid(360.0);
+                let slack = (height / radius.max(1e-9)).to_degrees();
+                (off < 1.5 * height && radius > *height && (into <= sweep + slack || into >= 360.0 - slack)).then_some((off, i, c, radius, start, end))
+            })
+            .min_by(|x, y| x.0.total_cmp(&y.0));
+        let Some((_, i, c, r, start, end)) = best else { continue };
+        let point = |t: f64| [c[0] + r * t.to_radians().cos(), c[1] + r * t.to_radians().sin()];
+        let (a, b) = (point(start), point(end));
+        // The line through the centre nearest each end's direction (the arc stops at its
+        // arrowheads, short of the lines): the part's edge first, else an extension line; within
+        // 25 degrees.
+        let along = |e: Point| -> Option<[Point; 2]> {
+            let want = (e[1] - c[1]).atan2(e[0] - c[0]);
+            let turn = |l: &[Point; 2]| {
+                let far = if dist(l[0], c) > dist(l[1], c) { l[0] } else { l[1] };
+                let d = ((far[1] - c[1]).atan2(far[0] - c[0]) - want).rem_euclid(std::f64::consts::TAU);
+                d.min(std::f64::consts::TAU - d)
+            };
+            let through = |l: &[Point; 2]| {
+                let len = dist(l[0], l[1]);
+                ((c[0] - l[0][0]) * (l[1][1] - l[0][1]) - (c[1] - l[0][1]) * (l[1][0] - l[0][0])).abs() / len < 2.0 * tol + 0.03 * r
+            };
+            lines.iter().filter(|(l, _)| through(l) && turn(l) < 25f64.to_radians()).min_by(|x, y| y.1.cmp(&x.1).then(turn(&x.0).total_cmp(&turn(&y.0)))).map(|x| x.0)
+        };
+        let (Some(la), Some(lb)) = (along(a), along(b)) else { continue };
+        let mid = point(start + (end - start).rem_euclid(360.0) / 2.0);
+        arc_used.push(i);
+        used.push(k);
+        out.push(Entity {
+            shape: Shape::Dimension { kind: crate::dxf::DimensionKind::Angular, value: None, text: Some(text.clone()), at: Some(mid), from: None, to: None, angle: 0.0, lines: Some([la, lb]) },
+            layer: pdf::DIMENSION_LAYER.into(),
+            style: Style::Solid,
+        });
+    }
+    (out, used)
+}
+
+/// An angle's lines, where an extension line carries a part's edge on past the part, become
+/// that edge: the sketch holds the edge, not the extension line beyond it. An edge counts when it
+/// lies along the line, within `tol` of it and 3 degrees of its direction.
+fn angles_to_edges(entities: &mut [Entity], tol: f64) {
+    let edges: Vec<[Point; 2]> = entities
+        .iter()
+        .filter(|e| e.layer == "0")
+        .filter_map(|e| match e.shape {
+            Shape::Line { a, b } => Some([a, b]),
+            _ => None,
+        })
+        .collect();
+    for e in entities.iter_mut() {
+        let Shape::Dimension { kind: crate::dxf::DimensionKind::Angular, lines: Some(ref mut lines), .. } = e.shape else { continue };
+        for line in lines.iter_mut() {
+            if edges.contains(line) {
+                continue;
+            }
+            let len = dist(line[0], line[1]);
+            if len < 1e-9 {
+                continue;
+            }
+            let u = [(line[1][0] - line[0][0]) / len, (line[1][1] - line[0][1]) / len];
+            let off = |p: Point| ((p[0] - line[0][0]) * u[1] - (p[1] - line[0][1]) * u[0]).abs();
+            let best = edges
+                .iter()
+                .filter(|l| {
+                    let m = dist(l[0], l[1]);
+                    let cos = ((l[1][0] - l[0][0]) * u[0] + (l[1][1] - l[0][1]) * u[1]).abs() / m.max(1e-9);
+                    m > tol && cos > 3f64.to_radians().cos() && off(l[0]) < tol && off(l[1]) < tol
+                })
+                .min_by(|a, b| {
+                    let near = |l: &[Point; 2]| dist(l[0], line[0]).min(dist(l[1], line[0])).min(dist(l[0], line[1])).min(dist(l[1], line[1]));
+                    near(a).total_cmp(&near(b))
+                });
+            if let Some(edge) = best {
+                *line = *edge;
+            }
+        }
+    }
+}
+
+/// A hidden line's ends run on to the solid edges they stop short of, within `reach`: its first
+/// and last dashes, fitted to the scan's ink, can end a part of a dash short of the edges the
+/// hidden edge runs between (a countersink's cone, short at both ends, reads as no cone). An end
+/// within `tol` of an edge already is left.
+fn hidden_to_edges(entities: &mut Vec<Entity>, reach: f64, tol: f64) {
+    // A solid scrap shorter than half `reach` at a hidden line's end is a piece of its
+    // first dash, traced on its own: it goes.
+    let hidden_ends: Vec<Point> = entities.iter().filter(|e| e.layer == "0" && e.style == Style::Hidden).flat_map(|e| geom_ends(&e.shape)).collect();
+    entities.retain(|e| match e.shape {
+        Shape::Line { a, b } if e.layer == "0" && e.style == Style::Solid && dist(a, b) < reach / 2.0 => !hidden_ends.iter().any(|h| dist(*h, a) < tol || dist(*h, b) < tol),
+        _ => true,
+    });
+    let solid: Vec<[Point; 2]> = entities
+        .iter()
+        .filter(|e| e.layer == "0" && e.style == Style::Solid)
+        .filter_map(|e| match e.shape {
+            Shape::Line { a, b } => Some([a, b]),
+            _ => None,
+        })
+        .collect();
+    for e in entities.iter_mut().filter(|e| e.layer == "0" && e.style == Style::Hidden) {
+        let Shape::Line { a, b } = e.shape else { continue };
+        let len = dist(a, b);
+        if len < 1e-9 {
+            continue;
+        }
+        let u = [(b[0] - a[0]) / len, (b[1] - a[1]) / len];
+        let run = |from: Point, dir: Point| -> Option<Point> {
+            if solid.iter().any(|s| crate::geom::distance(*s, [from, from]) < tol) {
+                return None;
+            }
+            // The nearest solid edge the ray from `from` meets within `reach`.
+            solid
+                .iter()
+                .filter_map(|s| {
+                    let d = [s[1][0] - s[0][0], s[1][1] - s[0][1]];
+                    let den = dir[0] * d[1] - dir[1] * d[0];
+                    if den.abs() < 1e-9 {
+                        return None;
+                    }
+                    let w = [s[0][0] - from[0], s[0][1] - from[1]];
+                    let t = (w[0] * d[1] - w[1] * d[0]) / den;
+                    let v = (w[0] * dir[1] - w[1] * dir[0]) / den;
+                    (t > 0.0 && t <= reach && (-1e-9..=1.0 + 1e-9).contains(&v)).then_some(t)
+                })
+                .min_by(f64::total_cmp)
+                .map(|t| [from[0] + dir[0] * t, from[1] + dir[1] * t])
+        };
+        let na = run(a, [-u[0], -u[1]]).unwrap_or(a);
+        let nb = run(b, u).unwrap_or(b);
+        e.shape = Shape::Line { a: na, b: nb };
+    }
 }
 
 /// Douglas and Peucker's simplification as indices into `pts`.
@@ -5050,6 +5216,51 @@ mod tests {
         let Shape::Dimension { kind, from: Some(from), to: Some(to), .. } = &dims[0].shape else { panic!() };
         assert_eq!(*kind, crate::dxf::DimensionKind::Diameter);
         assert!((dist(*from, *to) - 20.0).abs() < 1e-9 && (from[0] - 10.0 * s).abs() < 1e-9);
+    }
+
+    #[test]
+    fn an_angle_is_read_from_its_arc_and_set_on_the_edges_its_extension_lines_carry_on() {
+        // A countersink's 90 degrees: its cone's hidden edges, from (-6, 0) and (6, 0) in to
+        // (-3, -3) and (3, -3), carried on above the part by thin extension lines, with an arc
+        // across them about their meeting point (0, -6) and the 90° by it.
+        let line = |a: Point, b: Point, layer: &str, style: Style| Entity { shape: Shape::Line { a, b }, layer: layer.into(), style };
+        let mut entities = vec![
+            line([-6.0, 0.0], [-3.0, -3.0], "0", Style::Hidden),
+            line([6.0, 0.0], [3.0, -3.0], "0", Style::Hidden),
+            line([-7.0, 1.0], [-16.0, 10.0], THIN, Style::Solid),
+            line([7.0, 1.0], [16.0, 10.0], THIN, Style::Solid),
+            Entity { shape: Shape::Arc { centre: [0.0, -6.0], radius: 20.0, start: 47.0, end: 133.0 }, layer: THIN.into(), style: Style::Solid },
+        ];
+        let words = vec![("90°".to_string(), [0.0, 17.0], 0.0, 3.0)];
+        let (dims, used) = angles_from_numbers(&entities, &words, &[], 0.5);
+        assert_eq!(used, vec![0]);
+        // The extension lines are found first (they are what the arc meets) ...
+        let Shape::Dimension { lines: Some(lines), .. } = dims[0].shape else { panic!() };
+        assert!(lines.iter().all(|l| l.iter().all(|p| p[1] > 0.5)), "{lines:?}");
+        // ... and become the edges they carry on, which the sketch holds.
+        entities.extend(dims);
+        angles_to_edges(&mut entities, 0.5);
+        let Shape::Dimension { lines: Some(lines), .. } = entities[5].shape else { panic!() };
+        let mut got: Vec<[Point; 2]> = lines.to_vec();
+        got.sort_by(|a, b| a[0][0].total_cmp(&b[0][0]));
+        assert_eq!(got, vec![[[-6.0, 0.0], [-3.0, -3.0]], [[6.0, 0.0], [3.0, -3.0]]]);
+    }
+
+    #[test]
+    fn a_hidden_lines_short_ends_run_on_to_the_edges_and_its_first_dash_scrap_goes() {
+        // A cone's hidden edge whose dashes, fitted to the ink, stop short of both faces (y = 0
+        // and y = -3), with a scrap of its first dash traced solid on its own.
+        let line = |a: Point, b: Point, style: Style| Entity { shape: Shape::Line { a, b }, layer: "0".into(), style };
+        let mut entities = vec![
+            line([-20.0, 0.0], [20.0, 0.0], Style::Solid),
+            line([-20.0, -3.0], [20.0, -3.0], Style::Solid),
+            line([-5.6, -0.4], [-3.4, -2.6], Style::Hidden),
+            line([-5.6, -0.4], [-5.8, -0.2], Style::Solid),
+        ];
+        hidden_to_edges(&mut entities, 1.5, 0.05);
+        assert_eq!(entities.len(), 3, "the scrap goes");
+        let Shape::Line { a, b } = entities[2].shape else { panic!() };
+        assert!(dist(a, [-6.0, 0.0]) < 1e-6 && dist(b, [-3.0, -3.0]) < 1e-6, "{a:?} {b:?}");
     }
 
     #[test]
