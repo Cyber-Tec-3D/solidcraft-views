@@ -52,6 +52,11 @@ edges and true widths, as a scanner gives. Variants:
                             centring marks and a title block with the projection symbol. Drawn
                             here with reportlab, not from a test PDF
 
+  eared-block.jpg           a block with two ears, a hole through each, on a sheet in the same
+                            textbook style (A4, 89 dpi, JPEG, 1:2): its top view a section
+                            through the holes, hatched only in the ears either side of each hole,
+                            the holes' walls visible lines there
+
 Run from the repository root after tools/make_test_pdfs.py:  python tools/make_test_scans.py
 (needs pdftoppm from poppler, and pip install pillow reportlab)
 """
@@ -393,6 +398,157 @@ def textbook_pdf(path):
     c.save()
 
 
+def eared_pdf(path):
+    """A4 portrait sheet in the same textbook style, at 1:2, third-angle: a block 100 x 40 x 20
+    with two ears standing at the back of its ends (20 wide, 12 deep, to 45 high), each with a
+    12 mm hole through it front to back, 35 up. The top view is drawn as a section through the
+    holes: only the ears are cut, so it is hatched only either side of each hole (4 mm on the
+    part, a hatch line or two), and the holes' walls are visible lines there, as the
+    textbook bracket the issue came from draws its flanges' holes. The front view shows the
+    holes as circles; the right view leaves their hidden lines out (only their centre line),
+    so the section alone says how deep they go. Title block with the projection symbol.
+    Outlines 0.8 mm, everything else 0.55 mm. Volume: see eared_volume."""
+    c = canvas.Canvas(str(path), pagesize=A4)
+    c.setLineCap(0)
+    c.setLineJoin(0)
+
+    def w(mm, dash=None):
+        c.setLineWidth(mm * MM)
+        c.setDash([d * MM for d in dash] if dash else [])
+
+    def L(a, b, width=THICK, dash=None):
+        w(width, dash)
+        c.line(a[0] * MM, a[1] * MM, b[0] * MM, b[1] * MM)
+
+    def poly(pts, width=THICK):
+        p = c.beginPath()
+        p.moveTo(pts[0][0] * MM, pts[0][1] * MM)
+        for q in pts[1:]:
+            p.lineTo(q[0] * MM, q[1] * MM)
+        p.close()
+        w(width)
+        c.drawPath(p, stroke=1, fill=0)
+
+    def circ(ctr, r, width=THICK):
+        w(width)
+        c.circle(ctr[0] * MM, ctr[1] * MM, r * MM, stroke=1, fill=0)
+
+    def text(at, s, size=3.5, angle=0):
+        c.saveState()
+        c.translate(at[0] * MM, at[1] * MM)
+        c.rotate(angle)
+        c.setFont("Helvetica", size * MM)
+        c.drawString(-c.stringWidth(s, "Helvetica", size * MM) / 2, 0, s)
+        c.restoreState()
+
+    def arrow(tip, toward):
+        dx, dy = toward[0] - tip[0], toward[1] - tip[1]
+        n = math.hypot(dx, dy)
+        ux, uy = dx / n, dy / n
+        pts = [tip, (tip[0] + ux * 3 - uy * 0.5, tip[1] + uy * 3 + ux * 0.5), (tip[0] + ux * 3 + uy * 0.5, tip[1] + uy * 3 - ux * 0.5)]
+        p = c.beginPath()
+        p.moveTo(*(v * MM for v in pts[0]))
+        for q in pts[1:]:
+            p.lineTo(q[0] * MM, q[1] * MM)
+        p.close()
+        w(0.1)
+        c.drawPath(p, stroke=1, fill=1)
+
+    def hdim(x0, x1, y_feature, y_line, label):
+        s = 1 if y_line > y_feature else -1
+        for x in (x0, x1):
+            L((x, y_feature + s * 1.5), (x, y_line + s * 2), THIN)
+        L((x0, y_line), (x1, y_line), THIN)
+        arrow((x0, y_line), (x1, y_line))
+        arrow((x1, y_line), (x0, y_line))
+        text(((x0 + x1) / 2, y_line + 1.2), label)
+
+    def vdim(y0, y1, x_feature, x_line, label):
+        s = 1 if x_line > x_feature else -1
+        for y in (y0, y1):
+            L((x_feature + s * 1.5, y), (x_line + s * 2, y), THIN)
+        L((x_line, y0), (x_line, y1), THIN)
+        arrow((x_line, y0), (x_line, y1))
+        arrow((x_line, y1), (x_line, y0))
+        text((x_line - 1.2, (y0 + y1) / 2), label, angle=90)
+
+    CENTRE = [8, 1.5, 1.5, 1.5]
+    k = 0.5
+
+    poly([(10, 10), (200, 10), (200, 287), (10, 287)], width=0.7)
+    poly([(50, 10), (200, 10), (200, 32), (50, 32)], width=0.7)
+    text((119, 27), "Title", size=4)
+    circ((60, 21), 5, 0.5)
+    circ((60, 21), 2.5, 0.5)
+    poly([(70, 18.5), (82, 16), (82, 26), (70, 23.5)], width=0.5)
+    L((68, 21), (84, 21), 0.3, CENTRE)
+
+    # Front view (x, z).
+    fx, fy = 80, 110
+
+    def F(x, z):
+        return (fx + x * k, fy + z * k)
+
+    poly([F(*p) for p in [(-50, 0), (50, 0), (50, 45), (30, 45), (30, 20), (-30, 20), (-30, 45), (-50, 45)]])
+    for x in (-40, 40):
+        circ(F(x, 35), 6 * k)
+        L(F(x - 8, 35), F(x + 8, 35), THIN, CENTRE)
+        L(F(x, 27), F(x, 43), THIN, CENTRE)
+    hdim(F(-50, 0)[0], F(50, 0)[0], F(0, 0)[1], F(0, 0)[1] - 12, "100")
+    hdim(F(-40, 0)[0], F(40, 0)[0], F(0, 45)[1], F(0, 45)[1] + 10, "80")
+    vdim(F(0, 0)[1], F(0, 20)[1], F(-50, 0)[0], F(-50, 0)[0] - 8, "20")
+    vdim(F(0, 0)[1], F(0, 45)[1], F(-50, 0)[0], F(-50, 0)[0] - 16, "45")
+    vdim(F(0, 0)[1], F(0, 35)[1], F(50, 0)[0], F(50, 0)[0] + 8, "35")
+
+    # Top view (x, y), above: a section through the holes, cutting only the ears.
+    tx, ty = fx, 175
+
+    def T(x, y):
+        return (tx + x * k, ty + y * k)
+
+    poly([T(-50, -20), T(50, -20), T(50, 20), T(-50, 20)])
+    for x0, x1 in ((-50, -30), (30, 50)):
+        L(T(x0, 8), T(x1, 8))
+    for x in (-46, -34, 34, 46):
+        L(T(x, 8), T(x, 20))
+    L(T(-30, 8), T(-30, 20))
+    L(T(30, 8), T(30, 20))
+    # The cut faces either side of each hole, hatched at 45 degrees 3 mm apart (on the paper),
+    # as the textbook's: a line or two across each.
+    for x0, x1 in ((-50, -46), (-34, -30), (30, 34), (46, 50)):
+        a, b = T(x0, 8), T(x1, 20)
+        c.saveState()
+        p = c.beginPath()
+        p.rect(a[0] * MM, a[1] * MM, (b[0] - a[0]) * MM, (b[1] - a[1]) * MM)
+        c.clipPath(p, stroke=0, fill=0)
+        for t in range(-10, 10):
+            L((a[0] + 3 * t + 1, a[1]), (a[0] + 3 * t + 11, a[1] + 10), THIN * 0.8)
+        c.restoreState()
+    for x in (-40, 40):
+        L(T(x, 4), T(x, 24), THIN, CENTRE)
+    vdim(T(0, -20)[1], T(0, 20)[1], T(50, 0)[0], T(50, 0)[0] + 8, "40")
+    vdim(T(0, 8)[1], T(0, 20)[1], T(-50, 0)[0], T(-50, 0)[0] - 8, "12")
+    hdim(T(-46, 0)[0], T(-34, 0)[0], T(0, 20)[1], T(0, 20)[1] + 8, "2-Ø12")
+
+    # Right view (y, z), to the right of the front view.
+    rx, ry = 165, fy
+
+    def R(y, z):
+        return (rx + y * k, ry + z * k)
+
+    poly([R(*p) for p in [(-20, 0), (20, 0), (20, 45), (8, 45), (8, 20), (-20, 20)]])
+    # The holes' hidden lines are left out, as the textbook leaves them: the section shows them.
+    L(R(4, 35), R(24, 35), THIN, CENTRE)
+    hdim(R(-20, 0)[0], R(20, 0)[0], R(0, 0)[1], R(0, 0)[1] - 12, "40")
+    c.showPage()
+    c.save()
+
+
+def eared_volume():
+    """The eared block's volume: 89285.664 mm3."""
+    return 100 * 40 * 20 + 2 * 20 * 12 * 25 - 2 * math.pi * 6 ** 2 * 12
+
+
 def textbook_volume():
     """The bracket's volume: 205623.360 mm3."""
     base = 140 * 80 * 16 - 4 * (100 - math.pi * 100 / 4) * 16
@@ -428,6 +584,8 @@ def main():
         web.crop((box[0] - 15, box[1] - 15, box[2] + 15, box[3] + 15)).save(OUT / "link-web.jpg", quality=75, dpi=(89, 89))
         textbook_pdf(Path(tmp) / "textbook-bracket.pdf")
         render(Path(tmp) / "textbook-bracket.pdf", 89).save(OUT / "textbook-bracket.jpg", quality=75)
+        eared_pdf(Path(tmp) / "eared-block.pdf")
+        render(Path(tmp) / "eared-block.pdf", 89).save(OUT / "eared-block.jpg", quality=75)
     roughen(render(PDFS / "field-sketch.pdf", 150), 0.8, seed=3).save(OUT / "field-sketch.jpg", quality=80, dpi=(150, 150))
     for f in sorted(OUT.iterdir()):
         print(f"wrote tests/drawings/scan/{f.name} ({f.stat().st_size // 1024} KB)")

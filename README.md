@@ -288,7 +288,10 @@ Scanned or flat-photographed drawings, as PNG or JPEG, open too. No AI: classic 
   the section is used as the view (front, top or side) that shows those two axes, when that
   view is not drawn already and the section is the part's size along both. Its hatching is
   then read as for any section. With only the plan and the section on the drawing, the view
-  the cutting plane crosses is taken as the plan.
+  the cutting plane crosses is taken as the plan. A hole drawn cut in a section whose hatching is too small to find
+  (a flange's hole, a line or two of hatching either side of it on a coarse scan) shows its
+  walls as visible lines: walls that run between faces carrying on past them both ways go
+  through a wall, so they are a hole's, not a boss's sides.
 - **Sizes**: the pixel size comes from the resolution in the file, or the one given when it is
   opened. When neither says (web images and screenshots), an image the shape of a whole standard
   page is taken as that page, the size (A4, A3, ...) that gives its outlines ISO 128's usual

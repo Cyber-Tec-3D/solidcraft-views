@@ -139,6 +139,12 @@ pub fn find(drawing: &Drawing, layout: &Layout) -> Found {
                     hidden_used.extend(ids);
                     // The pocket's floor and any other hidden line inside its box are its too.
                     hidden_used.extend(within(drawing, other, d, side, ranges[k], span, tol));
+                } else if let Some(span) = edges.visible_span.filter(|&span| in_a_wall(drawing, other, d, side, ranges[k], span, tol + 2.0 * drawing.precision)) {
+                    // A hole drawn cut in a section (its walls visible, the hatching either side
+                    // too small to find on a coarse scan): its sides run between faces that carry
+                    // on past them both ways, through a wall, where a boss's would stand out
+                    // from a face to its own end.
+                    spans.push(span);
                 } else if edges.visible {
                     standing = true;
                     if let Some(span) = edges.visible_span {
@@ -562,6 +568,40 @@ fn sides(drawing: &Drawing, view: &View, d: usize, side: usize, range: [f64; 2],
         _ => None,
     };
     Sides { hidden, visible: visible_at[0] && visible_at[1], visible_span }
+}
+
+/// Whether visible lines across the line of sight at both ends of `span` (on `view`'s axis `d`)
+/// carry on past both sides of `range` (on its axis `side`): the faces of a wall the loop's
+/// sides run through, not a boss's base and end.
+fn in_a_wall(drawing: &Drawing, view: &View, d: usize, side: usize, range: [f64; 2], span: [f64; 2], tol: f64) -> bool {
+    let past = tol.max(0.2 * (range[1] - range[0]));
+    let mut reach = [[false; 2]; 2];
+    for &i in &view.entities {
+        let entity = &drawing.entities[i];
+        if entity.style != Style::Solid {
+            continue;
+        }
+        for seg in straight(&entity.shape) {
+            let (p, q) = (world(view, seg[0]), world(view, seg[1]));
+            if (p[d] - q[d]).abs() > tol {
+                continue;
+            }
+            let (lo, hi) = (p[side].min(q[side]), p[side].max(q[side]));
+            for (e, end) in span.iter().enumerate() {
+                if (p[d] - end).abs() > tol {
+                    continue;
+                }
+                // Out past the side, from it (a piece touching it, or one line across).
+                if lo <= range[0] - past && hi >= range[0] - tol {
+                    reach[e][0] = true;
+                }
+                if hi >= range[1] + past && lo <= range[1] + tol {
+                    reach[e][1] = true;
+                }
+            }
+        }
+    }
+    reach.iter().all(|r| r[0] && r[1])
 }
 
 /// The hidden entities of `view` lying inside the box `range` on its axis `side` by `span` on
