@@ -51,7 +51,9 @@ new design with:
   ("Fillet 1"), as a designer would model it. Its radius is the "R" dimension's when one drives
   that radius in the view (so "R10 TYP" sizes every such fillet), else a number of its own; the
   edges are picked by their names, so the fillet stays on them when sizes change. Kept only when
-  the part then comes out the same size as with the corners drawn round. A slot's or pocket's
+  the part then comes out the same size as with the corners drawn round. Where the app can round
+  only some pieces of the corner's edge (a face beside the rest leaves too little room), the
+  fillet is kept on those pieces and the report says so. A slot's or pocket's
   rounded corners stay in their sketch (the cut takes its shape from them), and a scan's traced
   arcs are filleted only where they meet their lines as smoothly as a drawn one. Chamfered
   corners are made the same way ("Chamfer 1"): a short straight line cutting off the corner of
@@ -342,7 +344,10 @@ Scanned or flat-photographed drawings, as PNG or JPEG, open too. No AI: classic 
   printed by, between the lines through the arc's centre nearest its ends, as a PDF's is; an
   extension line carrying a part's edge on past the part gives way to that edge, so a
   countersink's angle drives its cone. A hidden line whose end dashes stop short of the edges it
-  runs between (by up to 1.5 mm) is run on to them. Check the sizes against the drawing.
+  runs between (by up to 1.5 mm) is run on to them. An edge at least 8 mm long that leans one
+  rounding step off square is made square where another view, or a dimension ending on it, has
+  its face, when only one of its two ends has one: built from both views, the part would keep a
+  sliver face between the two. Check the sizes against the drawing.
 
 - **One line weight** (hand drawings, some CAD prints): with no thin lines to set aside, a
   dimension is told by its shape. Its line ends square on an extension line that runs a little
@@ -352,7 +357,7 @@ Scanned or flat-photographed drawings, as PNG or JPEG, open too. No AI: classic 
   hole's or fillet's centre, a centre line runs a little past the view it crosses, and lettering
   is a small cluster of strokes. Dashes (hidden and centre lines) are kept and joined.
 
-Not yet: a scan's angles. A chamfer smaller than one and a half
+A chamfer smaller than one and a half
 rounding steps (under about 0.75 mm) cannot be told from a corner the scan rounded, so it is
 squared off. Fillets are found inside traced lines: a short curved stretch between two
 straight edges is fitted as the arc tangent to both (only its radius is fitted, to every pixel of

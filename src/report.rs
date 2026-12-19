@@ -284,13 +284,14 @@ impl Report {
             item("info", "Border set aside", file.into(), "The border and title block are not part of the part.".into(), "border");
         }
         let (mut rounds, mut bevels) = (0, 0);
-        for (chamfer, r) in &built.fillets {
+        for (chamfer, r, partly) in &built.fillets {
+            let partly = if *partly { " Only along part of the corner: where the faces beside it leave too little room, the app could not round it and it is left sharp." } else { "" };
             if *chamfer {
                 bevels += 1;
-                item("info", "Corners chamfered", format!("Chamfer {bevels}"), format!("{} mm x 45°: a chamfered corner, built sharp and then chamfered, so its size is a parameter of its own.", round(*r)), "chamfer");
+                item("info", "Corners chamfered", format!("Chamfer {bevels}"), format!("{} mm x 45°: a chamfered corner, built sharp and then chamfered, so its size is a parameter of its own.{partly}", round(*r)), "chamfer");
             } else {
                 rounds += 1;
-                item("info", "Corners filleted", format!("Fillet {rounds}"), format!("R{}: a rounded corner, built sharp and then filleted, so its radius is a parameter of its own.", round(*r)), "fillet");
+                item("info", "Corners filleted", format!("Fillet {rounds}"), format!("R{}: a rounded corner, built sharp and then filleted, so its radius is a parameter of its own.{partly}", round(*r)), "fillet");
             }
         }
         if built.cuts > 0 {
@@ -612,6 +613,20 @@ mod tests {
         let other_lug = [[264.8, 417.7], [291.8, 431.5]];
         let far = [[10.0, 10.0], [35.0, 27.0]];
         assert_eq!(pieces_of(&[picture, lug, other_lug, far]), vec![None, Some(0), Some(0), None]);
+    }
+
+    #[test]
+    fn a_fillet_made_along_part_of_its_corner_says_so() {
+        let d = drawing("plate-with-holes.dxf");
+        let layout = crate::views::find(&d, None);
+        let found = crate::features::find(&d, &layout);
+        let mut built = crate::design::build("plate", &d, &layout, 1.0, true, &found.cuts);
+        built.fillets = vec![(false, 6.0, true), (false, 3.0, false)];
+        let reply = report(&d).loss_report("plate.dxf", &d, &layout, &built, &found, None, None);
+        let fillets: Vec<&str> = reply["items"].as_array().unwrap().iter().filter(|i| i["code"] == "fillet").map(|i| i["message"].as_str().unwrap()).collect();
+        assert_eq!(fillets.len(), 2);
+        assert!(fillets[0].contains("Only along part of the corner"), "{fillets:?}");
+        assert!(!fillets[1].contains("Only along"), "{fillets:?}");
     }
 
     #[test]
