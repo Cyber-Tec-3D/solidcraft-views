@@ -511,6 +511,11 @@ pub fn scan_items(reply: &mut Value, file: &str, info: &crate::scan::Read) {
         crate::pdf::ScaleSource::Note => add("info", "Scale", format!("Read at {ratio}, as the drawing says."), "scan-scale"),
         crate::pdf::ScaleSource::Assumed => add("degraded", "Scale assumed", format!("Read at {ratio}: its numbers did not say its scale. If the part is the wrong size, give the drawing's scale when you open it."), "scan-scale"),
     }
+    if !info.unsure.is_empty() {
+        let each: Vec<String> = info.unsure.iter().map(|(text, at)| format!("like \"{text}\", {} mm across and {} mm down the sheet", at[0].round(), at[1].round())).collect();
+        let n = info.unsure.len();
+        add("degraded", "Numbers not read for certain", format!("{} could not be read for certain ({}), so {} no size: the sizes there are as drawn. Check them, and type the right values into Parameters.", if n == 1 { "1 number".to_string() } else { format!("{n} numbers") }, each.join("; "), if n == 1 { "it sets" } else { "they set" }), "scan-number-unsure");
+    }
     let rounding = if info.rounded > 0.0 { format!("rounded to {} mm", round(info.rounded)) } else { "not rounded".to_string() };
     if info.numbers > 0 {
         add("info", "Numbers read", format!("{} numbers were read off the scan; each by a dimension sets that size (see the dimensions). Other sizes come from how it is drawn, {rounding}: check them against the drawing.", info.numbers), "scan-sizes");

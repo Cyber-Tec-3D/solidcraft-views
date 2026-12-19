@@ -28,6 +28,11 @@ pub struct Word {
     pub boxes: Vec<[f64; 4]>,
     /// How well it matched: 0 perfectly, 1 not at all.
     pub score: f64,
+    /// Read well enough to be used. A number not read for certain is kept only to be reported.
+    pub sure: bool,
+    /// Read only once the lines were set aside (it touches one): its own pixels, which are taken
+    /// out of the lines before they are traced.
+    pub freed: Vec<(u32, u32)>,
 }
 
 struct Piece {
@@ -85,6 +90,104 @@ fn pieces(ink: &[bool], w: usize, h: usize, max: usize) -> Vec<Piece> {
             }
         }
         if !big {
+            out.push(Piece { pixels, box_: b });
+        }
+    }
+    out
+}
+
+/// Pieces a line was cut out of, joined again: two pieces each side of a cut line, straight
+/// across it (in one of the eight directions, no wider than `gap`), are one, with the pixels
+/// across the line between them (a character's stroke where the line crossed it; the line
+/// itself, above and below the character, stays out). Joined pieces bigger than `big` are not
+/// characters.
+fn across_lines(all: Vec<Piece>, cut: &[bool], gap: usize, w: usize, h: usize, big: f64) -> Vec<Piece> {
+    let mut label: HashMap<u32, usize> = HashMap::default();
+    for (k, p) in all.iter().enumerate() {
+        for &(x, y) in &p.pixels {
+            label.insert(y * w as u32 + x, k);
+        }
+    }
+    let mut parent: Vec<usize> = (0..all.len()).collect();
+    fn root(p: &mut [usize], mut x: usize) -> usize {
+        while p[x] != x {
+            p[x] = p[p[x]];
+            x = p[x];
+        }
+        x
+    }
+    let mut bridges: Vec<(usize, Vec<(u32, u32)>)> = Vec::new();
+    let mut boxes: Vec<[u32; 4]> = all.iter().map(|p| p.box_).collect();
+    for (k, p) in all.iter().enumerate() {
+        for &(x, y) in &p.pixels {
+            for (dx, dy) in [(1i64, 0i64), (0, 1), (1, 1), (1, -1), (-1, 0), (0, -1), (-1, -1), (-1, 1)] {
+                let mut path = Vec::new();
+                let (mut cx, mut cy) = (x as i64 + dx, y as i64 + dy);
+                while path.len() <= gap && cx >= 0 && cy >= 0 && (cx as usize) < w && (cy as usize) < h && cut[cy as usize * w + cx as usize] {
+                    path.push((cx as u32, cy as u32));
+                    cx += dx;
+                    cy += dy;
+                }
+                if path.is_empty() || path.len() > gap || cx < 0 || cy < 0 || cx as usize >= w || cy as usize >= h {
+                    continue;
+                }
+                if let Some(&m) = label.get(&(cy as u32 * w as u32 + cx as u32)) {
+                    let (a, b) = (root(&mut parent, k), root(&mut parent, m));
+                    if a == b {
+                        continue;
+                    }
+                    // One character cut in two is no wider than a character (a digit is well
+                    // under its height wide, upright or on its side): two characters either side
+                    // of a line are not joined.
+                    let j = [boxes[a][0].min(boxes[b][0]), boxes[a][1].min(boxes[b][1]), boxes[a][2].max(boxes[b][2]), boxes[a][3].max(boxes[b][3])];
+                    let (bw, bh) = ((j[2] - j[0] + 1) as f64, (j[3] - j[1] + 1) as f64);
+                    if bw.min(bh) > 0.8 * bw.max(bh) || bw.max(bh) > big {
+                        continue;
+                    }
+                    parent[a] = b;
+                    boxes[b] = j;
+                    bridges.push((k, path));
+                }
+            }
+        }
+    }
+    if bridges.is_empty() {
+        return all;
+    }
+    let mut groups: HashMap<usize, Vec<usize>> = HashMap::default();
+    for k in 0..all.len() {
+        let r = root(&mut parent, k);
+        groups.entry(r).or_default().push(k);
+    }
+    let mut extra: HashMap<usize, Vec<(u32, u32)>> = HashMap::default();
+    for (k, path) in bridges {
+        let r = root(&mut parent, k);
+        extra.entry(r).or_default().extend(path);
+    }
+    let mut slots: Vec<Option<Piece>> = all.into_iter().map(Some).collect();
+    let mut keys: Vec<usize> = groups.keys().copied().collect();
+    keys.sort_unstable();
+    let mut out = Vec::with_capacity(keys.len());
+    for r in keys {
+        let members = &groups[&r];
+        if members.len() == 1 {
+            out.extend(slots[members[0]].take());
+            continue;
+        }
+        let mut pixels = Vec::new();
+        for &m in members {
+            pixels.extend(slots[m].take().map(|p| p.pixels).unwrap_or_default());
+        }
+        if let Some(e) = extra.get(&r) {
+            pixels.extend(e.iter().copied());
+        }
+        pixels.sort_unstable();
+        pixels.dedup();
+        let mut b = [u32::MAX, u32::MAX, 0, 0];
+        for &(x, y) in &pixels {
+            b = [b[0].min(x), b[1].min(y), b[2].max(x), b[3].max(y)];
+        }
+        if ((b[2] - b[0]) as f64) <= big && ((b[3] - b[1]) as f64) <= big {
             out.push(Piece { pixels, box_: b });
         }
     }
@@ -245,7 +348,8 @@ fn read_word(parts: &[&Piece], angle: f64) -> (String, f64, f64, Vec<usize>) {
         // widest gap within.
         // (Or before marks alone, a degree sign or point that did not read as one.)
         if n < order.len() && !order[n..].iter().all(|&k| small(k)) {
-            let inner = gaps[..n - 1].iter().copied().fold(0.0, f64::max);
+            // (A space after a count's x, "2X Ø8", is within the number.)
+            let inner = gaps[..n - 1].iter().enumerate().filter(|&(j, _)| read[order[j]].0 != 'x').map(|(_, &g)| g).fold(0.0, f64::max);
             if gaps[n - 1] < (digit / 3.0).max(1.8 * inner) {
                 continue;
             }
@@ -283,7 +387,8 @@ fn plausible(text: &str) -> bool {
                 }
             }
             'x' => {
-                if k == 0 || !c[..k].iter().all(|c| c.is_ascii_digit()) {
+                // After a count, before what is counted ("2xØ8"; "2x" alone says nothing).
+                if k == 0 || k + 1 == c.len() || !c[..k].iter().all(|c| c.is_ascii_digit()) {
                     return false;
                 }
             }
@@ -304,13 +409,48 @@ fn plausible(text: &str) -> bool {
 }
 
 /// The numbers printed on a scan. `px_per_mm`: the image's pixels per millimetre on the paper.
-pub fn numbers(ink: &[bool], w: usize, h: usize, px_per_mm: f64) -> Vec<Word> {
-    let (small, big) = (1.2 * px_per_mm, 9.0 * px_per_mm);
+/// `cut`: the pixels of long straight lines (dimension and extension lines, leaders), set aside
+/// first: a number the line runs through or touches is read without it, its characters joined
+/// again across the line where they were cut by it. `gap`: how wide a cut line can be, pixels.
+pub fn numbers(ink: &[bool], cut: &[bool], gap: usize, w: usize, h: usize, px_per_mm: f64) -> Vec<Word> {
+    let big = 9.0 * px_per_mm;
     // Below about 7 pixels a character is too coarse to read.
     if big < 7.0 {
         return Vec::new();
     }
-    let all = pieces(ink, w, h, big.ceil() as usize);
+    let all = if cut.is_empty() {
+        pieces(ink, w, h, big.ceil() as usize)
+    } else {
+        // The numbers clear of the lines first, as they are; then those the lines run into, read
+        // with the lines set aside, where none was read already (a line's tick, set free, must
+        // not join a number read well without it).
+        let mut clear = numbers(ink, &[], 0, w, h, px_per_mm);
+        for c in &mut clear {
+            c.freed = Vec::new();
+        }
+        let clean: Vec<bool> = ink.iter().zip(cut).map(|(&i, &c)| i && !c).collect();
+        let freed = across_lines(pieces(&clean, w, h, big.ceil() as usize), cut, gap, w, h, big);
+        drop(clean);
+        let overlaps = |a: &[f64; 4], b: &[f64; 4]| a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
+        // (A lone character freed so needs to read very well: a stroke cut off a drawing's lines,
+        // the short end of a projection symbol's cone, reads as a 1 or a 7.)
+        let more: Vec<Word> = read_pieces(freed, px_per_mm)
+            .into_iter()
+            .filter(|n| n.boxes.len() > 1 || n.score <= 0.15)
+            .filter(|n| !clear.iter().any(|c| (c.sure || !n.sure) && c.boxes.iter().any(|a| n.boxes.iter().any(|b| overlaps(a, b)))))
+            .collect();
+        // A number read for certain once the lines were set aside replaces the uncertain reading
+        // of the same ink.
+        clear.retain(|c| c.sure || !more.iter().any(|n| n.sure && c.boxes.iter().any(|a| n.boxes.iter().any(|b| overlaps(a, b)))));
+        clear.extend(more);
+        return clear;
+    };
+    read_pieces(all, px_per_mm)
+}
+
+/// The numbers the pieces of ink make.
+fn read_pieces(all: Vec<Piece>, px_per_mm: f64) -> Vec<Word> {
+    let (small, big) = (1.2 * px_per_mm, 9.0 * px_per_mm);
     let tall: Vec<usize> = (0..all.len()).filter(|&i| all[i].size() >= small.max(7.0)).collect();
     // Dots: a point or degree sign, two pixels across at least (a speck of a JPEG's noise is one).
     let dots: Vec<usize> = (0..all.len()).filter(|&i| (2.0f64.max(0.2 * px_per_mm)..small.max(7.0)).contains(&all[i].size())).collect();
@@ -426,7 +566,9 @@ pub fn numbers(ink: &[bool], w: usize, h: usize, px_per_mm: f64) -> Vec<Word> {
         }
         let Some((text, score, angle, digit, order)) = best else { continue };
         // A single character needs to read better (a scrap of hatching can look like a 7).
-        if score > if order.len() == 1 { 0.3 } else { 0.45 } {
+        // (Short of that, but not far: kept as not read for certain, to be reported, never used.)
+        let sure = score <= if order.len() == 1 { 0.3 } else { 0.45 };
+        if !sure && score > if order.len() == 1 { 0.4 } else { 0.6 } {
             continue;
         }
         // The pieces the number is read from (not the words after it).
@@ -438,7 +580,8 @@ pub fn numbers(ink: &[bool], w: usize, h: usize, px_per_mm: f64) -> Vec<Word> {
             x1 = x1.max(b[2]);
             y1 = y1.max(b[3]);
         }
-        out.push(Word { text, centre: [(x0 + x1) / 2.0, (y0 + y1) / 2.0], angle: if angle > 90.0 { angle - 180.0 } else { angle }, height: digit, boxes, score });
+        let freed = order.iter().flat_map(|&k| parts[k].pixels.iter().copied()).collect();
+        out.push(Word { text, centre: [(x0 + x1) / 2.0, (y0 + y1) / 2.0], angle: if angle > 90.0 { angle - 180.0 } else { angle }, height: digit, boxes, score, sure, freed });
     }
     out
 }
@@ -491,17 +634,41 @@ mod tests {
                 }
             }
         }
-        let mut read: Vec<String> = numbers(&ink, w, h, 8.0).into_iter().map(|word| word.text).collect();
+        let mut read: Vec<String> = numbers(&ink, &[], 0, w, h, 8.0).into_iter().filter(|word| word.sure).map(|word| word.text).collect();
         read.sort();
         assert_eq!(read, vec!["240", "R15", "Ø30"]);
     }
 
     #[test]
+    fn a_number_a_line_runs_through_is_read_with_the_line_set_aside() {
+        // "60" centred on its vertical dimension line, the line through the 6's right side and
+        // touching the 0, 3 pixels wide: one piece with the line, too big for a character,
+        // until the line is set aside. A tick cut free by the line set aside is no number.
+        let (w, h) = (200, 160);
+        let mut ink = vec![false; w * h];
+        print(&mut ink, w, "60", [70, 90], 28.0);
+        let mut cut = vec![false; w * h];
+        for y in 0..h {
+            for x in 85..88 {
+                ink[y * w + x] = true;
+                cut[y * w + x] = true;
+            }
+        }
+        for k in 0..12 {
+            ink[(20 + k) * w + 75 + k] = true;
+            ink[(20 + k) * w + 76 + k] = true;
+        }
+        let read = |cut: &[bool]| -> Vec<String> { numbers(&ink, cut, 5, w, h, 8.0).into_iter().filter(|n| n.sure).map(|n| n.text).collect() };
+        assert!(read(&[]).is_empty());
+        assert_eq!(read(&cut), vec!["60"]);
+    }
+
+    #[test]
     fn only_what_a_dimension_can_say_is_plausible() {
-        for text in ["240", "R15", "Ø30", "2xØ10", "45°", "12.5", "M8"] {
+        for text in ["240", "R15", "Ø30", "2xØ10", "2xØ8", "45°", "12.5", "M8"] {
             assert!(plausible(text), "{text}");
         }
-        for text in ["0", "00", "R", "1R5", "1.2.3", ".5", "5.", "4°5", "x2"] {
+        for text in ["0", "00", "R", "1R5", "1.2.3", ".5", "5.", "4°5", "x2", "2x"] {
             assert!(!plausible(text), "{text}");
         }
     }

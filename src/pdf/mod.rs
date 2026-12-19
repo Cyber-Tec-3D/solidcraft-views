@@ -1364,7 +1364,11 @@ fn join_dashes(entities: Vec<Entity>, fuzz: f64, only: Option<&str>) -> (Vec<Ent
                 // cut short. Two dashes alone are a short hidden line.
                 let inner: &[f64] = if dashes.len() >= 3 { &dashes[1..dashes.len() - 1] } else { &dashes };
                 let (lo, hi) = inner.iter().fold((f64::INFINITY, 0.0f64), |(l, h), d| (l.min(*d), h.max(*d)));
-                if gaps.iter().all(|g| *g > 0.0) && { let n = run.iter().filter(|s| crossed[s.2]).count(); n == 0 || (n == 1 && run.len() >= 3) } {
+                // Two long pieces alone, a gap well under a fifth of either between them, are an
+                // edge and the extension line in line beyond it, past the small gap drawings leave
+                // between them (in a drawing of one weight they look alike): not dashes.
+                let edge_and_extension = run.len() == 2 && gaps[0] < 0.2 * dashes[0].min(dashes[1]);
+                if !edge_and_extension && gaps.iter().all(|g| *g > 0.0) && { let n = run.iter().filter(|s| crossed[s.2]).count(); n == 0 || (n == 1 && run.len() >= 3) } {
                     // A centre line's dots are short beside its dashes (a third of them or less),
                     // two at least between its ends; a hidden line's dashes are alike, though two
                     // can run together where another line crosses the gap between them.
@@ -1541,6 +1545,17 @@ mod tests {
         let (out, joined) = join_dashes(entities, 0.0, None);
         assert_eq!((out.len(), joined), (2, 1));
         assert!(out.iter().any(|e| e.style == Style::Hidden && e.shape == Shape::Line { a: [0.0, 20.0], b: [23.0, 20.0] }), "{out:?}");
+    }
+
+    #[test]
+    fn an_edge_and_its_extension_line_beyond_a_small_gap_are_not_dashes() {
+        // An edge 13 long, then 1 apart its extension line 9 long (in a drawing of one weight they
+        // look alike): not a hidden line. Two long dashes with a hidden line's gap are.
+        let line = |a: Point, b: Point| Entity { shape: Shape::Line { a, b }, layer: "0".into(), style: Style::Solid };
+        let entities = vec![line([0.0, 0.0], [300.0, 0.0]), line([10.0, 20.0], [10.0, 33.0]), line([10.0, 34.0], [10.0, 43.0]), line([50.0, 20.0], [50.0, 32.0]), line([50.0, 35.0], [50.0, 47.0])];
+        let (out, joined) = join_dashes(entities, 0.0, None);
+        assert_eq!(joined, 1);
+        assert!(out.iter().any(|e| e.style == Style::Hidden && e.shape == Shape::Line { a: [50.0, 20.0], b: [50.0, 47.0] }), "{out:?}");
     }
 
     #[test]

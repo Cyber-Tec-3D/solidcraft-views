@@ -12,7 +12,7 @@
     "tolerance": 0.001,
     "reply": {
       "loss_report": {
-        "summary": "Made the part from its front and top views, cut 4 holes and placed 2 dimensions (first-angle, assumed)."
+        "summary": "Made the part from its front and top views, cut 4 holes and placed 3 dimensions (first-angle, assumed)."
       }
     }
   }

@@ -65,14 +65,19 @@ def rounded_lines(msp, x0, y0, x1, y1, r, layer="0"):
         msp.add_arc((cx, cy), r, start, start + 90, dxfattribs={"layer": layer})
 
 
-def dim(msp, base, p1, p2, angle=0, text="<>", layer="DIM", store=True):
-    d = msp.add_linear_dim(base=base, p1=p1, p2=p2, angle=angle, text=text, dxfattribs={"layer": layer})
+def dim(msp, base, p1, p2, angle=0, text="<>", layer="DIM", store=True, override=None):
+    d = msp.add_linear_dim(base=base, p1=p1, p2=p2, angle=angle, text=text, override=override, dxfattribs={"layer": layer})
     d.render()
     if store:
         d.dimension.dxf.actual_measurement = d.dimension.get_measurement()
 
 
-def diameter(msp, centre, r, angle=45, text="<>", layer="DIM"):
+def diameter(msp, centre, r, angle=45, text="<>", layer="DIM", location=None):
+    """`location`: where its text goes, written level (clear of the views, with its leader to
+    the hole), in place of along the leader at `angle`."""
+    if location is not None:
+        msp.add_diameter_dim(center=centre, radius=r, location=location, text=text, override={"dimtih": 1, "dimtoh": 1}, dxfattribs={"layer": layer}).render()
+        return
     msp.add_diameter_dim(center=centre, radius=r, angle=angle, text=text, dxfattribs={"layer": layer}).render()
 
 
@@ -120,12 +125,12 @@ def mounting_bracket():
     dim(msp, (-12, 0), (0, 0), (0, 50), angle=90, layer="0")
     dim(msp, (90, 0), (80, 0), (80, 6), angle=90, layer="0")
     dim(msp, (0, 58), (0, 50), (6, 50), layer="0")
-    msp.add_radius_dim(center=(9, 9), radius=3, angle=225, dxfattribs={"layer": "0"}).render()
+    msp.add_radius_dim(center=(9, 9), radius=3, angle=45, dxfattribs={"layer": "0"}).render()
     dim(msp, (90, -65), (80, -65), (80, -25), angle=90, layer="0")
     dim(msp, (0, -75), (0, -65), (30, -45), layer="0")
     dim(msp, (0, -82), (0, -65), (60, -45), layer="0")
-    diameter(msp, (60, -45), 4, text="2X %%c8 THRU", layer="0")
-    diameter(msp, (125, 32), 5, text="%%c10 THRU", layer="0")
+    diameter(msp, (60, -45), 4, text="2X %%c8 THRU", layer="0", location=(78, -92))
+    diameter(msp, (125, 32), 5, text="%%c10 THRU", layer="0", location=(112, 64))
     dim(msp, (155, 0), (145, 0), (125, 32), angle=90, layer="0")
     # Border and title block, inserted as a block.
     block = doc.blocks.new("A3_FRAME")
@@ -569,15 +574,20 @@ def corner_plate():
         line(msp, (x - r - 3.5, y), (x + r + 3.5, y), "CENTER")
         line(msp, (x, y - r - 3.5), (x, y + r + 3.5), "CENTER")
         area -= math.pi * r * r
-    dim(msp, (0, -14), (0, 70), (110, 0), layer="0")
-    dim(msp, (20, 252), (20, 225), (95, 225), layer="0")
-    dim(msp, (124, 0), (110, 0), (110, 240), angle=90, layer="0")
-    dim(msp, (-14, 135), (20, 135), (20, 225), angle=90, layer="0")
-    dim(msp, (117, 75), (95, 75), (55, 150), angle=90, layer="0")
-    diameter(msp, (20, 225), 7.5, text="4X %%c15", layer="0")
+    # Extension lines run 4 mm past their dimension lines, as exercise sheets draw them (they
+    # stay visible at a third of the size).
+    past = {"dimexe": 4}
+    dim(msp, (0, -14), (0, 70), (110, 0), layer="0", override=past)
+    dim(msp, (20, 252), (20, 225), (95, 225), layer="0", override=past)
+    dim(msp, (124, 0), (110, 0), (110, 240), angle=90, layer="0", override=past)
+    dim(msp, (-14, 135), (20, 135), (20, 225), angle=90, layer="0", override=past)
+    dim(msp, (117, 75), (95, 75), (55, 150), angle=90, layer="0", override=past)
+    # The notes written level, clear of the plate, their leaders running in to what they size.
+    diameter(msp, (95, 75), 7.5, text="4X %%c15", layer="0", location=(34, 14))
     diameter(msp, (55, 150), 15, text="%%c30", layer="0")
-    msp.add_radius_dim(center=(15, 225), radius=15, angle=135, dxfattribs={"layer": "0"}).render()
-    msp.add_radius_dim(center=(95, 15), radius=15, angle=-45, dxfattribs={"layer": "0"}).render()
+    level = {"dimtih": 1, "dimtoh": 1}
+    # One note for the four R15 rounds (three corners and the cut's lower end).
+    msp.add_radius_dim(center=(15, 225), radius=15, location=(-12, 262), text="4X R15", override=level, dxfattribs={"layer": "0"}).render()
     print(f"corner-plate volume {area * 10:.3f}")
     return doc
 
