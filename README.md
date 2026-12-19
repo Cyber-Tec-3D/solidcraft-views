@@ -67,7 +67,9 @@ new design with:
   size are held equal (one "R10" or "Ø8" of several drives them all), a line ending along an
   edge stays on it (or on a boss's whole circle it runs into, tangent where it meets it square
   to the radius, so a leg follows its boss when a dimension moves it), lines on the same level are held in line (a plate's top either side of a
-  boss), and each sketch is held to the origin by its edges. A dimension also goes on the other
+  boss), and each sketch is held to the origin by its edges. An edge's level that no dimension
+  sets (a base's top, its "6" not read off a scan) is held at its drawn distance from the
+  nearest level that is set, so it stays as drawn when another size changes. A dimension also goes on the other
   views that show the same span (the whole part's size, or edges at both ends of it), as the
   expression naming it; where another view has its own dimension of that span, it becomes that
   expression. A circle's diameter drives the lines at its sides in the other views, either side

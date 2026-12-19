@@ -1446,7 +1446,136 @@ impl Sketch {
     }
 
     /// The sketch as the design file writes it, adding its dimensions' parameters to `params`.
+    /// Holds each level of the sketch nothing else holds where it is drawn: a size no number
+    /// sets stays as drawn when a dimension elsewhere changes, as the import report says it is.
+    /// Along each axis, the points the sketch's level and upright lines, its distances along that
+    /// axis and its coincidences tie together are one level; a level tied to no fixed point
+    /// would drift as the solver moves its neighbours (a base's top, 6 above its bottom with no
+    /// number on it, moving 0.05 when the upright beside it is made thicker). It is held at its
+    /// drawn distance from the nearest level that is fixed, by a constraint with no parameter.
+    /// A level with a point on an arc, a circle, a slanted line or any other constraint is left
+    /// to them.
+    fn hold_levels(&mut self) {
+        let n = self.points.len();
+        let curve_points = |c: &Value| -> Vec<usize> { ["a", "b", "c", "m"].iter().filter_map(|k| c[*k].as_u64().map(|v| v as usize)).collect() };
+        let mut busy = vec![false; n];
+        let mut level_lines: Vec<(usize, usize, usize)> = Vec::new(); // (axis held equal, a, b)
+        // Points of the part's own curves, not construction: only their levels are held.
+        let mut real = vec![false; n];
+        let held: HashMap<usize, usize> = self
+            .constraints
+            .iter()
+            .filter_map(|k| {
+                let l = k["l"].as_u64()? as usize;
+                match k["type"].as_str()? {
+                    "horizontal" => Some((l, 1)),
+                    "vertical" => Some((l, 0)),
+                    _ => None,
+                }
+            })
+            .collect();
+        for (i, c) in self.curves.iter().enumerate() {
+            if c["construction"] != true {
+                curve_points(c).into_iter().for_each(|p| real[p] = true);
+            }
+            match (c["type"].as_str(), held.get(&i)) {
+                (Some("line"), Some(&ax)) => level_lines.push((ax, c["a"].as_u64().unwrap() as usize, c["b"].as_u64().unwrap() as usize)),
+                _ => curve_points(c).into_iter().for_each(|p| busy[p] = true),
+            }
+        }
+        let all: Vec<&Value> = self.constraints.iter().chain(self.dimensions.iter().map(|d| &d.0)).collect();
+        let mut ties: Vec<(Option<usize>, usize, usize)> = Vec::new(); // (axis or both, p, q)
+        for k in &all {
+            let (p, q) = (k["p"].as_u64().map(|v| v as usize), k["q"].as_u64().map(|v| v as usize));
+            match (k["type"].as_str(), p, q) {
+                (Some("horizontal" | "vertical"), _, _) => {}
+                (Some("coincident"), Some(p), Some(q)) => ties.push((None, p, q)),
+                (Some("distance_x"), Some(p), Some(q)) => ties.push((Some(0), p, q)),
+                (Some("distance_y"), Some(p), Some(q)) => ties.push((Some(1), p, q)),
+                // A point held on a level or upright line is at that line's level; where along
+                // it is its own.
+                (Some("point_on_curve"), Some(p), None) if k["c"].as_u64().and_then(|c| held.get(&(c as usize))).is_some() => {
+                    let c = k["c"].as_u64().unwrap() as usize;
+                    ties.push((Some(held[&c]), p, self.curves[c]["a"].as_u64().unwrap() as usize));
+                }
+                _ => {
+                    for key in ["p", "q"] {
+                        if let Some(v) = k[key].as_u64() {
+                            busy[v as usize] = true;
+                        }
+                    }
+                    for key in ["l", "a", "b", "c"] {
+                        if let Some(v) = k[key].as_u64() {
+                            if let Some(c) = self.curves.get(v as usize) {
+                                curve_points(c).into_iter().for_each(|p| busy[p] = true);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let fixed: Vec<bool> = self.points.iter().map(|p| p["fixed"] == true).collect();
+        for ax in 0..2 {
+            let mut root: Vec<usize> = (0..n).collect();
+            fn find(root: &mut [usize], mut i: usize) -> usize {
+                while root[i] != i {
+                    root[i] = root[root[i]];
+                    i = root[i];
+                }
+                i
+            }
+            let join = |root: &mut Vec<usize>, a: usize, b: usize| {
+                let (ra, rb) = (find(root, a), find(root, b));
+                if ra != rb {
+                    root[ra] = rb;
+                }
+            };
+            for &(lax, a, b) in &level_lines {
+                if lax == ax {
+                    join(&mut root, a, b);
+                }
+            }
+            for &(tax, p, q) in &ties {
+                if tax.is_none_or(|t| t == ax) {
+                    join(&mut root, p, q);
+                }
+            }
+            // Each level: its points, whether any is fixed, whether any is busy.
+            let mut levels: HashMap<usize, (Vec<usize>, bool, bool, bool)> = HashMap::default();
+            for i in 0..n {
+                let r = find(&mut root, i);
+                let e = levels.entry(r).or_insert_with(|| (Vec::new(), false, false, false));
+                e.0.push(i);
+                e.1 |= fixed[i];
+                // (Construction follows the part; it does not hold it.)
+                e.2 |= busy[i] && real[i];
+                e.3 |= real[i];
+            }
+            let mut anchored: Vec<usize> = levels.values().filter(|l| l.1).flat_map(|l| l.0.iter().copied()).collect();
+            let mut loose: Vec<Vec<usize>> = levels.into_values().filter(|l| !l.1 && !l.2 && l.3 && l.0.len() > 1).map(|l| l.0).collect();
+            loose.sort();
+            // Nearest first, so a level held makes the next one's nearest fixed level its own.
+            while !loose.is_empty() && !anchored.is_empty() {
+                let gap = |lv: &Vec<usize>| -> (f64, usize, usize) {
+                    let p = lv[0];
+                    let q = *anchored.iter().min_by(|&&a, &&b| (self.pos[a][ax] - self.pos[p][ax]).abs().total_cmp(&(self.pos[b][ax] - self.pos[p][ax]).abs())).unwrap();
+                    ((self.pos[q][ax] - self.pos[p][ax]).abs(), p, q)
+                };
+                let (best, _) = loose.iter().enumerate().map(|(i, lv)| (i, gap(lv).0)).min_by(|a, b| a.1.total_cmp(&b.1)).unwrap();
+                let lv = loose.swap_remove(best);
+                let (d, p, q) = gap(&lv);
+                if d > 1e-6 {
+                    let (p, q) = if self.pos[p][ax] <= self.pos[q][ax] { (p, q) } else { (q, p) };
+                    let k = self.next("k");
+                    self.constraints.push(json!({"id": format!("k{k}"), "p": p, "q": q, "type": if ax == 0 { "distance_x" } else { "distance_y" }, "value": d}));
+                }
+                anchored.extend(lv);
+            }
+        }
+    }
+
     fn finish(mut self, params: &mut Vec<Value>) -> Value {
+        self.hold_levels();
         for (mut constraint, name, value, expr, unit) in std::mem::take(&mut self.dimensions) {
             let n = self.next("k");
             constraint["id"] = json!(format!("k{n}"));
@@ -1489,6 +1618,33 @@ mod tests {
                 (f["name"].as_str().unwrap().into(), f["operation"].as_str().unwrap().into(), f["extent"]["distance"].as_str().unwrap().into())
             })
             .collect()
+    }
+
+    #[test]
+    fn a_level_no_dimension_holds_is_held_as_drawn() {
+        // The mounting bracket's front view, from its top left corner: 80 across and 50 down
+        // dimensioned, the upright 6 thick dimensioned, the base's top 6 down not. A hidden
+        // line's end held on the base's top does not hold it.
+        let mut s = Sketch::new();
+        let outline = [[0.0, 0.0], [80.0, 0.0], [80.0, -6.0], [6.0, -6.0], [6.0, -50.0], [0.0, -50.0]];
+        for i in 0..outline.len() {
+            s.line(outline[i], outline[(i + 1) % outline.len()], false);
+        }
+        s.line([30.0, -6.0], [30.0, 2.0], true);
+        let (k, c) = (s.next("k"), s.curves.len() - 1);
+        let p = s.curves[c]["a"].as_u64().unwrap();
+        s.constraints.push(json!({"c": 2, "id": format!("k{k}"), "p": p, "type": "point_on_curve"}));
+        for (a, b, v, name) in [([0.0, 0.0], [80.0, 0.0], 80.0, "d1"), ([0.0, -50.0], [0.0, 0.0], 50.0, "d2"), ([0.0, -50.0], [6.0, -50.0], 6.0, "d3")] {
+            s.dimension(DimensionKind::Linear, a, b, if a[0] == b[0] { 90.0 } else { 0.0 }, v, name, 0.0).unwrap();
+        }
+        let before = s.constraints.len();
+        s.hold_levels();
+        let added: Vec<&Value> = s.constraints[before..].iter().collect();
+        assert_eq!(added.len(), 1, "{added:?}");
+        assert_eq!((added[0]["type"].as_str(), added[0]["value"].as_f64()), (Some("distance_y"), Some(6.0)));
+        assert!(added[0]["param"].is_null());
+        let ys: Vec<f64> = [added[0]["p"].as_u64().unwrap(), added[0]["q"].as_u64().unwrap()].iter().map(|&i| s.pos[i as usize][1]).collect();
+        assert_eq!(ys, vec![-6.0, 0.0]);
     }
 
     #[test]
