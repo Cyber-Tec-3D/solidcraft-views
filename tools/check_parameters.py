@@ -49,6 +49,11 @@ CHANGES = [
      48000 - 270 - math.pi * 5.5 ** 2 * 4 - math.pi * 9 * 16 - math.pi * 9 * 17
      - math.pi * 3 / 3 * ((3 + 3 * math.tan(math.radians(60))) ** 2 + (3 + 3 * math.tan(math.radians(60))) * 3 + 9),
      [60, 40, 20]),
+    # The mounting bracket scanned on a busy sheet: its upright (d1) made thicker. The base's 6,
+    # set by no number on this scan, stays 6 (held as drawn), and the upright's Ø10 hole goes
+    # through the thicker upright.
+    ("scan-busy-sheet", "d1", "8", 28762.832 + 2 * 44 * 40 - math.pi * 25 * 2, [80, 40, 50]),
+    ("scan-busy-sheet", "d1", "10", 28762.832 + 4 * 44 * 40 - math.pi * 25 * 4, [80, 40, 50]),
     # Its scan at 200 dpi: the 90 degrees read off the scan and set on the cone's lines (d4)
     # drives it the same.
     ("scan-countersunk-block", "d4", "120",
