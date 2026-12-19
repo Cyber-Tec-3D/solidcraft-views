@@ -85,7 +85,7 @@ pub fn axes(role: Role) -> Option<([Axis; 2], Axis)> {
 
 /// Where a point of a view is on the part, along the two axes the view shows, measured from the
 /// part's lowest corner.
-fn world(view: &View, p: Point) -> [f64; 2] {
+pub(crate) fn world(view: &View, p: Point) -> [f64; 2] {
     let [lo, hi] = view.extent;
     match view.role {
         Role::Bottom => [p[0] - lo[0], hi[1] - p[1]],

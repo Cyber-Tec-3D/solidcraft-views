@@ -345,6 +345,92 @@ fn outline_corner(drawing: &Drawing, view: &crate::views::View) -> Point {
         .unwrap_or(view.extent[0])
 }
 
+/// A long edge leaning one step off square, where another view has a face at one of its two
+/// ends' places and none at the other, is made square at that place. A scan's edge traced a
+/// pixel or two off at one end rounds to a lean of one step (40 at one end, 41 at the other over
+/// 24 mm); the part, built from both views, would keep a sliver face between the two, too narrow
+/// for a fillet at the corner beside it. Each end moved takes the edges meeting it along.
+fn square_leaning(drawing: &mut Drawing, layout: &crate::views::Layout, step: f64) {
+    use crate::features::{axes, world};
+    // Each view's faces seen edge-on: the places, along each axis it shows, of its edges square
+    // to that axis and at least two steps long; sorted, per world axis.
+    let mut faces: Vec<(usize, crate::features::Axis, Vec<f64>)> = Vec::new();
+    for (v, view) in layout.views.iter().enumerate() {
+        let Some((shown, _)) = axes(view.role) else { continue };
+        for k in 0..2 {
+            let mut at: Vec<f64> = view
+                .entities
+                .iter()
+                .filter(|&&i| drawing.entities[i].layer == "0")
+                .filter_map(|&i| match drawing.entities[i].shape {
+                    Shape::Line { a, b } if (a[k] - b[k]).abs() < 1e-6 && (a[1 - k] - b[1 - k]).abs() >= 2.0 * step => Some(world(view, a)[k]),
+                    _ => None,
+                })
+                .collect();
+            at.sort_by(f64::total_cmp);
+            faces.push((v, shown[k], at));
+        }
+    }
+    // The ends a scan's dimensions measure to, found on the lines before they were rounded: a
+    // dimension ending at a leaning edge's end says that end is where the drafter put it.
+    let mut measured: Vec<Point> = drawing
+        .entities
+        .iter()
+        .filter_map(|e| match e.shape {
+            Shape::Dimension { kind: crate::dxf::DimensionKind::Linear | crate::dxf::DimensionKind::Aligned, from: Some(f), to: Some(t), .. } => Some([f, t]),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    measured.sort_by(|p, q| p[0].total_cmp(&q[0]));
+    let dimensioned = |p: Point| {
+        let i = measured.partition_point(|q| q[0] < p[0] - step / 2.0);
+        measured[i..].iter().take_while(|q| q[0] <= p[0] + step / 2.0).any(|q| dist(*q, p) <= step / 2.0)
+    };
+    let near = |at: &[f64], x: f64| {
+        let i = at.partition_point(|&y| y < x - step / 3.0);
+        at.get(i).is_some_and(|&y| (y - x).abs() <= step / 3.0)
+    };
+    for (v, view) in layout.views.iter().enumerate() {
+        let Some((shown, _)) = axes(view.role) else { continue };
+        for &i in &view.entities {
+            let (a, b) = match drawing.entities[i].shape {
+                Shape::Line { a, b } if drawing.entities[i].layer == "0" => (a, b),
+                _ => continue,
+            };
+            for k in 0..2 {
+                let off = (a[k] - b[k]).abs();
+                if off < 1e-6 || off > step + 1e-6 || (a[1 - k] - b[1 - k]).abs() < 8.0 * step {
+                    continue;
+                }
+                let (wa, wb) = (world(view, a)[k], world(view, b)[k]);
+                let (mut at_a, mut at_b) = (dimensioned(a), dimensioned(b));
+                for (_, _, at) in faces.iter().filter(|(w, axis, _)| *w != v && *axis == shown[k]) {
+                    at_a |= near(at, wa);
+                    at_b |= near(at, wb);
+                }
+                // The end to move, and where to.
+                let (from, to) = match (at_a, at_b) {
+                    (true, false) => (b, { let mut q = b; q[k] = a[k]; q }),
+                    (false, true) => (a, { let mut q = a; q[k] = b[k]; q }),
+                    _ => continue,
+                };
+                for &j in &view.entities {
+                    let e = &mut drawing.entities[j];
+                    if e.layer != "0" {
+                        continue;
+                    }
+                    if let Shape::Line { a, b } = e.shape {
+                        let m = |p: Point| if dist(p, from) < 1e-6 { to } else { p };
+                        e.shape = Shape::Line { a: m(a), b: m(b) };
+                    }
+                }
+                break;
+            }
+        }
+    }
+}
+
 /// Rounds each view's sizes to `step` mm, measured from the lowest corner of the view's outline: points to the
 /// nearest step, circles' diameters and arcs' radii to the nearest step. A scan reads sizes to
 /// about a pixel; drawings are dimensioned in round numbers, so 4.92 is 5.
@@ -390,6 +476,7 @@ pub fn round_views(drawing: &mut Drawing, layout: &crate::views::Layout, step: f
             };
         }
     }
+    square_leaning(drawing, layout, step);
     // An arc's ends and the edge ends beside them meet exactly: each arc end takes the direction
     // of the nearest edge end (within one and a half steps: the centre, the radius and the edge
     // each rounded half a step their own way part them by up to 1.2), and that edge end moves onto
@@ -5480,6 +5567,21 @@ mod tests {
         leader_tips(&mut es, 3.0, 0.2);
         assert_eq!(es[0].layer, THIN);
         assert_eq!(es[2].layer, "0");
+    }
+
+    #[test]
+    fn an_edge_leaning_a_step_is_squared_where_the_other_view_has_its_face() {
+        // A stepped block: in the front view its step's face is at x = 40; in the top view, above
+        // it, the same face is traced from (40, 50) to (41, 70), a step off at one end.
+        let outline = |pts: &[Point]| -> Vec<Entity> { (0..pts.len()).map(|i| solid(Shape::Line { a: pts[i], b: pts[(i + 1) % pts.len()] })).collect() };
+        let mut entities = outline(&[[0.0, 0.0], [60.0, 0.0], [60.0, 20.0], [40.0, 20.0], [40.0, 10.0], [0.0, 10.0]]);
+        entities.extend(outline(&[[0.0, 40.0], [60.0, 40.0], [60.0, 70.0], [41.0, 70.0], [40.0, 50.0], [0.0, 50.0]]));
+        let mut drawing = Drawing { units: Units::Millimetres, precision: 0.4, layers: HashMap::default(), entities };
+        let layout = crate::views::find(&drawing, None);
+        round_views(&mut drawing, &layout, 1.0);
+        let lines: Vec<[Point; 2]> = drawing.entities.iter().filter_map(|e| match e.shape { Shape::Line { a, b } => Some([a, b]), _ => None }).collect();
+        assert!(lines.contains(&[[40.0, 70.0], [40.0, 50.0]]), "{lines:?}");
+        assert!(lines.contains(&[[60.0, 70.0], [40.0, 70.0]]), "the edge meeting it goes along: {lines:?}");
     }
 
     #[test]

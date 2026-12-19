@@ -209,8 +209,18 @@ impl Guest for Importer {
                         let step = if drawing.precision > 0.0 { 0.5 } else { 1e-3 };
                         let driven = trial.radii.clone();
                         let mut made = fillets::add(&mut trial.design, &corners, &edges, &driven, scale, tol, |r| ((r / step).round() * step).max(step));
-                        // Those the app cannot make (a round larger than the faces beside its
-                        // edge allow) are left out, the corner sharp.
+                        // A round the app cannot make along all of its corner (a face beside
+                        // one piece of the edge leaves too little room) is kept along the
+                        // pieces it can: each piece left out in turn while the round fails.
+                        let mut partly: Vec<String> = Vec::new();
+                        if let Ok(failing) = failing_features(&trial.design) {
+                            for name in failing.iter().filter(|n| made.iter().any(|m| &m.name == *n)) {
+                                if trim_fillet(&mut trial.design, name) {
+                                    partly.push(name.clone());
+                                }
+                            }
+                        }
+                        // Those the app cannot make at all are left out, the corner sharp.
                         if let Ok(failing) = failing_features(&trial.design) {
                             if made.iter().any(|m| failing.contains(&m.name)) {
                                 if let Some(list) = trial.design["features"].as_array_mut() {
@@ -222,7 +232,7 @@ impl Guest for Importer {
                         if !made.is_empty() {
                             if let (Ok(after), Ok(before)) = (check(&trial.design, expected), check(&built.design, expected)) {
                                 if (after - before).abs() <= 0.005 * before {
-                                    trial.fillets = made.iter().map(|m| (m.chamfer, m.size)).collect();
+                                    trial.fillets = made.iter().map(|m| (m.chamfer, m.size, partly.contains(&m.name))).collect();
                                     trial.placed.extend(made.iter().filter_map(|m| m.dim));
                                     built = trial;
                                 }
@@ -327,6 +337,39 @@ fn check(design: &Value, expected: [Option<f64>; 3]) -> Result<f64, String> {
 }
 
 /// The names of the design's features the app could not make.
+/// Keeps the failing fillet or chamfer `name` along the pieces of its edge it can be made on:
+/// each piece tried alone, then those that build alone tried together. True when it then builds,
+/// on fewer pieces than before; otherwise the feature is left as it was.
+fn trim_fillet(design: &mut Value, name: &str) -> bool {
+    let Some(i) = design["features"].as_array().and_then(|l| l.iter().position(|f| f["name"] == name)) else { return false };
+    let original = design["features"][i].clone();
+    let count = original["edges"].as_array().map_or(0, Vec::len);
+    if count < 2 || original["edge_names"].as_array().map_or(0, Vec::len) != count {
+        return false;
+    }
+    // What failed before, but for this round: a piece that makes another feature fail is no good.
+    let before: Vec<String> = failing_features(design).unwrap_or_default().into_iter().filter(|n| n != name).collect();
+    let set = |design: &mut Value, pieces: &[usize]| -> Option<bool> {
+        let f = &mut design["features"][i];
+        f["edges"] = Value::Array(pieces.iter().map(|&k| original["edges"][k].clone()).collect());
+        f["edge_names"] = Value::Array(pieces.iter().map(|&k| original["edge_names"][k].clone()).collect());
+        failing_features(design).ok().map(|failing| failing.iter().all(|n| before.contains(n)))
+    };
+    let mut good = Vec::new();
+    for k in 0..count {
+        match set(design, &[k]) {
+            Some(true) => good.push(k),
+            Some(false) => {}
+            None => break,
+        }
+    }
+    let ok = !good.is_empty() && good.len() < count && set(design, &good) == Some(true);
+    if !ok {
+        design["features"][i] = original;
+    }
+    ok
+}
+
 fn failing_features(design: &Value) -> Result<Vec<String>, String> {
     let text = design.to_string();
     for chunk in text.as_bytes().chunks(CHUNK) {
