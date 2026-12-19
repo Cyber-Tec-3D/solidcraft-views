@@ -317,7 +317,8 @@ Scanned or flat-photographed drawings, as PNG or JPEG, open too. No AI: classic 
   arc's), placed as a parameter like the rest. The leader may be traced as any kind of line
   (one crossing hatching can read as dashed). A round too small to trace (an R3 at 1:2 is 1.5 mm
   on the paper) shows as a sharp corner: an R whose leader ends on a sharp corner of the outline
-  is that corner's radius, and the corner is filleted to it once the part is built (if the
+  is that corner's radius (a round traced as a step of two or three strokes a millimetre or so
+  long is made a sharp corner first, so the round has room), and the corner is filleted to it once the part is built (if the
   app cannot make that fillet, the corner stays sharp and the R is reported not placed). A diameter given as a straight dimension across a
   cylinder's side ("Ø50" across a boss in the front view) drives the circle it is the width of
   in the other view, with the sides kept either side of its centre. A hole's note written level

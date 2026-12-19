@@ -241,6 +241,7 @@ pub fn read(bytes: &[u8], scale: Option<f64>, dpi: Option<f64>) -> Result<(Drawi
     split_at_tees(&mut out, 1.5 * pt_per_px);
     drop_hanging_stubs(&mut out, 1.5 * pt_per_px);
     close_slots_on_circles(&mut out, 1.5 * pt_per_px);
+    sharpen_tiny_rounds(&mut out, 2.5 / pdf::MM_PER_PT, 1.5 * pt_per_px);
     // Closed loops far smaller than lettering are letters (an O, a 0, the holes of an 8).
     let letter = 1.0 / pdf::MM_PER_PT;
     for e in out.iter_mut() {
@@ -2160,6 +2161,126 @@ fn loose_scraps(entities: &mut [Entity], short: f64, tol: f64) {
     for i in scraps {
         entities[i].layer = THIN_ANNOTATION.into();
     }
+}
+
+/// Rounds too small to trace (an R3 at 1:2 is 1.5 mm on the paper), traced as a step of two or
+/// three short strokes between two edges of the outline: the edges are run on to meet at the
+/// corner and the strokes go, so a radius dimension on the corner fillets it cleanly (a step of
+/// a millimetre or two left in the part leaves no room for the round). A single slanted stroke
+/// is a chamfer and stays. `small`: how far the strokes may reach from the corner; ends within
+/// `tol` meet.
+fn sharpen_tiny_rounds(entities: &mut Vec<Entity>, small: f64, tol: f64) {
+    let cell = |p: Point| ((p[0] / small).floor() as i64, (p[1] / small).floor() as i64);
+    let mut grid: HashMap<(i64, i64), Vec<(usize, usize)>> = HashMap::default();
+    for (i, e) in entities.iter().enumerate() {
+        if let (&Shape::Line { a, b }, true) = (&e.shape, e.layer == "0" && e.style == Style::Solid) {
+            grid.entry(cell(a)).or_default().push((i, 0));
+            grid.entry(cell(b)).or_default().push((i, 1));
+        }
+    }
+    let ends = |e: &Entity| match e.shape {
+        Shape::Line { a, b } => [a, b],
+        _ => [[f64::NAN; 2]; 2],
+    };
+    let at = |entities: &[Entity], p: Point, not: usize| -> Vec<(usize, usize)> {
+        let (cx, cy) = cell(p);
+        let mut out = Vec::new();
+        for dx in -1..=1 {
+            for dy in -1..=1 {
+                for &(j, k) in grid.get(&(cx + dx, cy + dy)).into_iter().flatten() {
+                    if j != not && dist(ends(&entities[j])[k], p) <= tol {
+                        out.push((j, k));
+                    }
+                }
+            }
+        }
+        out
+    };
+    let mut gone = vec![false; entities.len()];
+    let mut moves: Vec<(usize, usize, Point)> = Vec::new();
+    for i in 0..entities.len() {
+        let [a, b] = ends(&entities[i]);
+        if gone[i] || !(entities[i].layer == "0" && entities[i].style == Style::Solid) || dist(a, b) < 2.0 * small {
+            continue;
+        }
+        for (k, start) in [(0usize, a), (1usize, b)] {
+            // Walk short strokes from this end, each meeting only the next, to a long edge.
+            let mut chain: Vec<usize> = Vec::new();
+            let (mut cur, mut p) = (i, start);
+            let found = loop {
+                let next = at(entities, p, cur);
+                // (The edge it reaches can be in two pieces there, split where the stroke met it:
+                // long pieces in line, both run on to the corner.)
+                let long = |&(j, _): &(usize, usize)| {
+                    let [ja, jb] = ends(&entities[j]);
+                    dist(ja, jb) >= 2.0 * small
+                };
+                if next.len() == 2 && next.iter().all(long) && !chain.is_empty() {
+                    let [p0, p1] = ends(&entities[next[0].0]);
+                    let [q0, q1] = ends(&entities[next[1].0]);
+                    let c = ((p1[0] - p0[0]) * (q1[1] - q0[1]) - (p1[1] - p0[1]) * (q1[0] - q0[0])).abs() / (dist(p0, p1) * dist(q0, q1));
+                    if c < 0.05 && !next.iter().any(|&(j, _)| gone[j] || j == i) {
+                        break Some(next);
+                    }
+                }
+                if next.len() != 1 {
+                    break None;
+                }
+                let (j, m) = next[0];
+                let [ja, jb] = ends(&entities[j]);
+                if gone[j] || chain.contains(&j) || j == i {
+                    break None;
+                }
+                if dist(ja, jb) >= 2.0 * small {
+                    break Some(vec![(j, m)]);
+                }
+                if chain.len() == 3 {
+                    break None;
+                }
+                chain.push(j);
+                cur = j;
+                p = if m == 0 { jb } else { ja };
+            };
+            let Some(edge) = found else { continue };
+            let (j, m) = edge[0];
+            if chain.len() < 2 || (edge.len() == 1 && j < i) {
+                continue;
+            }
+            // The two edges run on to meet, near the strokes, at a corner of 60 degrees or more.
+            let [c, d] = ends(&entities[j]);
+            let (p0, p1) = if k == 0 { (b, a) } else { (a, b) };
+            let (q0, q1) = if m == 0 { (d, c) } else { (c, d) };
+            let (u, v) = ([p1[0] - p0[0], p1[1] - p0[1]], [q1[0] - q0[0], q1[1] - q0[1]]);
+            let cross = u[0] * v[1] - u[1] * v[0];
+            let sin = cross.abs() / (dist(p0, p1) * dist(q0, q1));
+            if sin < 0.85 {
+                continue;
+            }
+            let t = ((q0[0] - p0[0]) * v[1] - (q0[1] - p0[1]) * v[0]) / cross;
+            let x = [p0[0] + t * u[0], p0[1] + t * u[1]];
+            let near = chain.iter().flat_map(|&c| ends(&entities[c])).all(|q| dist(q, x) < small) && dist(x, p1) < small && dist(x, q1) < small;
+            if !near {
+                continue;
+            }
+            for &c in &chain {
+                gone[c] = true;
+            }
+            moves.push((i, k, x));
+            for &(j, m) in &edge {
+                moves.push((j, m, x));
+            }
+        }
+    }
+    for (i, k, x) in moves {
+        if let Shape::Line { a, b } = &mut entities[i].shape {
+            if k == 0 { *a = x } else { *b = x }
+        }
+    }
+    let mut n = 0;
+    entities.retain(|_| {
+        n += 1;
+        !gone[n - 1]
+    });
 }
 
 /// Douglas and Peucker's simplification as indices into `pts`.
@@ -4970,6 +5091,34 @@ mod tests {
         assert_eq!(read_scan("textbook-bracket.jpg").unmatched, vec!["12".to_string(), "50".to_string()]);
         let plate = read_scan("plate-with-holes.png");
         assert!(plate.unmatched.is_empty() && plate.numbers >= 5, "{:?}", plate.unmatched);
+    }
+
+    #[test]
+    fn a_round_too_small_to_trace_is_made_a_sharp_corner() {
+        // A lug's wall (x = 40, up to z = 71) and the underside it hangs from (z = 75), the
+        // underside split where the step met it, joined by a step of three short strokes (an
+        // R6 at 1:2 on a coarse scan): the wall and both pieces of the underside run on to the
+        // corner (40, 75), the strokes go. A single slanted stroke (a chamfer) stays.
+        let line = |a: Point, b: Point| Entity { shape: Shape::Line { a, b }, layer: "0".into(), style: Style::Solid };
+        let mut es = vec![
+            line([40.0, 30.0], [40.0, 71.0]),
+            line([40.0, 71.0], [41.0, 73.0]),
+            line([41.0, 73.0], [42.0, 73.0]),
+            line([42.0, 73.0], [42.0, 75.0]),
+            line([6.0, 75.0], [42.0, 75.0]),
+            line([42.0, 75.0], [59.0, 75.0]),
+            // A chamfer elsewhere.
+            line([100.0, 30.0], [100.0, 70.0]),
+            line([100.0, 70.0], [102.0, 72.0]),
+            line([102.0, 72.0], [140.0, 72.0]),
+        ];
+        sharpen_tiny_rounds(&mut es, 7.0, 0.5);
+        let lines: Vec<(Point, Point)> = es.iter().filter_map(|e| match e.shape { Shape::Line { a, b } => Some((a, b)), _ => None }).collect();
+        assert_eq!(lines.len(), 6, "{lines:?}");
+        assert!(lines.contains(&([40.0, 30.0], [40.0, 75.0])));
+        assert!(lines.contains(&([6.0, 75.0], [40.0, 75.0])));
+        assert!(lines.contains(&([40.0, 75.0], [59.0, 75.0])));
+        assert!(lines.contains(&([100.0, 70.0], [102.0, 72.0])));
     }
 
     #[test]
