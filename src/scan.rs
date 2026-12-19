@@ -2674,7 +2674,13 @@ fn radial_from_numbers(entities: &[Entity], words: &[(String, Point, f64, f64)],
                 // An end on the circle, the line running out from it (away from the centre), or a
                 // line across it with both ends on it.
                 let on = |p: Point| (dist(p, cc) - r).abs() < arrow;
-                let (tip_end, other) = if on(a) && dist(b, cc) > dist(a, cc) - 1e-9 {
+                // Or, for a radius, a line from the arc's centre out to it, the number along it
+                // inside the round (the radius drawn as a radius).
+                let at_centre = |p: Point| dist(p, cc) < (0.15 * r).max(arrow * 0.5);
+                let radius_line = radius_text && ((on(a) && at_centre(b)) || (on(b) && at_centre(a)));
+                let (tip_end, other) = if radius_line {
+                    if on(a) { (a, b) } else { (b, a) }
+                } else if on(a) && dist(b, cc) > dist(a, cc) - 1e-9 {
                     (a, b)
                 } else if on(b) && dist(a, cc) > dist(b, cc) - 1e-9 {
                     (b, a)
@@ -2684,10 +2690,14 @@ fn radial_from_numbers(entities: &[Entity], words: &[(String, Point, f64, f64)],
                     continue;
                 };
                 // The number is out along the line, past the circle's middle (not across the
-                // circle from where the line leaves it).
+                // circle from where the line leaves it); on a radius line, by the line inside.
                 let out_dir = [other[0] - tip_end[0], other[1] - tip_end[1]];
                 let to_text = [toward[0] - cc[0], toward[1] - cc[1]];
-                if !(on(a) && on(b)) && out_dir[0] * to_text[0] + out_dir[1] * to_text[1] <= 0.0 {
+                if radius_line {
+                    if dist(toward, cc) > r {
+                        continue;
+                    }
+                } else if !(on(a) && on(b)) && out_dir[0] * to_text[0] + out_dir[1] * to_text[1] <= 0.0 {
                     continue;
                 }
                 let d = dist(tip_end, cc).max(1e-9);
@@ -5040,6 +5050,22 @@ mod tests {
         let Shape::Dimension { kind, from: Some(from), to: Some(to), .. } = &dims[0].shape else { panic!() };
         assert_eq!(*kind, crate::dxf::DimensionKind::Diameter);
         assert!((dist(*from, *to) - 20.0).abs() < 1e-9 && (from[0] - 10.0 * s).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_radius_drawn_from_its_centre_is_that_arcs() {
+        // A blend R25 (35 pt here), its radius drawn from the centre out to the arc, the R25
+        // written along it inside the round.
+        let s = std::f64::consts::FRAC_1_SQRT_2;
+        let entities = vec![
+            Entity { shape: Shape::Arc { centre: [0.0, 0.0], radius: 35.0, start: 180.0, end: 270.0 }, layer: "0".into(), style: Style::Solid },
+            Entity { shape: Shape::Line { a: [0.5, -0.5], b: [-35.0 * s, -35.0 * s] }, layer: THIN.into(), style: Style::Solid },
+        ];
+        let words = vec![("R25".to_string(), [-12.0 * s + 4.0 * s, -12.0 * s - 4.0 * s], 45.0, 7.0)];
+        let (dims, used) = radial_from_numbers(&entities, &words, &[], 3.5 / pdf::MM_PER_PT);
+        assert_eq!(used, vec![0]);
+        let Shape::Dimension { at: Some(tip), .. } = dims[0].shape else { panic!() };
+        assert!(dist(tip, [-35.0 * s, -35.0 * s]) < 1e-6, "{tip:?}");
     }
 
     #[test]
