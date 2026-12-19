@@ -280,18 +280,23 @@ fn read_looks(looks: &[Look], digit: f64, foot: f64) -> Vec<(char, f64)> {
             let lift = (l.up[0] - foot) / digit;
             GLYPHS
                 .iter()
-                .map(|g| {
-                    // A point or degree sign is a blob whatever its shape: its size and place say it.
-                    let shape = if g.height < 0.35 { 0.0 } else { unlike(&l.cells, &g.cells) };
-                    let s = shape
-                        + 0.6 * (aspect.max(0.05).ln() - (g.aspect as f64).max(0.05).ln()).powi(2)
-                        + 3.0 * (height - g.height as f64).powi(2)
-                        + 3.0 * (lift - g.foot as f64).powi(2);
-                    (g.ch, s)
-                })
+                .filter(|g| in_numbers(g.ch))
+                .map(|g| (g.ch, glyph_score(l, g, aspect, height, lift)))
                 .fold(('?', f64::MAX), |best, c| if c.1 < best.1 { c } else { best })
         })
         .collect()
+}
+
+/// The characters a number is read with (the notes' other capitals are read only in words).
+fn in_numbers(ch: char) -> bool {
+    ch.is_ascii_digit() || matches!(ch, 'R' | 'Ø' | 'x' | 'M' | '°' | '.')
+}
+
+/// How unlike a look is to a glyph: shape, the box's proportions, its height and foot.
+fn glyph_score(l: &Look, g: &crate::glyphs::Glyph, aspect: f64, height: f64, lift: f64) -> f64 {
+    // A point or degree sign is a blob whatever its shape: its size and place say it.
+    let shape = if g.height < 0.35 { 0.0 } else { unlike(&l.cells, &g.cells) };
+    shape + 0.6 * (aspect.max(0.05).ln() - (g.aspect as f64).max(0.05).ln()).powi(2) + 3.0 * (height - g.height as f64).powi(2) + 3.0 * (lift - g.foot as f64).powi(2)
 }
 
 /// A word's pieces read along `angle` (degrees, anticlockwise on the page): its text and score.
@@ -586,6 +591,159 @@ fn read_pieces(all: Vec<Piece>, px_per_mm: f64) -> Vec<Word> {
     out
 }
 
+/// The words a drawing's notes are written with that the reader takes: the projection the
+/// title block names, and a plate's thickness. Read only as whole words, never letter by letter.
+const VOCABULARY: &[&str] = &["THIRD", "FIRST", "1ST", "3RD", "ANGLE", "PROJECTION", "THK", "THICK", "THICKNESS", "PLATE", "MM", "THRU", "DEEP", "TYP"];
+
+/// The notes written level on the sheet, read as lines of words: each word one of
+/// `VOCABULARY` or a number, read as a whole (a word read letter by letter could be anything).
+/// A line with no word of the vocabulary is not a note. As `Word`s (their text the line's).
+pub fn notes(ink: &[bool], w: usize, h: usize, px_per_mm: f64) -> Vec<Word> {
+    let (small, big) = (1.2 * px_per_mm, 9.0 * px_per_mm);
+    if big < 7.0 {
+        return Vec::new();
+    }
+    let all = pieces(ink, w, h, big.ceil() as usize);
+    let tall: Vec<usize> = (0..all.len()).filter(|&i| all[i].size() >= small.max(7.0)).collect();
+    let height = |i: usize| (all[i].box_[3] - all[i].box_[1] + 1) as f64;
+    // Lines: pieces of a like height side by side, overlapping up and down, within a word's
+    // space and a bit of each other, on a grid.
+    let cell = big;
+    let mut grid: HashMap<(i64, i64), Vec<usize>> = HashMap::default();
+    for (k, &i) in tall.iter().enumerate() {
+        let c = all[i].centre();
+        grid.entry(((c[0] / cell).floor() as i64, (c[1] / cell).floor() as i64)).or_default().push(k);
+    }
+    let mut parent: Vec<usize> = (0..tall.len()).collect();
+    fn root(p: &mut [usize], mut x: usize) -> usize {
+        while p[x] != x {
+            p[x] = p[p[x]];
+            x = p[x];
+        }
+        x
+    }
+    for (k, &i) in tall.iter().enumerate() {
+        let c = all[i].centre();
+        let (gx, gy) = ((c[0] / cell).floor() as i64, (c[1] / cell).floor() as i64);
+        for nx in gx - 1..=gx + 1 {
+            for ny in gy - 1..=gy + 1 {
+                let Some(ms) = grid.get(&(nx, ny)) else { continue };
+                for &m in ms {
+                    if m <= k {
+                        continue;
+                    }
+                    let (a, b) = (&all[i], &all[tall[m]]);
+                    let (ha, hb) = (height(i), height(tall[m]));
+                    let overlap = (a.box_[3].min(b.box_[3]) as f64 - a.box_[1].max(b.box_[1]) as f64 + 1.0) / ha.min(hb);
+                    let gap = (a.box_[0] as f64 - b.box_[2] as f64).max(b.box_[0] as f64 - a.box_[2] as f64);
+                    if ha.max(hb) / ha.min(hb) <= 1.5 && overlap > 0.6 && gap < 0.8 * ha.max(hb) {
+                        let (ra, rb) = (root(&mut parent, k), root(&mut parent, m));
+                        parent[ra] = rb;
+                    }
+                }
+            }
+        }
+    }
+    let mut lines: HashMap<usize, Vec<usize>> = HashMap::default();
+    for k in 0..tall.len() {
+        let r = root(&mut parent, k);
+        lines.entry(r).or_default().push(tall[k]);
+    }
+    let mut lines: Vec<Vec<usize>> = lines.into_values().filter(|l| l.len() >= 2).collect();
+    lines.sort();
+    let mut out = Vec::new();
+    for mut line in lines {
+        line.sort_by_key(|&i| all[i].box_[0]);
+        let mut hs: Vec<f64> = line.iter().map(|&i| height(i)).collect();
+        hs.sort_by(f64::total_cmp);
+        let cap = hs[hs.len() / 2];
+        // Words: split where the gap is a word's space (letters stand a tenth of their height
+        // or so apart, words a third or more).
+        let mut words: Vec<Vec<usize>> = vec![vec![line[0]]];
+        for pair in line.windows(2) {
+            let gap = all[pair[1]].box_[0] as f64 - all[pair[0]].box_[2] as f64;
+            if gap > 0.3 * cap {
+                words.push(Vec::new());
+            }
+            words.last_mut().unwrap().push(pair[1]);
+        }
+        let (r, v) = ([1.0, 0.0], [0.0, -1.0]);
+        // A word read whole: one of the vocabulary (true) or a number (false).
+        let decode = |word: &[usize]| -> Option<(String, bool)> {
+            let looks: Vec<Look> = word.iter().map(|&i| look(&all[i], r, v)).collect();
+            let full: Vec<&Look> = looks.iter().filter(|l| l.up[1] - l.up[0] > 0.7 * cap).collect();
+            if full.is_empty() {
+                return None;
+            }
+            let digit = full.iter().map(|l| l.up[1] - l.up[0]).sum::<f64>() / full.len() as f64;
+            let mut feet: Vec<f64> = full.iter().map(|l| l.up[0]).collect();
+            feet.sort_by(f64::total_cmp);
+            let foot = feet[feet.len() / 2];
+            // Each piece's score against each character: its best glyph's.
+            let scores: Vec<HashMap<char, f64>> = looks
+                .iter()
+                .map(|l| {
+                    let hgt = (l.up[1] - l.up[0]).max(1e-9);
+                    let (aspect, rel, lift) = ((l.along[1] - l.along[0]) / hgt, hgt / digit, (l.up[0] - foot) / digit);
+                    let mut best: HashMap<char, f64> = HashMap::default();
+                    for g in GLYPHS.iter().filter(|g| g.ch.is_ascii_alphanumeric() && g.ch != 'x') {
+                        let s = glyph_score(l, g, aspect, rel, lift);
+                        let e = best.entry(g.ch).or_insert(f64::MAX);
+                        *e = e.min(s);
+                    }
+                    best
+                })
+                .collect();
+            let cost = |text: &str| -> Option<f64> {
+                (text.chars().count() == scores.len()).then(|| text.chars().zip(&scores).map(|(c, m)| m.get(&c).copied().unwrap_or(f64::MAX)).sum::<f64>() / scores.len() as f64)
+            };
+            let mut ranked: Vec<(f64, &str)> = VOCABULARY.iter().filter_map(|t| cost(t).map(|c| (c, *t))).collect();
+            ranked.sort_by(|a, b| a.0.total_cmp(&b.0));
+            if let Some(&(c, t)) = ranked.first() {
+                if c < 0.4 && ranked.get(1).is_none_or(|n| n.0 - c > 0.05) {
+                    return Some((t.to_string(), true));
+                }
+            }
+            // A number in the note ("6 THK"): every piece a digit, read well.
+            let digits: Option<String> = scores
+                .iter()
+                .map(|m| m.iter().filter(|(c, _)| c.is_ascii_digit()).min_by(|a, b| a.1.total_cmp(b.1)).filter(|(_, s)| **s < 0.35).map(|(c, _)| *c))
+                .collect();
+            digits.map(|d| (d, false))
+        };
+        let mut texts = Vec::new();
+        let mut known = false;
+        let mut k = 0;
+        while k < words.len() {
+            // A word split at a wide letter gap ("TH IRD") is read joined when it reads so.
+            if let Some((t, true)) = words.get(k + 1).and_then(|next| decode(&[words[k].clone(), next.clone()].concat())) {
+                texts.push(t);
+                known = true;
+                k += 2;
+                continue;
+            }
+            if let Some((t, is_word)) = decode(&words[k]) {
+                texts.push(t);
+                known |= is_word;
+            }
+            k += 1;
+        }
+        if !known {
+            continue;
+        }
+        let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+        let boxes: Vec<[f64; 4]> = line.iter().map(|&i| [all[i].box_[0] as f64, all[i].box_[1] as f64, all[i].box_[2] as f64 + 1.0, all[i].box_[3] as f64 + 1.0]).collect();
+        for b in &boxes {
+            x0 = x0.min(b[0]);
+            y0 = y0.min(b[1]);
+            x1 = x1.max(b[2]);
+            y1 = y1.max(b[3]);
+        }
+        out.push(Word { text: texts.join(" "), centre: [(x0 + x1) / 2.0, (y0 + y1) / 2.0], angle: 0.0, height: cap, boxes, score: 0.0, sure: true, freed: Vec::new() });
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -614,6 +772,23 @@ mod tests {
             }
             x += gw + 0.15 * size;
         }
+    }
+
+    #[test]
+    fn notes_are_read_as_whole_words_and_numbers_are_not_read_as_letters() {
+        // A title block's projection note, a plate's thickness note, a word that is no note
+        // ("HOLES") and a number: the notes read whole, the number stays a number, and the line
+        // with no word of the vocabulary is no note.
+        let (w, h) = (900, 260);
+        let mut ink = vec![false; w * h];
+        print(&mut ink, w, "THIRD ANGLE PROJECTION", [20, 50], 28.0);
+        print(&mut ink, w, "6 THK", [20, 120], 28.0);
+        print(&mut ink, w, "HOLES", [20, 190], 28.0);
+        print(&mut ink, w, "160", [500, 190], 28.0);
+        let read: Vec<String> = notes(&ink, w, h, 8.0).into_iter().map(|n| n.text).collect();
+        assert_eq!(read, vec!["THIRD ANGLE PROJECTION".to_string(), "6 THK".to_string()]);
+        let numbers: Vec<String> = numbers(&ink, &[], 0, w, h, 8.0).into_iter().filter(|n| n.sure).map(|n| n.text).collect();
+        assert!(numbers.contains(&"160".to_string()) && numbers.iter().all(|n| n.chars().all(|c| !c.is_ascii_uppercase() || matches!(c, 'R' | 'M'))), "{numbers:?}");
     }
 
     #[test]

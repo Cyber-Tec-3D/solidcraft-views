@@ -155,6 +155,8 @@ pub fn read(bytes: &[u8], scale: Option<f64>, dpi: Option<f64>) -> Result<(Drawi
     }
     drop(cut);
     let numbers = words.len();
+    // The notes the reader takes ("THIRD ANGLE PROJECTION", "6 THK"), read as whole words.
+    let notes = crate::ocr::notes(&ink_for_text, w, h, dpi_value / 25.4);
     drop(ink_for_text);
     let mut entity_width: Vec<f64> = Vec::new();
     // Each entity's stroke is longer than an arrowhead (3 mm): a curve fitted as short pieces,
@@ -190,6 +192,11 @@ pub fn read(bytes: &[u8], scale: Option<f64>, dpi: Option<f64>) -> Result<(Drawi
     // The printed numbers: their strokes set aside as annotation, and each a text where it is
     // printed, for the dimension it belongs to to be found and read (as a PDF's are).
     let mut numbers_pt = numbers_as_text(&mut out, &words, h, pt_per_px, weights.is_some());
+    // The notes too, each a text where it is written (as a PDF's), its strokes set aside.
+    for (text, at, _, height) in numbers_as_text(&mut out, &notes, h, pt_per_px, false) {
+        let span = 0.6 * height * text.chars().count() as f64;
+        out.push(Entity { shape: Shape::Text { at: [at[0] - span / 2.0, at[1]], text }, layer: THIN_ANNOTATION.into(), style: Style::Solid });
+    }
     if weights.is_some() {
         arrowheads_with_leaders(&mut out, &from_long, 3.0 / pdf::MM_PER_PT, 6.0 * pt_per_px);
     } else {

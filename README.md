@@ -334,8 +334,11 @@ Scanned or flat-photographed drawings, as PNG or JPEG, open too. No AI: classic 
   dimension whose lines were not found) is reported too, by its text, and sets no size; the
   count of dimensions placed is of those found on the drawing. A number that reads nearly but not
   well enough is reported, with what it looks like
-  and where it is on the sheet, and sets no size: its size is as drawn. Not yet: angles, and
-  words (notes, titles), which are not read. Check the sizes against the drawing.
+  and where it is on the sheet, and sets no size: its size is as drawn. Notes are read too, as
+  whole words, never letter by letter: a line with a word the reader takes (THIRD or FIRST
+  ANGLE PROJECTION, a plate's "6 MM PLATE" or "6 THK") becomes a text, as a PDF's is, so a
+  scan's projection is read from its title block and a one-view plate's thickness from its
+  note. Other words are not read. Not yet: angles. Check the sizes against the drawing.
 
 - **One line weight** (hand drawings, some CAD prints): with no thin lines to set aside, a
   dimension is told by its shape. Its line ends square on an extension line that runs a little
