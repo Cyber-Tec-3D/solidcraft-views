@@ -1,0 +1,20 @@
+{
+  "entry": "drawing",
+  "description": "The gasket plate scanned at 200 dpi with nothing given in the import form: its thickness is read from the note under it, \"6 MM PLATE\", its words read whole (as the title block's \"THIRD ANGLE PROJECTION\" is on the other scans). Within 0.1% of the true volume.",
+  "file": "drawings/scan/gasket-plate.png",
+  "params": {},
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 50585.416
+      }
+    },
+    "tolerance": 0.001,
+    "reply": {
+      "loss_report": {
+        "summary": "Made the part from its one view as a plate 6 mm thick (from the note on the drawing), cut 4 holes and 1 pocket, filleted 4 corners and placed 5 dimensions."
+      }
+    }
+  }
+}

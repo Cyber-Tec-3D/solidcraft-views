@@ -31,6 +31,10 @@ CHARS = {
     "R": "R", "Ø": "Ø", "⌀": "Ø", "x": "x", "X": "x", "×": "x", "M": "M",
     "°": "°", ".": ".",
 }
+# The capitals of the notes a drawing's numbers come with ("THIRD ANGLE PROJECTION", "6 THK",
+# "THRU"), read as words of their own: never as part of a number.
+LETTERS = "ACDEFGHIJKLNOPSTUY"
+CHARS.update({c: c for c in LETTERS})
 
 FONTS = [
     ("dejavu", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
@@ -65,6 +69,24 @@ STROKES = {
     "M": [[(0, 0), (0, 6), (2, 2), (4, 6), (4, 0)]],
     "°": [arc(0.8, 5.2, 0.8, 0.8, 0, 360, 16)],
     ".": [arc(0.3, 0.3, 0.3, 0.3, 0, 360, 8)],
+    "A": [[(0, 0), (2, 6), (4, 0)], [(0.7, 2), (3.3, 2)]],
+    "C": [arc(2.2, 3, 2.2, 3, 50, 310, 24)],
+    "D": [[(0, 0), (0, 6), (1.6, 6)] + arc(1.6, 3, 2.4, 3, 90, -90, 16) + [(0, 0)]],
+    "E": [[(4, 6), (0, 6), (0, 0), (4, 0)], [(0, 3), (3, 3)]],
+    "F": [[(4, 6), (0, 6), (0, 0)], [(0, 3), (3, 3)]],
+    "G": [arc(2.2, 3, 2.2, 3, 50, 340, 24) + [(4.3, 2.4), (2.4, 2.4)]],
+    "H": [[(0, 0), (0, 6)], [(4, 0), (4, 6)], [(0, 3), (4, 3)]],
+    "I": [[(0, 0), (0, 6)]],
+    "J": [[(4, 6)] + arc(2, 2, 2, 2, 0, -180, 12)],
+    "K": [[(0, 0), (0, 6)], [(4, 6), (0, 2)], [(1.4, 3.4), (4, 0)]],
+    "L": [[(0, 6), (0, 0), (4, 0)]],
+    "N": [[(0, 0), (0, 6), (4, 0), (4, 6)]],
+    "O": [arc(2, 3, 2, 3, 0, 360, 32)],
+    "P": [[(0, 0), (0, 6), (2.6, 6)] + arc(2.6, 4.5, 1.4, 1.5, 90, -90, 10) + [(2.6, 3), (0, 3)]],
+    "S": [arc(2, 4.5, 1.9, 1.5, 20, 270, 14) + arc(2, 1.5, 2, 1.5, 90, -160, 14)],
+    "T": [[(0, 6), (4, 6)], [(2, 6), (2, 0)]],
+    "U": [[(0, 6), (0, 2)] + arc(2, 2, 2, 2, 180, 360, 14) + [(4, 6)]],
+    "Y": [[(0, 6), (2, 3), (4, 6)], [(2, 3), (2, 0)]],
 }
 
 
@@ -121,7 +143,7 @@ def main():
         font = ImageFont.truetype(path, BIG)
         for ch, reads in CHARS.items():
             # Only glyphs the font has (a missing one draws as an empty box or nothing).
-            if ch not in "0123456789" and font.getmask(ch).getbbox() == font.getmask("￿").getbbox():
+            if ch not in "0123456789" + LETTERS and font.getmask(ch).getbbox() == font.getmask("￿").getbbox():
                 continue
             g = picture(*typeset(path, ch))
             if g:
@@ -132,8 +154,8 @@ def main():
             if g:
                 rows.append((CHARS.get(ch, ch), f"stroke-{slant}", g))
     out = [
-        "//! The characters a dimension is written with, as pictures of their ink to match a scan's",
-        "//! printed numbers against. Made by tools/make_glyphs.py: do not edit.",
+        "//! The characters a dimension and its notes are written with, as pictures of their ink to",
+        "//! match a scan's printed numbers and words against. Made by tools/make_glyphs.py: do not edit.",
         "",
         f"pub const GW: usize = {GW};",
         f"pub const GH: usize = {GH};",

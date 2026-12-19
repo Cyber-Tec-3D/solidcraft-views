@@ -89,11 +89,10 @@ CHANGES = [
     ("real-spacer-r12", "d5", "30", 27074.69 - 10 * 8 * 20, [50, 30, 20]),
     # Scans' numbers drive their parts as the PDFs' do. The scanned plate: 100 wide (d4, on the
     # top view, carried to the front), 6 thick (d3, its short dimension with ticks), its four
-    # holes 8 across (d5, held equal). (Its views are taken first-angle, as nothing a scan can
-    # read says otherwise, so it lies on its side.)
-    ("scan-plate-with-holes", "d4", "120", 120 * 60 * 6 - 4 * math.pi * 16 * 6, [120, 6, 60]),
-    ("scan-plate-with-holes", "d3", "8", 100 * 60 * 8 - 4 * math.pi * 16 * 8, [100, 8, 60]),
-    ("scan-plate-with-holes", "d5", "12", 36000 - 4 * math.pi * 36 * 6, [100, 6, 60]),
+    # holes 8 across (d5, held equal). Third-angle, as the note in its title block says.
+    ("scan-plate-with-holes", "d4", "120", 120 * 60 * 6 - 4 * math.pi * 16 * 6, [120, 60, 6]),
+    ("scan-plate-with-holes", "d3", "8", 100 * 60 * 8 - 4 * math.pi * 16 * 8, [100, 60, 8]),
+    ("scan-plate-with-holes", "d5", "12", 36000 - 4 * math.pi * 36 * 6, [100, 60, 6]),
     # The bracket scanned in one weight: base 6 thick (d4), its fillet and holes following, and
     # the scale worked out from its numbers.
     ("scan-one-weight-bracket", "d4", "8", (80 * 8 + 6 * 42 + (9 - 9 * math.pi / 4)) * 40 - 2 * math.pi * 16 * 8 - math.pi * 25 * 6, [80, 40, 50]),
