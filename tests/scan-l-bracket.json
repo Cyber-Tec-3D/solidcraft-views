@@ -12,7 +12,7 @@
     "tolerance": 0.001,
     "reply": {
       "loss_report": {
-        "summary": "Made the part from its front, top and left views and placed 1 dimension (first-angle, from the layout)."
+        "summary": "Made the part from its front, top and left views and placed 2 dimensions (first-angle, from the layout)."
       }
     }
   }
