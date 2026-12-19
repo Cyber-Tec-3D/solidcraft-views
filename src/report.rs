@@ -207,14 +207,29 @@ impl Report {
                 "section-apart",
             );
         }
-        for (k, v) in layout.views.iter().enumerate().filter(|(_, v)| v.role == Role::Other) {
+        // A small group by a bigger unused one (a pictorial's lugs or rims, traced apart from
+        // it) is told with it, not as a view of its own.
+        let others: Vec<usize> = layout.views.iter().enumerate().filter(|(_, v)| v.role == Role::Other).map(|(k, _)| k).collect();
+        let hosts = pieces_of(&others.iter().map(|&k| layout.views[k].extent).collect::<Vec<_>>());
+        let host = |k: usize| others.iter().position(|&o| o == k).and_then(|i| hosts[i]).map(|h| others[h]);
+        for &k in &others {
+            if host(k).is_some() {
+                continue;
+            }
+            let v = &layout.views[k];
             let size = self.size(&[geom::width(v.extent), geom::height(v.extent)]);
-            let why = if layout.roles_given {
-                "Not named in the import form's Views."
-            } else {
-                "It does not line up with the front view. Details and pictorial views are not used yet, nor a section drawn apart unless it is labelled (A-A) and its cutting plane is marked across another view. If it is a front, top or side view, name it in Views when you open the drawing."
+            let pieces: Vec<String> = others.iter().copied().filter(|&p| host(p) == Some(k)).map(|p| format!("view {}", numbers[p])).collect();
+            let with = match pieces.len() {
+                0 => String::new(),
+                1 => format!("With {} beside it, most likely a piece of it. ", pieces[0]),
+                _ => format!("With {} beside it, most likely pieces of it. ", pieces.join(" and ")),
             };
-            item("dropped", "Views not used", format!("view {} ({size})", numbers[k]), why.into(), "view-not-used");
+            let why = if layout.roles_given {
+                format!("{with}Not named in the import form's Views.")
+            } else {
+                format!("{with}It does not line up with the front view (details, pictorials and unlabelled sections are not used). If it is a front, top or side view, name it in Views.")
+            };
+            item("dropped", "Views not used", format!("view {} ({size})", numbers[k]), why, "view-not-used");
         }
         // Kinds of entity that are only ever annotation or construction aids are set aside
         // quietly; anything else not read might have been part of the part.
@@ -530,6 +545,20 @@ pub fn scan_items(reply: &mut Value, file: &str, info: &crate::scan::Read) {
 }
 
 /// At most 240 characters, which the import report allows per line.
+/// For each group's box, the bigger group it is most likely a piece of, if any (by index): a
+/// quarter of its area or less, and within six tenths of its size of its box (a pictorial's lugs
+/// or rims, traced apart from the rest of the picture). The biggest such neighbour.
+fn pieces_of(extents: &[geom::Extent]) -> Vec<Option<usize>> {
+    let area = |e: geom::Extent| geom::width(e) * geom::height(e);
+    let beside = |s: geom::Extent, b: geom::Extent| {
+        let grow = 0.6 * geom::width(b).max(geom::height(b));
+        area(s) < 0.25 * area(b) && s[0][0] >= b[0][0] - grow && s[0][1] >= b[0][1] - grow && s[1][0] <= b[1][0] + grow && s[1][1] <= b[1][1] + grow
+    };
+    (0..extents.len())
+        .map(|k| (0..extents.len()).filter(|&b| b != k && beside(extents[k], extents[b])).max_by(|&x, &y| area(extents[x]).total_cmp(&area(extents[y]))))
+        .collect()
+}
+
 fn short(text: &str) -> String {
     if text.chars().count() <= 240 { text.to_string() } else { text.chars().take(239).collect::<String>() + "…" }
 }
@@ -572,6 +601,17 @@ mod tests {
 
     fn values(r: &Report) -> Vec<f64> {
         r.dimensions.iter().map(|(_, v, _)| round(v.unwrap())).collect()
+    }
+
+    #[test]
+    fn a_pictorials_loose_pieces_are_told_with_it() {
+        // The textbook bracket's picture and its two lugs traced apart, below it; a detail view
+        // far off, as big as the lugs, is a view of its own.
+        let picture = [[277.9, 446.9], [397.4, 546.6]];
+        let lug = [[322.5, 385.3], [347.4, 402.3]];
+        let other_lug = [[264.8, 417.7], [291.8, 431.5]];
+        let far = [[10.0, 10.0], [35.0, 27.0]];
+        assert_eq!(pieces_of(&[picture, lug, other_lug, far]), vec![None, Some(0), Some(0), None]);
     }
 
     #[test]
