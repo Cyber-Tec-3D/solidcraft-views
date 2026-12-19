@@ -134,7 +134,23 @@ pub fn find(drawing: &Drawing, layout: &Layout) -> Found {
                 let extent = size[shown[k].index()].unwrap_or(f64::MAX);
                 let open = [ranges[k][0] <= tol, ranges[k][1] >= extent - tol];
                 let edges = sides(drawing, other, d, side, ranges[k], open, tol + 2.0 * drawing.precision);
-                if let Some((span, ids)) = edges.hidden {
+                // Hidden sides another loop of this view fits better are that loop's (two holes
+                // in line, 11 and 12 across, that a scan's tolerance cannot tell apart in a view
+                // that sees them one behind the other).
+                let fit = |r: [f64; 2], ids: &[usize]| {
+                    let at: Vec<f64> = ids.iter().flat_map(|&i| straight(&drawing.entities[i].shape)).flat_map(|seg| [world(other, seg[0])[side], world(other, seg[1])[side]]).collect();
+                    let (lo, hi) = at.iter().fold((f64::MAX, f64::MIN), |(lo, hi), &v| (lo.min(v), hi.max(v)));
+                    (lo - r[0]).abs() + (hi - r[1]).abs()
+                };
+                let others_fit_better = |ids: &[usize]| {
+                    let own = fit(ranges[k], ids);
+                    found.iter().filter(|(e, _, _)| *e != entities).any(|(_, _, x)| {
+                        let [p, q] = [world(view, x[0]), world(view, x[1])];
+                        let r = [p[k].min(q[k]), p[k].max(q[k])];
+                        fit(r, ids) + 1e-6 < own && (r[0] - ranges[k][0]).abs() < 2.0 * (tol + 2.0 * drawing.precision)
+                    })
+                };
+                if let Some((span, ids)) = edges.hidden.filter(|(_, ids)| !others_fit_better(ids)) {
                     spans.push(span);
                     hidden_used.extend(ids);
                     // The pocket's floor and any other hidden line inside its box are its too.
@@ -458,6 +474,8 @@ fn countersink(
         // Each side: a hidden line from the outer edge to the inner one, at the depths it gives.
         let mut ends = Vec::new();
         let mut ids = Vec::new();
+        // (A view without the cone says nothing: the next is looked at, not the search given up.)
+        let mut missing = false;
         for (out_at, in_at) in [(wc[k] - r_out, wc[k] - r_in), (wc[k] + r_out, wc[k] + r_in)] {
             let hit = other.entities.iter().find_map(|&i| {
                 if drawing.entities[i].style != Style::Hidden {
@@ -470,9 +488,15 @@ fn countersink(
                         .then_some((i, p[d], q[d]))
                 })
             });
-            let (i, wide, narrow) = hit?;
+            let Some((i, wide, narrow)) = hit else {
+                missing = true;
+                break;
+            };
             ends.push((wide, narrow));
             ids.push(i);
+        }
+        if missing {
+            continue;
         }
         let (wide, narrow) = ends[0];
         if (ends[1].0 - wide).abs() > tol || (ends[1].1 - narrow).abs() > tol {

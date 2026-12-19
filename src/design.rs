@@ -233,13 +233,15 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
                 continue;
             };
             let mut done = false;
+            // A scan's line ends can be off its view's box by a little.
+            let slack = 3.0 * drawing.precision;
             for step in steps.iter_mut().filter(|st| st.cut_only.is_none()) {
-                if !lines.iter().flatten().all(|p| step.placement.holds(*p)) {
+                if !lines.iter().flatten().all(|p| step.placement.holds_within(*p, slack)) {
                     continue;
                 }
                 let placed_lines = lines.map(|pair| pair.map(|p| step.placement.place(p)));
                 let param = format!("d{}", next_param + 1);
-                if step.sketch.angle(placed_lines, degrees, &param) {
+                if step.sketch.angle(placed_lines, degrees, &param, slack * scale) {
                     next_param += 1;
                     angles.push((degrees, param));
                     done = true;
@@ -700,8 +702,13 @@ impl Placement {
 
     /// Whether a point of the drawing is on this view (its box, with a little room).
     fn holds(&self, p: Point) -> bool {
+        self.holds_within(p, 0.0)
+    }
+
+    /// Whether `p` is on the view, or within `slack` of its box.
+    fn holds_within(&self, p: Point, slack: f64) -> bool {
         let [lo, hi] = self.extent;
-        let room = (hi[0] - lo[0]).max(hi[1] - lo[1]) * 1e-3 + 1e-6;
+        let room = (hi[0] - lo[0]).max(hi[1] - lo[1]) * 1e-3 + 1e-6 + slack;
         p[0] >= lo[0] - room && p[0] <= hi[0] + room && p[1] >= lo[1] - room && p[1] <= hi[1] + room
     }
 
@@ -1106,16 +1113,27 @@ impl Sketch {
     /// Adds an angle dimension between the straight curves through `lines[0]` and `lines[1]`
     /// (sketch coordinates), `degrees` as the drawing gives it. Of the angle and its supplement,
     /// the one matching how the two lines run is used. False when this sketch has no such lines.
-    fn angle(&mut self, lines: [[Point; 2]; 2], degrees: f64, param: &str) -> bool {
+    fn angle(&mut self, lines: [[Point; 2]; 2], degrees: f64, param: &str, slack: f64) -> bool {
+        // The line the pair lies along: within `slack` of both its points (a scan's line is
+        // off its rounded sketch by a little), running the same way within 3 degrees; the
+        // nearest.
         let through = |pair: [Point; 2]| {
-            self.curves.iter().position(|c| {
-                c["type"] == "line" && {
-                    let (a, b) = (self.pos[c["a"].as_u64().unwrap() as usize], self.pos[c["b"].as_u64().unwrap() as usize]);
-                    let d = [b[0] - a[0], b[1] - a[1]];
-                    let len = (d[0] * d[0] + d[1] * d[1]).sqrt();
-                    len > 1e-9 && pair.iter().all(|p| ((p[0] - a[0]) * d[1] - (p[1] - a[1]) * d[0]).abs() / len < 1e-3)
+            let off = |c: &Value| -> Option<f64> {
+                if c["type"] != "line" {
+                    return None;
                 }
-            })
+                let (a, b) = (self.pos[c["a"].as_u64().unwrap() as usize], self.pos[c["b"].as_u64().unwrap() as usize]);
+                let d = [b[0] - a[0], b[1] - a[1]];
+                let len = (d[0] * d[0] + d[1] * d[1]).sqrt();
+                let e = [pair[1][0] - pair[0][0], pair[1][1] - pair[0][1]];
+                let elen = (e[0] * e[0] + e[1] * e[1]).sqrt();
+                if len < 1e-9 || elen < 1e-9 || (d[0] * e[0] + d[1] * e[1]).abs() / (len * elen) < 3f64.to_radians().cos() {
+                    return None;
+                }
+                let worst = pair.iter().map(|p| ((p[0] - a[0]) * d[1] - (p[1] - a[1]) * d[0]).abs() / len).fold(0.0, f64::max);
+                (worst < 1e-3 + slack).then_some(worst)
+            };
+            self.curves.iter().enumerate().filter_map(|(i, c)| off(c).map(|o| (i, o))).min_by(|x, y| x.1.total_cmp(&y.1)).map(|x| x.0)
         };
         let (Some(a), Some(b)) = (through(lines[0]), through(lines[1])) else { return false };
         if a == b {

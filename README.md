@@ -338,7 +338,11 @@ Scanned or flat-photographed drawings, as PNG or JPEG, open too. No AI: classic 
   whole words, never letter by letter: a line with a word the reader takes (THIRD or FIRST
   ANGLE PROJECTION, a plate's "6 MM PLATE" or "6 THK") becomes a text, as a PDF's is, so a
   scan's projection is read from its title block and a one-view plate's thickness from its
-  note. Other words are not read. Not yet: angles. Check the sizes against the drawing.
+  note. Other words are not read. An angle's number in degrees is matched to the arc it is
+  printed by, between the lines through the arc's centre nearest its ends, as a PDF's is; an
+  extension line carrying a part's edge on past the part gives way to that edge, so a
+  countersink's angle drives its cone. A hidden line whose end dashes stop short of the edges it
+  runs between (by up to 1.5 mm) is run on to them. Check the sizes against the drawing.
 
 - **One line weight** (hand drawings, some CAD prints): with no thin lines to set aside, a
   dimension is told by its shape. Its line ends square on an extension line that runs a little

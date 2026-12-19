@@ -26,6 +26,8 @@ edges and true widths, as a scanner gives. Variants:
                             side; no resolution in the file. It must open as the flat scan does
   plate-no-dpi.png          the plate at 150 dpi, the resolution not written in the file, as web
                             images and screenshots come: it is worked out from the A3 page
+  countersunk-block.png     200 dpi PNG of the countersunk block (its page turned): its
+                            countersink's 90° angle, an arc between arrowheads by its number
   gasket-plate.png          200 dpi PNG of a plate drawn in one view, with round corners that
                             its dimensions' extension lines touch
   plate-screen-dpi.jpg      the plate at 150 dpi saved saying 72 dpi, as images saved for the
@@ -564,6 +566,7 @@ def main():
     busy(render(PDFS / "mounting-bracket.pdf", 200)).save(OUT / "busy-sheet.png", dpi=(200, 200))
     busy(render(PDFS / "sectioned-block.pdf", 200)).save(OUT / "sectioned-busy.png", dpi=(200, 200))
     render(PDFS / "gasket-plate.pdf", 200).save(OUT / "gasket-plate.png", dpi=(200, 200))
+    render(PDFS / "countersunk-block.pdf", 200).save(OUT / "countersunk-block.png", dpi=(200, 200))
     photographed(render(PDFS / "plate-with-holes.pdf", 200), 22, 12, 3800, (4000, 3000)).save(OUT / "plate-at-angle.jpg", quality=85)
     render(PDFS / "plate-with-holes.pdf", 150).save(OUT / "plate-no-dpi.png")
     render(PDFS / "plate-with-holes.pdf", 150).save(OUT / "plate-screen-dpi.jpg", quality=90, dpi=(72, 72))
