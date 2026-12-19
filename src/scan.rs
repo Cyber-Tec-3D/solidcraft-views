@@ -1340,8 +1340,10 @@ fn circles_from_polygons(entities: &mut Vec<Entity>, tol: f64, px: f64) {
         let pts: Vec<Point> = ring.iter().flat_map(|&i| ends(i)).collect();
         let longest = ring.iter().map(|&i| dist(ends(i)[0], ends(i)[1])).fold(0.0, f64::max);
         if let Some((c, r, rms)) = fit_circle(&pts) {
-            // Corners on the circle, and no side long enough to be a straight edge of its own.
-            if r > 4.0 * px && rms < (1.5 * px).max(0.03 * r) && longest < r {
+            // Corners on the circle, and no side long enough to be a straight edge of its own (a
+            // small ring of eight, rounded to a coarse scan's pixels, can have a side 1.2 times
+            // its radius).
+            if r > 4.0 * px && rms < (1.5 * px).max(0.03 * r) && longest < 1.2 * r {
                 for &i in &ring {
                     used[i] = true;
                 }

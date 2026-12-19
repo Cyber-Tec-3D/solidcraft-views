@@ -1,0 +1,22 @@
+{
+  "entry": "drawing",
+  "description": "A block with two ears at the back of its ends, a 12 mm hole through each front to back, on a sheet in the textbook style (A4 at 89 dpi, JPEG, 1:2, third-angle). Its top view is a section through the holes that cuts only the ears: the hatching either side of each hole is a short line or two, too few to find at this resolution, so the holes' walls there are visible lines, as a textbook's bracket draws its flanges' holes; the right view leaves the holes' hidden lines out, so only the section says how deep they go. Visible sides that run between faces carrying on past them both ways are a hole's walls through a wall, not a boss's sides, so both holes are cut, 12 deep. True volume 89285.664.",
+  "file": "drawings/scan/eared-block.jpg",
+  "params": {
+    "scale": "1:2"
+  },
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 89285.664
+      }
+    },
+    "tolerance": 0.001,
+    "reply": {
+      "loss_report": {
+        "summary": "Made the part from its front, top and right views, cut 2 holes and placed 6 dimensions (third-angle, from the projection symbol)."
+      }
+    }
+  }
+}
