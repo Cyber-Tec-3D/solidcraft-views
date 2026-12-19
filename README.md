@@ -329,7 +329,10 @@ Scanned or flat-photographed drawings, as PNG or JPEG, open too. No AI: classic 
   read without them, a character the line cut in two joined again across it (but never two
   characters either side of it), and the lines traced again without the number's strokes. A
   number read only so, a single character, must read very well (a stroke cut off the lines reads
-  as a 1). A number that reads nearly but not well enough is reported, with what it looks like
+  as a 1). A number read but matched to no dimension line (a note the reader does not take, or a
+  dimension whose lines were not found) is reported too, by its text, and sets no size; the
+  count of dimensions placed is of those found on the drawing. A number that reads nearly but not
+  well enough is reported, with what it looks like
   and where it is on the sheet, and sets no size: its size is as drawn. Not yet: angles, and
   words (notes, titles), which are not read. Check the sizes against the drawing.
 

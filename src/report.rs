@@ -320,7 +320,7 @@ impl Report {
             } else {
                 String::new()
             };
-            item("info", "Dimensions placed", file.into(), format!("{} of the drawing's {} are on the sketches as parameters.{linked}", built.placed.len(), plural(self.dimensions.len(), "dimension")), "dimensions-placed");
+            item("info", "Dimensions placed", file.into(), format!("{} of the {} found on the drawing are on the sketches as parameters.{linked}", built.placed.len(), plural(self.dimensions.len(), "dimension")), "dimensions-placed");
         }
         for (i, why) in &built.unplaced {
             let what = match &drawing.entities[*i].shape {
@@ -518,7 +518,12 @@ pub fn scan_items(reply: &mut Value, file: &str, info: &crate::scan::Read) {
     }
     let rounding = if info.rounded > 0.0 { format!("rounded to {} mm", round(info.rounded)) } else { "not rounded".to_string() };
     if info.numbers > 0 {
-        add("info", "Numbers read", format!("{} numbers were read off the scan; each by a dimension sets that size (see the dimensions). Other sizes come from how it is drawn, {rounding}: check them against the drawing.", info.numbers), "scan-sizes");
+        if !info.unmatched.is_empty() {
+            let n = info.unmatched.len();
+            add("degraded", "Numbers not matched", format!("{} read off the scan {} matched to no dimension line, so {} no size: {}. {} as drawn: check {} against the drawing, and type the right {} into Parameters.", if n == 1 { "1 number".to_string() } else { format!("{n} numbers") }, if n == 1 { "was" } else { "were" }, if n == 1 { "it sets" } else { "they set" }, info.unmatched.join(", "), if n == 1 { "The size it gives is" } else { "The sizes they give are" }, if n == 1 { "it" } else { "them" }, if n == 1 { "value" } else { "values" }), "scan-number-unmatched");
+        }
+        let set = info.numbers - info.unmatched.len().min(info.numbers);
+        add("info", "Numbers read", format!("{} numbers were read off the scan, {set} of them matched to a dimension line (see the dimensions). A number that could not be read at all is not counted, nor is its dimension: sizes not set by a number come from how it is drawn, {rounding}. Check them against the drawing.", info.numbers), "scan-sizes");
     } else {
         add("info", "Sizes as drawn", format!("No numbers could be read off the scan: sizes come from how it is drawn, {rounding}. Check them against the drawing, and type the right values into Parameters."), "scan-sizes");
     }

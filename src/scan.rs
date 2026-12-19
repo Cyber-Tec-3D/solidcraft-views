@@ -61,6 +61,9 @@ pub struct Read {
     /// Numbers not read for certain, so not used: what each looks like, and where it is on the
     /// sheet (mm from its top left corner).
     pub unsure: Vec<(String, [f64; 2])>,
+    /// Numbers read for certain but matched to no dimension (no line found for them, or a note
+    /// the reader does not take): they set no size.
+    pub unmatched: Vec<String>,
 }
 
 pub fn is_image(bytes: &[u8]) -> bool {
@@ -274,8 +277,10 @@ pub fn read(bytes: &[u8], scale: Option<f64>, dpi: Option<f64>) -> Result<(Drawi
     used.extend(radial_used);
     out.extend(dims);
     out.extend(radial);
+    let mut unmatched = Vec::new();
     for (k, (text, centre, _, _)) in numbers_pt.iter().enumerate() {
         if !used.contains(&k) {
+            unmatched.push(text.clone());
             let span = text.chars().count() as f64 * 6.0;
             out.push(Entity { shape: Shape::Text { at: [centre[0] - span / 2.0, centre[1]], text: text.clone() }, layer: THIN_ANNOTATION.into(), style: Style::Solid });
         }
@@ -301,7 +306,7 @@ pub fn read(bytes: &[u8], scale: Option<f64>, dpi: Option<f64>) -> Result<(Drawi
         layers.entry(e.layer.clone()).or_insert(Layer { linetype: "CONTINUOUS".into(), shown: true });
     }
     let precision = fuzz * pdf::MM_PER_PT * scale;
-    Ok((Drawing { units: Units::Millimetres, precision, layers, entities }, Read { width: w, height: h, dpi: dpi_value, dpi_from_file, screen_dpi, page, fills, tilt, scale, scale_source, numbers, halved, rounded: 0.0, flattened, hatching, unsure }))
+    Ok((Drawing { units: Units::Millimetres, precision, layers, entities }, Read { width: w, height: h, dpi: dpi_value, dpi_from_file, screen_dpi, page, fills, tilt, scale, scale_source, numbers, halved, rounded: 0.0, flattened, hatching, unsure, unmatched }))
 }
 
 /// The step to round a scan's sizes to: the one asked for, but at least twice the scan's precision
@@ -4943,6 +4948,16 @@ mod tests {
         let Shape::Dimension { kind, from: Some(from), to: Some(to), .. } = &dims[0].shape else { panic!() };
         assert_eq!(*kind, crate::dxf::DimensionKind::Radius);
         assert!(dist(*from, [0.0, 0.0]) < 1e-9 && from == to);
+    }
+
+    #[test]
+    fn a_number_read_but_matched_to_no_dimension_is_kept_to_be_reported() {
+        // The scanned plate's thickness, 6, is read, but no dimension line is found for it (its
+        // arrows sit outside its short extension lines): it sets no size, and is said so.
+        let bytes = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/drawings/scan/plate-with-holes.png")).unwrap();
+        let (_, info) = read(&bytes, None, None).unwrap();
+        assert_eq!(info.unmatched, vec!["6".to_string()]);
+        assert!(info.numbers >= 5);
     }
 
     #[test]
