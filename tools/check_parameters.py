@@ -77,9 +77,9 @@ CHANGES = [
     ("real/boss-plate", "d2", "10", 100 * 60 * 10 + math.pi * 225 * 18 - math.pi * 36 * 28, [100, 60, 28]),
     ("real/boss-plate", "d6", "40", 100 * 60 * 8 + math.pi * 400 * 20 - math.pi * 36 * 28, [100, 60, 28]),
     ("real/boss-plate", "d3", "40", 100 * 60 * 8 + math.pi * 225 * 32 - math.pi * 36 * 40, [100, 60, 40]),
-    # A scan's diameter, read from its number by its leader: the gasket's four Ø10 holes (d4, held
+    # A scan's diameter, read from its number by its leader: the gasket's four Ø10 holes (d5, held
     # equal) go to 12, from the scan's volume (its test case's).
-    ("scan-gasket-plate", "d4", "12", 50615.35294303068 - 4 * math.pi * (36 - 25) * 6, [120, 80, 6]),
+    ("scan-gasket-plate", "d5", "12", 50615.35294303068 - 4 * math.pi * (36 - 25) * 6, [120, 80, 6]),
     # A scan's boss dimensioned Ø50 across the front view (d3): it drives the boss's circle in
     # the top view, and its sides stay either side of its centre. At 60 the boss, 34 above the
     # 16 plate, is wider all round, its Ø30 bore the same.
@@ -87,11 +87,13 @@ CHANGES = [
     # A slot's length dimensioned to its round ends (d5, 20 over the R4 ends, 8 wide): its
     # centres follow it, so at 30 the slot through the 20 tall spacer is 10 longer.
     ("real-spacer-r12", "d5", "30", 27074.69 - 10 * 8 * 20, [50, 30, 20]),
-    # Scans' numbers drive their parts as the PDFs' do. The scanned plate: 100 wide (d3, on the
-    # top view, carried to the front), its four holes 8 across (d4, held equal). (Its views are
-    # taken first-angle, as nothing a scan can read says otherwise, so it lies on its side.)
-    ("scan-plate-with-holes", "d3", "120", 120 * 60 * 6 - 4 * math.pi * 16 * 6, [120, 6, 60]),
-    ("scan-plate-with-holes", "d4", "12", 36000 - 4 * math.pi * 36 * 6, [100, 6, 60]),
+    # Scans' numbers drive their parts as the PDFs' do. The scanned plate: 100 wide (d4, on the
+    # top view, carried to the front), 6 thick (d3, its short dimension with ticks), its four
+    # holes 8 across (d5, held equal). (Its views are taken first-angle, as nothing a scan can
+    # read says otherwise, so it lies on its side.)
+    ("scan-plate-with-holes", "d4", "120", 120 * 60 * 6 - 4 * math.pi * 16 * 6, [120, 6, 60]),
+    ("scan-plate-with-holes", "d3", "8", 100 * 60 * 8 - 4 * math.pi * 16 * 8, [100, 8, 60]),
+    ("scan-plate-with-holes", "d5", "12", 36000 - 4 * math.pi * 36 * 6, [100, 6, 60]),
     # The bracket scanned in one weight: base 6 thick (d4), its fillet and holes following, and
     # the scale worked out from its numbers.
     ("scan-one-weight-bracket", "d4", "8", (80 * 8 + 6 * 42 + (9 - 9 * math.pi / 4)) * 40 - 2 * math.pi * 16 * 8 - math.pi * 25 * 6, [80, 40, 50]),

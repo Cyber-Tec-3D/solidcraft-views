@@ -2317,7 +2317,10 @@ fn dimensions_from_numbers(entities: &[Entity], words: &[(String, Point, f64, f6
                 .filter_map(|&(a, b, _)| {
                     let l = dist(a, b);
                     let u = [(b[0] - a[0]) / l, (b[1] - a[1]) / l];
-                    if (u[0] * dir[1] - u[1] * dir[0]).abs() > 0.035 {
+                    // (A short line's ends, a pixel or so out, tilt it more: a whole dimension line
+                    // one and a half to four heights of its number long, a 6 mm one at 200 dpi, can
+                    // tilt 3° or so. Not a scrap: a short piece at any tilt is anything.)
+                    if (u[0] * dir[1] - u[1] * dir[0]).abs() > if (1.5 * height..4.0 * height).contains(&l) { 0.035f64.max(2.0 * tol / l) } else { 0.035 } {
                         return None;
                     }
                     let s = |p: Point| (p[0] - centre[0]) * dir[0] + (p[1] - centre[1]) * dir[1];
@@ -2412,7 +2415,8 @@ fn dimensions_from_numbers(entities: &[Entity], words: &[(String, Point, f64, f6
             let ext = crossers.iter().filter_map(|&(p, q)| {
                 let l = dist(p, q);
                 let u = [(q[0] - p[0]) / l, (q[1] - p[1]) / l];
-                if (u[0] * dir[0] + u[1] * dir[1]).abs() > 0.035 {
+                // (Not a scrap under a millimetre: a piece of a tick or an arrowhead at the end.)
+                if (u[0] * dir[0] + u[1] * dir[1]).abs() > 0.035 || l < 1.0 / pdf::MM_PER_PT {
                     return None;
                 }
                 let off = ((end[0] - p[0]) * u[1] - (end[1] - p[1]) * u[0]).abs();
@@ -2420,7 +2424,10 @@ fn dimensions_from_numbers(entities: &[Entity], words: &[(String, Point, f64, f6
                 // An extension line starts at the dimension line or runs a little past it; a
                 // centre line can run on through it.
                 let start = s.min(l - s);
-                (off < 2.0 * tol && start > -2.0 * tol).then_some((p, q, start.max(0.0)))
+                // (Within 0.6 mm: an arrowhead's tip can stop that short of its extension line,
+                // and a fine scan's tolerance is a fraction of that.)
+                let near = (2.0 * tol).max(0.6 / pdf::MM_PER_PT);
+                (off < near && start > -near).then_some((p, q, start.max(0.0)))
             }).min_by(|x, y| x.2.total_cmp(&y.2));
             let (level, near, far) = match ext {
                 Some((p, q, _)) => {
@@ -4952,12 +4959,17 @@ mod tests {
 
     #[test]
     fn a_number_read_but_matched_to_no_dimension_is_kept_to_be_reported() {
-        // The scanned plate's thickness, 6, is read, but no dimension line is found for it (its
-        // arrows sit outside its short extension lines): it sets no size, and is said so.
-        let bytes = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/drawings/scan/plate-with-holes.png")).unwrap();
-        let (_, info) = read(&bytes, None, None).unwrap();
-        assert_eq!(info.unmatched, vec!["6".to_string()]);
-        assert!(info.numbers >= 5);
+        // The textbook sheet's 12 (a hole's width in the half section) and 50 (the boss's height,
+        // its dimension line run into a centre line) are read, but no dimension line is found for
+        // them: they set no size, and are said so. The scanned plate's thickness, 6, a short
+        // dimension between ticks, is matched.
+        let read_scan = |name: &str| {
+            let bytes = std::fs::read(format!("{}/tests/drawings/scan/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap();
+            read(&bytes, None, None).unwrap().1
+        };
+        assert_eq!(read_scan("textbook-bracket.jpg").unmatched, vec!["12".to_string(), "50".to_string()]);
+        let plate = read_scan("plate-with-holes.png");
+        assert!(plate.unmatched.is_empty() && plate.numbers >= 5, "{:?}", plate.unmatched);
     }
 
     #[test]
