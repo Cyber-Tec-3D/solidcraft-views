@@ -58,6 +58,9 @@ pub struct Read {
     pub flattened: Option<crate::page::Flattened>,
     /// Lines of hatching set aside from the outlines.
     pub hatching: usize,
+    /// Numbers not read for certain, so not used: what each looks like, and where it is on the
+    /// sheet (mm from its top left corner).
+    pub unsure: Vec<(String, [f64; 2])>,
 }
 
 pub fn is_image(bytes: &[u8]) -> bool {
@@ -97,65 +100,11 @@ pub fn read(bytes: &[u8], scale: Option<f64>, dpi: Option<f64>) -> Result<(Drawi
     // Solid shading (a shaded picture, a filled area) is ink far deeper than any line: set it
     // aside before thinning, which would turn it into a tangle of lines.
     let fills = remove_fills(&mut ink, &mut grey, w, h, 1.5 / 25.4 * dpi_value, white);
-    let depth = distance(&ink, w, h);
     // The ink as it is, for the printed numbers to be read once the resolution is known.
     let ink_for_text = ink.clone();
-    let mut skel = ink;
-    thin(&mut skel, w, h);
-    let chains = trace(&skel, w, h);
-    drop(skel);
-
+    let (mut chains, mut widths, mut weights, mut thick_px) = strokes(&ink, &grey, w, h, black, white);
+    drop(ink);
     let mut out: Vec<Entity> = Vec::new();
-    // Each chain's stroke width: twice the distance from its middle to the paper, at its thinner
-    // parts (30th percentile): an arrowhead on the end of a leader does not make the leader thick;
-    // an outline is the same width all along.
-    let mut chains: Vec<Chain> = chains.into_iter().filter(|c| c.points.len() >= 3).collect();
-    // The width is measured across the stroke in the grey image, to a fraction of a pixel: at a
-    // low resolution a thick line is two pixels and a thin one is one, which the ink alone cannot
-    // tell apart (both are one pixel from the paper).
-    let width_of = |c: &Chain| {
-        let mut d: Vec<f64> = stroke_widths(&c.points, &grey, w, h, black, white);
-        if d.is_empty() {
-            let mut d: Vec<u16> = c.points.iter().map(|&(x, y)| depth[y * w + x]).collect();
-            d.sort_unstable();
-            return 2.0 * d[d.len() * 3 / 10] as f64 / 3.0;
-        }
-        d.sort_by(f64::total_cmp);
-        d[d.len() * 3 / 10]
-    };
-    let mut widths: Vec<(f64, usize)> = chains.iter().map(|c| (width_of(c), c.points.len())).collect();
-    // ISO 128: visible outlines thick, everything else (dimensions, text, hidden and centre lines)
-    // thin. When the drawing has two weights, thin lines are marked to set aside after their
-    // dashes are joined.
-    // Strokes along the image's edge are cut in half there (a border running off the page):
-    // left out when looking for the weights.
-    let on_edge = |c: &Chain| c.points.iter().filter(|&&(x, y)| x < 3 || y < 3 || x + 3 >= w || y + 3 >= h).count() * 2 > c.points.len();
-    let inside: Vec<(f64, usize)> = chains.iter().zip(&widths).filter(|(c, _)| !on_edge(c)).map(|(_, &wd)| wd).collect();
-    let weights = two_weights(&inside);
-    // A thick outline that runs on into a thin line without a break (an extension line leaving
-    // a fillet along its tangent) is traced as one chain: split it where the width changes, so
-    // the outline's part is not taken as thin with the rest.
-    if let Some(split) = weights {
-        let mut split_chains = Vec::with_capacity(chains.len());
-        for c in chains {
-            split_chains.extend(split_by_weight(c, &grey, w, h, black, white, split));
-        }
-        chains = split_chains;
-        widths = chains.iter().map(|c| (width_of(c), c.points.len())).collect();
-    }
-    // A thin line touching an outline splits it there when it is traced (a radius dimension's
-    // leader on a fillet). Where exactly two thick lines end at a pixel, they are one line again,
-    // so a fillet is fitted whole.
-    if let Some(split) = weights {
-        rejoin_thick(&mut chains, &mut widths, split);
-    }
-    drop(depth);
-    // The outlines' stroke width, in pixels: a fillet is well over twice it.
-    let thick_px = {
-        let mut t: Vec<f64> = widths.iter().filter(|w| weights.is_none_or(|s| w.0 >= s) && w.1 >= 20).map(|w| w.0).collect();
-        t.sort_by(f64::total_cmp);
-        t.get(t.len() / 2).copied().unwrap_or(3.0).max(2.0)
-    };
     // With no resolution in the file or given, the page's shape and its lines' weight say it: a
     // whole page of a standard size, whichever size gives its outlines ISO 128's usual weight.
     let mut page = None;
@@ -167,7 +116,41 @@ pub fn read(bytes: &[u8], scale: Option<f64>, dpi: Option<f64>) -> Result<(Drawi
     }
     // Pixels to points on the paper; image y runs down, the drawing's up.
     let pt_per_px = 72.0 / dpi_value;
-    let words = crate::ocr::numbers(&ink_for_text, w, h, dpi_value / 25.4);
+    // Long straight lines are set aside before the numbers are read: a number a line runs
+    // through or touches (text centred on its dimension line, a leader drawn into it) is read
+    // without the line.
+    let (cut, gap) = straight_lines(&chains, &widths, &ink_for_text, w, h, 6.0 / 25.4 * dpi_value);
+    let (words, unsure): (Vec<crate::ocr::Word>, Vec<crate::ocr::Word>) = crate::ocr::numbers(&ink_for_text, &cut, gap, w, h, dpi_value / 25.4).into_iter().partition(|wd| wd.sure);
+    // Numbers not read for certain are reported, never used. A lone mark that reads a little like
+    // a digit is often a scrap of a leader or an arrowhead by a number: only one the size of the
+    // drawing's numbers, clear of the numbers read, is taken for a number at all.
+    let unsure: Vec<(String, [f64; 2])> = {
+        let mut heights: Vec<f64> = words.iter().map(|wd| wd.height).collect();
+        heights.sort_by(f64::total_cmp);
+        let usual = heights.get(heights.len() / 2).copied();
+        let px_per_mm = dpi_value / 25.4;
+        unsure
+            .into_iter()
+            .filter(|u| usual.is_none_or(|h| (0.8 * h..=1.25 * h).contains(&u.height)))
+            .filter(|u| !words.iter().any(|wd| dist(wd.centre, u.centre) < 1.5 * (wd.height + u.height)))
+            .map(|u| (u.text, [u.centre[0] / px_per_mm, u.centre[1] / px_per_mm]))
+            .collect()
+    };
+    // A number touching a line (a radius's R3 written against the outline at the corner) would be
+    // traced with it, its strokes part of the outline: taken out, the lines are traced again.
+    if words.iter().any(|wd| !wd.freed.is_empty()) {
+        let mut ink = ink_for_text.clone();
+        for wd in &words {
+            for &(x, y) in &wd.freed {
+                let i = y as usize * w + x as usize;
+                if !cut[i] {
+                    ink[i] = false;
+                }
+            }
+        }
+        (chains, widths, weights, thick_px) = strokes(&ink, &grey, w, h, black, white);
+    }
+    drop(cut);
     let numbers = words.len();
     drop(ink_for_text);
     let mut entity_width: Vec<f64> = Vec::new();
@@ -239,7 +222,9 @@ pub fn read(bytes: &[u8], scale: Option<f64>, dpi: Option<f64>) -> Result<(Drawi
     circles_from_polygons(&mut out, 1.5 * pt_per_px, pt_per_px);
     fillets_from_bends(&mut out, 4.0 / pdf::MM_PER_PT, 1.5 * pt_per_px);
     if weights.is_none() {
-        leaders_to_circles(&mut out, 6.0 * pt_per_px);
+        leaders_to_circles(&mut out, 6.0 * pt_per_px, "0", THIN);
+    } else {
+        leaders_to_circles(&mut out, 6.0 * pt_per_px, THIN, THIN_ANNOTATION);
     }
     if weights.is_some() {
         leader_stubs_on_circles(&mut out, 3.0 / pdf::MM_PER_PT, 4.0 * pt_per_px);
@@ -265,6 +250,27 @@ pub fn read(bytes: &[u8], scale: Option<f64>, dpi: Option<f64>) -> Result<(Drawi
     // as text, for their leaders to be found by.
     let (dims, mut used) = dimensions_from_numbers(&out, &numbers_pt, weights.is_some(), 1.5 * pt_per_px);
     let (radial, radial_used) = radial_from_numbers(&out, &numbers_pt, &used, 3.5 / pdf::MM_PER_PT);
+    // A diameter's arrowhead and the stub of leader at its tip, too short to be found
+    // as a leader (a note written along it, a millimetre or two from the circle), traced as a few
+    // short strokes: those wholly within 3 mm of the tip, on the way to the number, are
+    // annotation.
+    for (d, &k) in radial.iter().zip(&radial_used) {
+        // (A diameter's only: a radius's tip is on the outline, whose short pieces stay.)
+        let Shape::Dimension { kind: crate::dxf::DimensionKind::Diameter, at: Some(tip), .. } = d.shape else { continue };
+        let (_, centre, _, height) = &numbers_pt[k];
+        let (head, reach) = (3.0 / pdf::MM_PER_PT, 0.6 * height + 1.5 * pt_per_px);
+        let near = |p: Point| {
+            let (dx, dy) = (centre[0] - tip[0], centre[1] - tip[1]);
+            let l2 = (dx * dx + dy * dy).max(1e-12);
+            let t = (((p[0] - tip[0]) * dx + (p[1] - tip[1]) * dy) / l2).clamp(0.0, 1.0);
+            dist(p, tip) < head && dist(p, [tip[0] + t * dx, tip[1] + t * dy]) <= reach
+        };
+        for e in out.iter_mut() {
+            if matches!(e.shape, Shape::Line { .. } | Shape::Arc { .. }) && geom_ends(&e.shape).iter().all(|&p| near(p)) {
+                e.layer = THIN_ANNOTATION.into();
+            }
+        }
+    }
     used.extend(radial_used);
     out.extend(dims);
     out.extend(radial);
@@ -275,6 +281,7 @@ pub fn read(bytes: &[u8], scale: Option<f64>, dpi: Option<f64>) -> Result<(Drawi
         }
     }
     let fuzz = 1.5 * pt_per_px;
+    loose_scraps(&mut out, 3.0 / pdf::MM_PER_PT, 2.0 * fuzz);
     // With two weights, hidden lines are thin (ISO 128): only thin pieces can be dashes, so a
     // thick letter stroke is never one.
     let (mut entities, scale, scale_source, _) = pdf::assemble(out, &[], 0, fuzz, scale, weights.map(|_| THIN));
@@ -294,7 +301,7 @@ pub fn read(bytes: &[u8], scale: Option<f64>, dpi: Option<f64>) -> Result<(Drawi
         layers.entry(e.layer.clone()).or_insert(Layer { linetype: "CONTINUOUS".into(), shown: true });
     }
     let precision = fuzz * pdf::MM_PER_PT * scale;
-    Ok((Drawing { units: Units::Millimetres, precision, layers, entities }, Read { width: w, height: h, dpi: dpi_value, dpi_from_file, screen_dpi, page, fills, tilt, scale, scale_source, numbers, halved, rounded: 0.0, flattened, hatching }))
+    Ok((Drawing { units: Units::Millimetres, precision, layers, entities }, Read { width: w, height: h, dpi: dpi_value, dpi_from_file, screen_dpi, page, fills, tilt, scale, scale_source, numbers, halved, rounded: 0.0, flattened, hatching, unsure }))
 }
 
 /// The step to round a scan's sizes to: the one asked for, but at least twice the scan's precision
@@ -1993,6 +2000,161 @@ fn tangent_fillet(edge1: &[Point], edge2: &[Point], pts: &[Point], from: usize, 
     Some(Fillet { first: 0, last: 0, centre: ctr, radius: r, start, end, t1, t2 })
 }
 
+/// The pixels of the scan's long straight lines (at least `long` pixels), each carried on along
+/// its own direction while there is ink (through the number it crosses, to where it really
+/// ends), as wide as its stroke and a pixel more; and how wide the widest is, pixels.
+fn straight_lines(chains: &[Chain], widths: &[(f64, usize)], ink: &[bool], w: usize, h: usize, long: f64) -> (Vec<bool>, usize) {
+    let mut cut = vec![false; w * h];
+    let mut widest: f64 = 0.0;
+    let inked = |p: Point| {
+        let (x, y) = (p[0].round(), p[1].round());
+        x >= 0.0 && y >= 0.0 && (x as usize) < w && (y as usize) < h && ink[y as usize * w + x as usize]
+    };
+    for (c, &(width, _)) in chains.iter().zip(widths) {
+        if c.points.len() < long as usize / 2 {
+            continue;
+        }
+        let pts: Vec<Point> = c.points.iter().map(|&(x, y)| [x as f64, y as f64]).collect();
+        let idx = douglas_peucker_indices(&pts, 1.0);
+        for pair in idx.windows(2) {
+            let (mut a, mut b) = (pts[pair[0]], pts[pair[1]]);
+            let len = dist(a, b);
+            if len < long {
+                continue;
+            }
+            let u = [(b[0] - a[0]) / len, (b[1] - a[1]) / len];
+            let n = [-u[1], u[0]];
+            let on = |p: Point| inked(p) || inked([p[0] + n[0], p[1] + n[1]]) || inked([p[0] - n[0], p[1] - n[1]]);
+            for (end, dir) in [(&mut b, 1.0), (&mut a, -1.0)] {
+                let mut t = 1.0;
+                while t <= long && on([end[0] + dir * t * u[0], end[1] + dir * t * u[1]]) {
+                    t += 1.0;
+                }
+                *end = [end[0] + dir * (t - 1.0) * u[0], end[1] + dir * (t - 1.0) * u[1]];
+            }
+            let r = width / 2.0 + 1.0;
+            widest = widest.max(2.0 * r);
+            let (x0, x1) = ((a[0].min(b[0]) - r).floor().max(0.0) as usize, ((a[0].max(b[0]) + r).ceil() as usize).min(w - 1));
+            let (y0, y1) = ((a[1].min(b[1]) - r).floor().max(0.0) as usize, ((a[1].max(b[1]) + r).ceil() as usize).min(h - 1));
+            let l2 = dist(a, b).powi(2).max(1e-9);
+            for y in y0..=y1 {
+                for x in x0..=x1 {
+                    let i = y * w + x;
+                    if !ink[i] || cut[i] {
+                        continue;
+                    }
+                    let p = [x as f64, y as f64];
+                    let t = (((p[0] - a[0]) * (b[0] - a[0]) + (p[1] - a[1]) * (b[1] - a[1])) / l2).clamp(0.0, 1.0);
+                    if dist(p, [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])]) <= r {
+                        cut[i] = true;
+                    }
+                }
+            }
+        }
+    }
+    (cut, widest.ceil() as usize + 1)
+}
+
+/// The ink's strokes: its thinned lines traced as chains, each chain's stroke width and pixel
+/// count, the width between the drawing's two weights (if it has two), and the outlines' stroke
+/// width in pixels.
+fn strokes(ink: &[bool], grey: &[u8], w: usize, h: usize, black: f64, white: f64) -> (Vec<Chain>, Vec<(f64, usize)>, Option<f64>, f64) {
+    let depth = distance(ink, w, h);
+    let mut skel = ink.to_vec();
+    thin(&mut skel, w, h);
+    let chains = trace(&skel, w, h);
+    drop(skel);
+
+    // Each chain's stroke width: twice the distance from its middle to the paper, at its thinner
+    // parts (30th percentile): an arrowhead on the end of a leader does not make the leader thick;
+    // an outline is the same width all along.
+    let mut chains: Vec<Chain> = chains.into_iter().filter(|c| c.points.len() >= 3).collect();
+    // The width is measured across the stroke in the grey image, to a fraction of a pixel: at a
+    // low resolution a thick line is two pixels and a thin one is one, which the ink alone cannot
+    // tell apart (both are one pixel from the paper).
+    let width_of = |c: &Chain| {
+        let mut d: Vec<f64> = stroke_widths(&c.points, &grey, w, h, black, white);
+        if d.is_empty() {
+            let mut d: Vec<u16> = c.points.iter().map(|&(x, y)| depth[y * w + x]).collect();
+            d.sort_unstable();
+            return 2.0 * d[d.len() * 3 / 10] as f64 / 3.0;
+        }
+        d.sort_by(f64::total_cmp);
+        d[d.len() * 3 / 10]
+    };
+    let mut widths: Vec<(f64, usize)> = chains.iter().map(|c| (width_of(c), c.points.len())).collect();
+    // ISO 128: visible outlines thick, everything else (dimensions, text, hidden and centre lines)
+    // thin. When the drawing has two weights, thin lines are marked to set aside after their
+    // dashes are joined.
+    // Strokes along the image's edge are cut in half there (a border running off the page):
+    // left out when looking for the weights.
+    let on_edge = |c: &Chain| c.points.iter().filter(|&&(x, y)| x < 3 || y < 3 || x + 3 >= w || y + 3 >= h).count() * 2 > c.points.len();
+    let inside: Vec<(f64, usize)> = chains.iter().zip(&widths).filter(|(c, _)| !on_edge(c)).map(|(_, &wd)| wd).collect();
+    let weights = two_weights(&inside);
+    // A thick outline that runs on into a thin line without a break (an extension line leaving
+    // a fillet along its tangent) is traced as one chain: split it where the width changes, so
+    // the outline's part is not taken as thin with the rest.
+    if let Some(split) = weights {
+        let mut split_chains = Vec::with_capacity(chains.len());
+        for c in chains {
+            split_chains.extend(split_by_weight(c, &grey, w, h, black, white, split));
+        }
+        chains = split_chains;
+        widths = chains.iter().map(|c| (width_of(c), c.points.len())).collect();
+    }
+    // A thin line touching an outline splits it there when it is traced (a radius dimension's
+    // leader on a fillet). Where exactly two thick lines end at a pixel, they are one line again,
+    // so a fillet is fitted whole.
+    if let Some(split) = weights {
+        rejoin_thick(&mut chains, &mut widths, split);
+    }
+    drop(depth);
+    // The outlines' stroke width, in pixels: a fillet is well over twice it.
+    let thick_px = {
+        let mut t: Vec<f64> = widths.iter().filter(|w| weights.is_none_or(|s| w.0 >= s) && w.1 >= 20).map(|w| w.0).collect();
+        t.sort_by(f64::total_cmp);
+        t.get(t.len() / 2).copied().unwrap_or(3.0).max(2.0)
+    };
+    (chains, widths, weights, thick_px)
+}
+
+/// Scraps: an outline-weight stroke under `short` long touching nothing at either end (within
+/// `tol`, nor along another line), as an arrowhead left behind when its leader was set aside, is
+/// annotation.
+fn loose_scraps(entities: &mut [Entity], short: f64, tol: f64) {
+    let cell = |p: Point| ((p[0] / short).floor() as i64, (p[1] / short).floor() as i64);
+    let mut grid: HashMap<(i64, i64), Vec<usize>> = HashMap::default();
+    for (i, e) in entities.iter().enumerate() {
+        for seg in crate::geom::segments(&e.shape) {
+            let (a, b) = (cell(seg[0]), cell(seg[1]));
+            for x in a.0.min(b.0)..=a.0.max(b.0) {
+                for y in a.1.min(b.1)..=a.1.max(b.1) {
+                    grid.entry((x, y)).or_default().push(i);
+                }
+            }
+        }
+    }
+    let mut scraps = Vec::new();
+    for (i, e) in entities.iter().enumerate() {
+        let Shape::Line { a, b } = e.shape else { continue };
+        if e.layer != "0" || dist(a, b) >= short {
+            continue;
+        }
+        let touched = |p: Point| {
+            let (cx, cy) = cell(p);
+            (cx - 1..=cx + 1).flat_map(|x| (cy - 1..=cy + 1).map(move |y| (x, y))).filter_map(|k| grid.get(&k)).flatten().any(|&j| {
+                j != i && matches!(entities[j].layer.as_str(), "0" | THIN) && crate::geom::segments(&entities[j].shape).iter().any(|s| crate::geom::distance(*s, [p, p]) < tol)
+            })
+        };
+        if !touched(a) && !touched(b) {
+            scraps.push(i);
+        }
+    }
+    for i in scraps {
+        entities[i].layer = THIN_ANNOTATION.into();
+    }
+}
+
 /// Douglas and Peucker's simplification as indices into `pts`.
 fn douglas_peucker_indices(pts: &[Point], tol: f64) -> Vec<usize> {
     fn go(pts: &[Point], lo: usize, hi: usize, tol: f64, out: &mut Vec<usize>) {
@@ -2339,7 +2501,7 @@ fn radial_from_numbers(entities: &[Entity], words: &[(String, Point, f64, f64)],
     let mut out = Vec::new();
     let mut used = Vec::new();
     let mut circle_used = vec![false; circles.len()];
-    for (k, (text, centre, _, height)) in words.iter().enumerate() {
+    for (k, (text, centre, text_angle, height)) in words.iter().enumerate() {
         if taken.contains(&k) || text.contains('°') {
             continue;
         }
@@ -2350,16 +2512,12 @@ fn radial_from_numbers(entities: &[Entity], words: &[(String, Point, f64, f64)],
         let half = text.chars().count() as f64 * 0.35 * height;
         // (closeness, circle, tip on the circle)
         let mut best: Option<(f64, usize, Point)> = None;
-        for &(a, b) in &lines {
+        // The circle a leader from (a, b) points at: it runs through the circle's centre and ends
+        // on it, out towards `toward` (the number, or the knee the number's landing turns at).
+        let aims = |a: Point, b: Point, toward: Point| -> Vec<(f64, usize, Point)> {
             let len = dist(a, b);
             let u = [(b[0] - a[0]) / len, (b[1] - a[1]) / len];
-            // The number on or beside the line, within its length or just past its end.
-            let rel = [centre[0] - a[0], centre[1] - a[1]];
-            let along = rel[0] * u[0] + rel[1] * u[1];
-            let off = (rel[0] * u[1] - rel[1] * u[0]).abs();
-            if off > 1.5 * height || along < -(half + height) || along > len + half + height {
-                continue;
-            }
+            let mut found = Vec::new();
             for (c, &(cc, r, whole)) in circles.iter().enumerate() {
                 if radius_text == whole && radius_text {
                     // An R is an arc's (a whole circle is given by its diameter).
@@ -2386,15 +2544,80 @@ fn radial_from_numbers(entities: &[Entity], words: &[(String, Point, f64, f64)],
                 // The number is out along the line, past the circle's middle (not across the
                 // circle from where the line leaves it).
                 let out_dir = [other[0] - tip_end[0], other[1] - tip_end[1]];
-                let to_text = [centre[0] - cc[0], centre[1] - cc[1]];
+                let to_text = [toward[0] - cc[0], toward[1] - cc[1]];
                 if !(on(a) && on(b)) && out_dir[0] * to_text[0] + out_dir[1] * to_text[1] <= 0.0 {
                     continue;
                 }
                 let d = dist(tip_end, cc).max(1e-9);
                 let tip = [cc[0] + (tip_end[0] - cc[0]) / d * r, cc[1] + (tip_end[1] - cc[1]) / d * r];
-                let score = off / height + pass / r.max(1e-9);
+                found.push((pass / r.max(1e-9), c, tip));
+            }
+            found
+        };
+        for &(a, b) in &lines {
+            let len = dist(a, b);
+            let u = [(b[0] - a[0]) / len, (b[1] - a[1]) / len];
+            // The number on or beside the line, within its length or just past its end.
+            let rel = [centre[0] - a[0], centre[1] - a[1]];
+            let along = rel[0] * u[0] + rel[1] * u[1];
+            let off = (rel[0] * u[1] - rel[1] * u[0]).abs();
+            if off > 1.5 * height || along < -(half + height) || along > len + half + height {
+                continue;
+            }
+            for (pass, c, tip) in aims(a, b, *centre) {
+                let score = off / height + pass;
                 if best.is_none_or(|b| score < b.0) && !circle_used[c] {
                     best = Some((score, c, tip));
+                }
+            }
+            // A note written level on a landing (a short level line under or beside it), the
+            // leader turning at the landing's far end to the circle: as CAD programs draw a hole's
+            // note placed clear of the views.
+            if best.is_some() || (b[1] - a[1]).abs() > 0.05 * len {
+                continue;
+            }
+            for (knee, from) in [(a, b), (b, a)] {
+                // The far end: the end the number is not over.
+                let k_along = (knee[0] - a[0]) * u[0] + (knee[1] - a[1]) * u[1];
+                let f_along = (from[0] - a[0]) * u[0] + (from[1] - a[1]) * u[1];
+                if (k_along - along).abs() < (f_along - along).abs() {
+                    continue;
+                }
+                for &(p, q) in &lines {
+                    let (near, far) = if dist(p, knee) < arrow * 0.5 { (p, q) } else if dist(q, knee) < arrow * 0.5 { (q, p) } else { continue };
+                    if (near, far) == (a, b) || (near, far) == (b, a) {
+                        continue;
+                    }
+                    for (pass, c, tip) in aims(far, near, knee) {
+                        let score = off / height + pass + 0.5;
+                        if best.is_none_or(|b| score < b.0) && !circle_used[c] {
+                            best = Some((score, c, tip));
+                        }
+                    }
+                }
+            }
+        }
+        // A note written along its leader, the leader too short to be found (a millimetre or
+        // two from the circle to the note): the line the note is written on runs through the
+        // circle's centre, the circle a little past the note's end.
+        if best.is_none() && *text_angle != 0.0 && text_angle.abs() != 90.0 {
+            let t = text_angle.to_radians();
+            let u = [t.cos(), t.sin()];
+            for (c, &(cc, r, whole)) in circles.iter().enumerate() {
+                if circle_used[c] || (radius_text && whole) || (!radius_text && !whole) {
+                    continue;
+                }
+                let rel = [cc[0] - centre[0], cc[1] - centre[1]];
+                let along = rel[0] * u[0] + rel[1] * u[1];
+                let off = (rel[0] * u[1] - rel[1] * u[0]).abs();
+                let gap = along.abs() - half - r;
+                if off < (0.15 * r).max(0.5 * height) && (-0.5 * height..=2.0 * height).contains(&gap) {
+                    let d = dist(*centre, cc).max(1e-9);
+                    let tip = [cc[0] + (centre[0] - cc[0]) / d * r, cc[1] + (centre[1] - cc[1]) / d * r];
+                    let score = 1.0 + off / height;
+                    if best.is_none_or(|b| score < b.0) {
+                        best = Some((score, c, tip));
+                    }
                 }
             }
         }
@@ -3617,7 +3840,9 @@ fn centre_lines_across(entities: &mut [Entity], tol: f64) {
 /// end on a hole; its centre marks are level and upright), goes thin, to be set aside as annotation,
 /// and so do the pieces in line with it beyond (lettering crossing a leader breaks it). The
 /// arrowhead on its tip merges with the circle, so it is not found as one. Ends within `tol` meet.
-fn leaders_to_circles(entities: &mut [Entity], tol: f64) {
+/// In a drawing of two weights, the thin lines (`layer`) are looked at, and the leaders go to
+/// `to`, the thin annotation: a thin leader broken by a coarse scan's noise is not dashes.
+fn leaders_to_circles(entities: &mut [Entity], tol: f64, layer: &str, to: &str) {
     // Circles, and arcs (a fillet's radius leader); a tip on an arc must be along it.
     let circles: Vec<(Point, f64, Option<(f64, f64)>)> = entities.iter().filter(|e| e.layer == "0").filter_map(|e| match e.shape {
         Shape::Circle { centre, radius } => Some((centre, radius, None)),
@@ -3631,7 +3856,8 @@ fn leaders_to_circles(entities: &mut [Entity], tol: f64) {
     let mut leaders: Vec<(usize, Point, Point)> = Vec::new();
     for (i, e) in entities.iter().enumerate() {
         let Shape::Line { a, b } = e.shape else { continue };
-        if e.layer != "0" || e.style != Style::Solid || dist(a, b) < 3.0 / pdf::MM_PER_PT || !slanted(a, b) {
+        // (A thin leader can look dashed already, its ink broken by the scan's noise.)
+        if e.layer != layer || (e.style != Style::Solid && layer != THIN) || dist(a, b) < 3.0 / pdf::MM_PER_PT || !slanted(a, b) {
             continue;
         }
         let l = dist(a, b);
@@ -3666,7 +3892,7 @@ fn leaders_to_circles(entities: &mut [Entity], tol: f64) {
                 }
                 _ => continue,
             };
-            if e.layer != "0" || leaders.iter().any(|x| x.0 == i) || off(p) > tol || off(q) > tol {
+            if e.layer != layer || leaders.iter().any(|x| x.0 == i) || off(p) > tol || off(q) > tol {
                 continue;
             }
             let gap = [p, q].iter().flat_map(|t| [dist(*t, a), dist(*t, b)]).fold(f64::MAX, f64::min);
@@ -3674,10 +3900,31 @@ fn leaders_to_circles(entities: &mut [Entity], tol: f64) {
                 leaders.push((i, p, q));
             }
         }
+        // The landing a note is written on: a level line from the leader's end, its other end
+        // free (a note placed clear of the views, its leader turning down to the hole), and the
+        // note's letters touching it.
+        for (i, e) in entities.iter().enumerate() {
+            let Shape::Line { a: p, b: q } = e.shape else { continue };
+            if e.layer != layer || leaders.iter().any(|x| x.0 == i) || (p[1] - q[1]).abs() > 0.05 * dist(p, q) || dist(p, q) > 40.0 / pdf::MM_PER_PT {
+                continue;
+            }
+            for (near, far) in [(p, q), (q, p)] {
+                // (Free but for the note's own letters, a few millimetres at most, written on it.)
+                let free = !entities.iter().enumerate().any(|(j, o)| {
+                    let ends = geom_ends(&o.shape);
+                    j != i && ends.len() == 2 && dist(ends[0], ends[1]) > 4.0 / pdf::MM_PER_PT && ends.iter().any(|t| dist(*t, far) < tol)
+                });
+                if (dist(near, a) < tol || dist(near, b) < tol) && free {
+                    leaders.push((i, p, q));
+                    break;
+                }
+            }
+        }
         k += 1;
     }
     for (i, _, _) in leaders {
-        entities[i].layer = THIN.into();
+        entities[i].layer = to.into();
+        entities[i].style = Style::Solid;
     }
 }
 
@@ -4651,6 +4898,35 @@ mod tests {
         let Shape::Dimension { kind, from: Some(from), to: Some(to), .. } = &dims[0].shape else { panic!() };
         assert_eq!(*kind, crate::dxf::DimensionKind::Diameter);
         assert!((dist(*from, *to) - 20.0).abs() < 1e-9 && (from[0] - 10.0 * s).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_note_on_a_landing_and_a_note_along_a_short_leader_find_their_holes() {
+        let line = |a: Point, b: Point, layer: &str| Entity { shape: Shape::Line { a, b }, layer: layer.into(), style: Style::Solid };
+        let circle = |c: Point| Entity { shape: Shape::Circle { centre: c, radius: 10.0 }, layer: "0".into(), style: Style::Solid };
+        let s = std::f64::consts::FRAC_1_SQRT_2;
+        let entities = vec![
+            circle([0.0, 0.0]),
+            // The note written level on a landing, clear of the view; the leader turns down at
+            // the landing's end to the hole.
+            line([-10.0 * s, 10.0 * s], [-40.0, 40.0], THIN),
+            line([-40.0, 40.0], [-80.0, 40.0], THIN),
+            circle([200.0, 0.0]),
+        ];
+        let words = vec![
+            ("2xØ20".to_string(), [-60.0, 44.0], 0.0, 5.0),
+            // Written along a leader only a millimetre or two long (not found as a line): the
+            // line it is written on runs through the hole's centre.
+            ("Ø20".to_string(), [200.0 + 20.0 * s, 20.0 * s], 45.0, 5.0),
+        ];
+        let (dims, used) = radial_from_numbers(&entities, &words, &[], 3.5 / pdf::MM_PER_PT);
+        assert_eq!(used, vec![0, 1]);
+        let tips: Vec<Point> = dims.iter().map(|d| match d.shape {
+            Shape::Dimension { at: Some(at), .. } => at,
+            _ => panic!(),
+        }).collect();
+        assert!(dist(tips[0], [-10.0 * s, 10.0 * s]) < 1e-6, "{tips:?}");
+        assert!(dist(tips[1], [200.0 + 10.0 * s, 10.0 * s]) < 1e-6, "{tips:?}");
     }
 
     #[test]

@@ -116,9 +116,23 @@ class Printer:
         path.close()
         self.c.drawPath(path, stroke=0, fill=1)
 
-    def text(self, at, s, height):
-        self.c.setFont("Helvetica", max(height * self.k, 4))
-        self.c.drawString(*self.p(*at), s.replace("%%c", "Ø").replace("%%d", "°").replace("\\P", " "))
+    def text(self, at, s, height, rotation=0.0, attach=7):
+        """`attach`: where `at` is on the text, as MTEXT's attachment point says (1 top left, 2 top
+        centre, ... 5 middle centre, ... 9 bottom right); 7, its bottom left, is TEXT's insertion
+        point. `rotation`: degrees anticlockwise, as the drawing turns the text (a vertical
+        dimension's number reads from the right)."""
+        s = s.replace("%%c", "Ø").replace("%%d", "°").replace("\\P", " ")
+        size = max(height * self.k, 4)
+        width = self.c.stringWidth(s, "Helvetica", size)
+        cap = 0.72 * size  # Helvetica's capitals and digits
+        dx = -width * {1: 0, 2: 0.5, 3: 1}[(attach - 1) % 3 + 1]
+        dy = -cap * {1: 1, 2: 0.5, 3: 0}[(attach - 1) // 3 + 1]
+        self.c.saveState()
+        self.c.translate(*self.p(*at))
+        self.c.rotate(rotation)
+        self.c.setFont("Helvetica", size)
+        self.c.drawString(dx, dy, s)
+        self.c.restoreState()
 
     def entity(self, doc, e, kind=None):
         t = e.dxftype()
@@ -138,7 +152,16 @@ class Printer:
         elif t in ("TEXT", "MTEXT"):
             text = e.plain_text() if t == "MTEXT" else e.dxf.text
             at = xy(e.dxf.insert)
-            self.text(at, text, e.dxf.get("char_height" if t == "MTEXT" else "height", 3))
+            if t == "MTEXT":
+                direction = e.dxf.get("text_direction")
+                rotation = math.degrees(math.atan2(direction[1], direction[0])) if direction else e.dxf.get("rotation", 0.0)
+                self.text(at, text, e.dxf.get("char_height", 3), rotation, e.dxf.get("attachment_point", 1))
+            else:
+                halign, valign = e.dxf.get("halign", 0), e.dxf.get("valign", 0)
+                attach = {3: 1, 2: 4, 1: 7, 0: 7}[valign] + {0: 0, 1: 1, 4: 1, 2: 2}.get(halign, 0)
+                if halign or valign:
+                    at = xy(e.dxf.align_point)
+                self.text(at, text, e.dxf.get("height", 3), e.dxf.get("rotation", 0.0), attach)
         elif t in ("DIMENSION", "INSERT"):
             for v in e.virtual_entities():
                 self.entity(doc, v, None if t == "INSERT" else "THIN")

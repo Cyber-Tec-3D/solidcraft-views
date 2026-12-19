@@ -317,8 +317,18 @@ Scanned or flat-photographed drawings, as PNG or JPEG, open too. No AI: classic 
   is that corner's radius, and the corner is filleted to it once the part is built (if the
   app cannot make that fillet, the corner stays sharp and the R is reported not placed). A diameter given as a straight dimension across a
   cylinder's side ("Ø50" across a boss in the front view) drives the circle it is the width of
-  in the other view, with the sides kept either side of its centre. Not yet: angles, and words
-  (notes, titles), which are not read. Check the sizes against the drawing.
+  in the other view, with the sides kept either side of its centre. A hole's note written level
+  on a landing clear of the views ("2X Ø8 THRU", the space after the count read through) is
+  followed along the landing and the leader that turns down from its end to the hole; a note
+  written along a leader too short to find is that of the hole its line runs through. A number
+  a line runs through or touches (centred on its dimension line, a leader drawn into it, an R
+  against the outline) is read too: the long straight lines are set aside first and the number
+  read without them, a character the line cut in two joined again across it (but never two
+  characters either side of it), and the lines traced again without the number's strokes. A
+  number read only so, a single character, must read very well (a stroke cut off the lines reads
+  as a 1). A number that reads nearly but not well enough is reported, with what it looks like
+  and where it is on the sheet, and sets no size: its size is as drawn. Not yet: angles, and
+  words (notes, titles), which are not read. Check the sizes against the drawing.
 
 - **One line weight** (hand drawings, some CAD prints): with no thin lines to set aside, a
   dimension is told by its shape. Its line ends square on an extension line that runs a little

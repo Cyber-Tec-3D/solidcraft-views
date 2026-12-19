@@ -43,20 +43,20 @@ CHANGES = [
      - math.pi * 3 / 3 * ((3 + 3 * math.tan(math.radians(60))) ** 2 + (3 + 3 * math.tan(math.radians(60))) * 3 + 9),
      [60, 40, 20]),
     # The countersunk block's PDF: its 90 degree angle, rebuilt from the arc between its
-    # arrowheads and the number by it (d4), drives the countersink as the DXF's does: at 120
+    # arrowheads and the number by it (d5), drives the countersink as the DXF's does: at 120
     # degrees, the same part.
-    ("pdf/countersunk-block", "d4", "120",
+    ("pdf/countersunk-block", "d5", "120",
      48000 - 270 - math.pi * 5.5 ** 2 * 4 - math.pi * 9 * 16 - math.pi * 9 * 17
      - math.pi * 3 / 3 * ((3 + 3 * math.tan(math.radians(60))) ** 2 + (3 + 3 * math.tan(math.radians(60))) * 3 + 9),
      [60, 40, 20]),
     # PDF drawings: their dimensions read back from lines, arrowheads and text drive them too.
-    # The plate: 100 wide (d3), 6 thick (d1), holes 8 across (d5).
-    ("pdf/plate-with-holes", "d3", "120", 120 * 60 * 6 - 4 * math.pi * 16 * 6, [120, 60, 6]),
-    ("pdf/plate-with-holes", "d5", "12", 36000 - 4 * math.pi * 36 * 6, [100, 60, 6]),
-    # The block printed at 1:2: 30 tall (d2), its pocket following the top.
-    ("pdf/block-with-pocket", "d2", "40", 80 * 50 * 40 - 40 * 20 * 10, [80, 50, 40]),
-    # The bracket with AutoCAD-style dashes: base 6 thick (d1), its fillet and holes following.
-    ("pdf/mounting-bracket", "d1", "8", (80 * 8 + 6 * 42 + (9 - 9 * math.pi / 4)) * 40 - 2 * math.pi * 16 * 8 - math.pi * 25 * 6, [80, 40, 50]),
+    # The plate: 100 wide (d2), 6 thick (d3), holes 8 across (d4).
+    ("pdf/plate-with-holes", "d2", "120", 120 * 60 * 6 - 4 * math.pi * 16 * 6, [120, 60, 6]),
+    ("pdf/plate-with-holes", "d4", "12", 36000 - 4 * math.pi * 36 * 6, [100, 60, 6]),
+    # The block printed at 1:2: 30 tall (d4), its pocket following the top.
+    ("pdf/block-with-pocket", "d4", "40", 80 * 50 * 40 - 40 * 20 * 10, [80, 50, 40]),
+    # The bracket with AutoCAD-style dashes: base 6 thick (d5), its fillet and holes following.
+    ("pdf/mounting-bracket", "d5", "8", (80 * 8 + 6 * 42 + (9 - 9 * math.pi / 4)) * 40 - 2 * math.pi * 16 * 8 - math.pi * 25 * 6, [80, 40, 50]),
     # The L bracket: 60 wide (d1), 50 tall (d2), 30 deep (d5, on the left view).
     ("l-bracket", "d1", "80", (80 * 5 + 5 * 45) * 30, [80, 30, 50]),
     ("l-bracket", "d2", "70", (60 * 5 + 5 * 65) * 30, [60, 30, 70]),
@@ -77,9 +77,9 @@ CHANGES = [
     ("real/boss-plate", "d2", "10", 100 * 60 * 10 + math.pi * 225 * 18 - math.pi * 36 * 28, [100, 60, 28]),
     ("real/boss-plate", "d6", "40", 100 * 60 * 8 + math.pi * 400 * 20 - math.pi * 36 * 28, [100, 60, 28]),
     ("real/boss-plate", "d3", "40", 100 * 60 * 8 + math.pi * 225 * 32 - math.pi * 36 * 40, [100, 60, 40]),
-    # A scan's diameter, read from its number by its leader: the gasket's four Ø10 holes (d3, held
+    # A scan's diameter, read from its number by its leader: the gasket's four Ø10 holes (d4, held
     # equal) go to 12, from the scan's volume (its test case's).
-    ("scan-gasket-plate", "d3", "12", 50615.35294303068 - 4 * math.pi * (36 - 25) * 6, [120, 80, 6]),
+    ("scan-gasket-plate", "d4", "12", 50615.35294303068 - 4 * math.pi * (36 - 25) * 6, [120, 80, 6]),
     # A scan's boss dimensioned Ø50 across the front view (d3): it drives the boss's circle in
     # the top view, and its sides stay either side of its centre. At 60 the boss, 34 above the
     # 16 plate, is wider all round, its Ø30 bore the same.
@@ -87,6 +87,14 @@ CHANGES = [
     # A slot's length dimensioned to its round ends (d5, 20 over the R4 ends, 8 wide): its
     # centres follow it, so at 30 the slot through the 20 tall spacer is 10 longer.
     ("real-spacer-r12", "d5", "30", 27074.69 - 10 * 8 * 20, [50, 30, 20]),
+    # Scans' numbers drive their parts as the PDFs' do. The scanned plate: 100 wide (d3, on the
+    # top view, carried to the front), its four holes 8 across (d4, held equal). (Its views are
+    # taken first-angle, as nothing a scan can read says otherwise, so it lies on its side.)
+    ("scan-plate-with-holes", "d3", "120", 120 * 60 * 6 - 4 * math.pi * 16 * 6, [120, 6, 60]),
+    ("scan-plate-with-holes", "d4", "12", 36000 - 4 * math.pi * 36 * 6, [100, 6, 60]),
+    # The bracket scanned in one weight: base 6 thick (d4), its fillet and holes following, and
+    # the scale worked out from its numbers.
+    ("scan-one-weight-bracket", "d4", "8", (80 * 8 + 6 * 42 + (9 - 9 * math.pi / 4)) * 40 - 2 * math.pi * 16 * 8 - math.pi * 25 * 6, [80, 40, 50]),
     # A part photographed on the marker sheet: its thickness, given at import, is a parameter too.
     ("photo-plate", "thickness", "10", (9600 - (4 - math.pi) * 64 - 4 * math.pi * 25 - 800) * 10, [120, 80, 10]),
 ]
@@ -128,12 +136,20 @@ def main():
                 if feature["type"] != "sketch":
                     continue
                 pts = feature["sketch"]["points"]
+                lines = [(pts[c["a"]]["pos"], pts[c["b"]]["pos"]) for c in feature["sketch"]["curves"] if c["type"] == "line" and not c.get("construction")]
+                heading = lambda p, q: math.degrees(math.atan2(q[1] - p[1], q[0] - p[0])) % 180
+                # A short piece in line (within 15 degrees) with an edge it meets is a slanted
+                # edge in pieces (a leader crossed it), not a chamfer.
+                def in_line(a, b):
+                    h = heading(a, b)
+                    return any(min(abs(heading(p, q) - h), 180 - abs(heading(p, q) - h)) < 15 and math.dist(p, q) >= 5
+                               and min(math.dist(e, f) for e in (p, q) for f in (a, b)) < 0.01 for p, q in lines)
                 for c in feature["sketch"]["curves"]:
                     if c["type"] != "line" or c.get("construction"):
                         continue
                     a, b = pts[c["a"]]["pos"], pts[c["b"]]["pos"]
                     angle = math.degrees(math.atan2(b[1] - a[1], b[0] - a[0])) % 90
-                    if math.dist(a, b) < 5 and 1 < angle < 89 and (sc.stem, feature["name"], (round(a[0], 2), round(a[1], 2))) not in known:
+                    if math.dist(a, b) < 5 and 1 < angle < 89 and not in_line(a, b) and (sc.stem, feature["name"], (round(a[0], 2), round(a[1], 2))) not in known:
                         slanted.append((feature["name"], [round(v, 2) for v in a]))
             ok = not slanted
             print(f"{'pass' if ok else 'FAIL'}  {sc.stem}: no stray chamfers{'' if ok else ': ' + str(slanted[:3])}")

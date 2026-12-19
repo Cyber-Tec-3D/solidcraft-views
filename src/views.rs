@@ -624,15 +624,17 @@ fn projection_symbol(drawing: &Drawing) -> Option<(Projection, Vec<usize>)> {
             _ => None,
         })
         .collect();
-    let lines: Vec<(usize, Point, Point)> = drawing
-        .entities
-        .iter()
-        .enumerate()
-        .filter_map(|(i, e)| match e.shape {
-            Shape::Line { a, b } => Some((i, a, b)),
-            _ => None,
-        })
-        .collect();
+    // (An arc stands for its chord: on a coarse scan the cone's short narrow end, its corners
+    // rounded by the ink, can trace as a half circle.)
+    let chord = |shape: &Shape| match *shape {
+        Shape::Line { a, b } => Some((a, b)),
+        Shape::Arc { centre, radius, start, end } => {
+            let at = |t: f64| [centre[0] + radius * t.to_radians().cos(), centre[1] + radius * t.to_radians().sin()];
+            Some((at(start), at(end)))
+        }
+        _ => None,
+    };
+    let lines: Vec<(usize, Point, Point)> = drawing.entities.iter().enumerate().filter_map(|(i, e)| chord(&e.shape).map(|(a, b)| (i, a, b))).collect();
     let mut found: Vec<(Projection, Vec<usize>)> = Vec::new();
     for &(i, c, big) in &circles {
         for &(j, c2, small) in &circles {
@@ -659,10 +661,7 @@ fn projection_symbol(drawing: &Drawing) -> Option<(Projection, Vec<usize>)> {
                         continue;
                     }
                     // A side joining an end of one to an end of the other.
-                    let corners = |k: usize| match drawing.entities[k].shape {
-                        Shape::Line { a, b } => [a, b],
-                        _ => [[f64::NAN; 2]; 2],
-                    };
+                    let corners = |k: usize| chord(&drawing.entities[k].shape).map(|(a, b)| [a, b]).unwrap_or([[f64::NAN; 2]; 2]);
                     let (cw, cn) = (corners(wide), corners(narrow));
                     let sides: Vec<usize> = lines
                         .iter()
@@ -1147,6 +1146,10 @@ mod tests {
         let l = find(&symbol(10.0, 22.0, true), None);
         assert!(l.views.is_empty());
         assert_eq!((l.projection, l.source), (Projection::Third, Source::Symbol));
+        // A coarse scan's cone with its short narrow end traced as a half circle: still its end.
+        let mut rounded = symbol(10.0, 22.0, true);
+        rounded.entities[2] = Entity { shape: Shape::Arc { centre: [10.0, 0.0], radius: 2.5, start: 90.0, end: 270.0 }, layer: "0".into(), style: Style::Solid };
+        assert_eq!(projection_symbol(&rounded).unwrap().0, Projection::Third);
     }
 
     fn layout(name: &str, setting: Option<Projection>) -> Layout {
