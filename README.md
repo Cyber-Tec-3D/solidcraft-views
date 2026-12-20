@@ -346,7 +346,9 @@ Scanned or flat-photographed drawings, as PNG or JPEG, open too. No AI: classic 
   printed by, between the lines through the arc's centre nearest its ends, as a PDF's is; an
   extension line carrying a part's edge on past the part gives way to that edge, so a
   countersink's angle drives its cone. A hidden line whose end dashes stop short of the edges it
-  runs between (by up to 1.5 mm) is run on to them. An edge at least 8 mm long that leans one
+  runs between (by up to 1.5 mm) is run on to them. A leader traced in two pieces in line (a gap
+  in its ink, or a line crossing it) is read as one, and a stroke under a millimetre hanging off a
+  straight edge to a free end (a note's lettering touching the edge) is dropped. An edge at least 8 mm long that leans one
   rounding step off square is made square where another view, or a dimension ending on it, has
   its face, when only one of its two ends has one: built from both views, the part would keep a
   sliver face between the two. Check the sizes against the drawing.

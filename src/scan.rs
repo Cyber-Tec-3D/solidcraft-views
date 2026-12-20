@@ -314,6 +314,7 @@ pub fn read(bytes: &[u8], scale: Option<f64>, dpi: Option<f64>) -> Result<(Drawi
     }
     hidden_to_edges(&mut entities, 1.5 * scale, fuzz * pdf::MM_PER_PT * scale);
     angles_to_edges(&mut entities, fuzz * pdf::MM_PER_PT * scale);
+    drop_spurs(&mut entities, 1.0 * scale, fuzz * pdf::MM_PER_PT * scale);
     let mut layers: HashMap<String, Layer> = HashMap::default();
     for e in &entities {
         layers.entry(e.layer.clone()).or_insert(Layer { linetype: "CONTINUOUS".into(), shown: true });
@@ -2447,6 +2448,101 @@ fn angles_from_numbers(entities: &[Entity], words: &[(String, Point, f64, f64)],
     (out, used)
 }
 
+/// A spur on the outline: a chain of solid strokes of the part, under `max` long in all, from a
+/// free end to a straight edge it hangs off (two strokes at least three times `max` long running
+/// on in line through where it meets them): a note's lettering touching an edge, traced as a
+/// stroke hanging off it. The part's outline has no free ends, so it goes. Ends within `tol` are
+/// one.
+fn drop_spurs(entities: &mut Vec<Entity>, max: f64, tol: f64) {
+    let cell = tol.max(1e-6);
+    let key = |p: Point| ((p[0] / cell).round() as i64, (p[1] / cell).round() as i64);
+    let strokes: Vec<(usize, Point, Point)> = entities
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| e.layer == "0" && e.style == Style::Solid)
+        .filter_map(|(i, e)| match e.shape {
+            Shape::Line { a, b } => Some((i, a, b)),
+            _ => None,
+        })
+        .collect();
+    // The strokes at each end, by its cell and the cells beside it (ends within `tol`).
+    let mut at: HashMap<(i64, i64), Vec<usize>> = HashMap::default();
+    for (s, &(_, a, b)) in strokes.iter().enumerate() {
+        for p in [a, b] {
+            at.entry(key(p)).or_default().push(s);
+        }
+    }
+    let meeting = |p: Point| -> Vec<usize> {
+        let (x, y) = key(p);
+        let mut v: Vec<usize> = Vec::new();
+        for dx in -1..=1 {
+            for dy in -1..=1 {
+                for &s in at.get(&(x + dx, y + dy)).into_iter().flatten() {
+                    let (_, a, b) = strokes[s];
+                    if (dist(a, p) <= tol || dist(b, p) <= tol) && !v.contains(&s) {
+                        v.push(s);
+                    }
+                }
+            }
+        }
+        v
+    };
+    let mut gone: Vec<usize> = Vec::new();
+    for (s0, &(_, a, b)) in strokes.iter().enumerate() {
+        for (free, next) in [(a, b), (b, a)] {
+            if meeting(free).len() != 1 {
+                continue;
+            }
+            // Walk the chain from the free end while it runs on through single joins.
+            let (mut chain, mut len, mut from, mut here) = (vec![s0], dist(free, next), s0, next);
+            let met = loop {
+                if len >= max {
+                    break false;
+                }
+                let others: Vec<usize> = meeting(here).into_iter().filter(|&s| s != from && !chain.contains(&s)).collect();
+                match others.len() {
+                    0 => break false,
+                    1 => {
+                        let (_, p, q) = strokes[others[0]];
+                        let far = if dist(p, here) <= tol { q } else { p };
+                        len += dist(here, far);
+                        chain.push(others[0]);
+                        from = others[0];
+                        here = far;
+                    }
+                    // Two edges, each long, running on in line through where it meets them: a
+                    // straight edge the spur hangs off.
+                    2 => {
+                        let dir = |s: usize| {
+                            let (_, p, q) = strokes[s];
+                            let far = if dist(p, here) <= tol { q } else { p };
+                            let l = dist(here, far);
+                            (l, [(far[0] - here[0]) / l.max(1e-12), (far[1] - here[1]) / l.max(1e-12)])
+                        };
+                        let ((l1, u1), (l2, u2)) = (dir(others[0]), dir(others[1]));
+                        break l1 >= 3.0 * max && l2 >= 3.0 * max && u1[0] * u2[0] + u1[1] * u2[1] < -(5f64.to_radians().cos());
+                    }
+                    _ => break false,
+                }
+            };
+            if met && len < max {
+                gone.extend(chain.iter().map(|&s| strokes[s].0));
+            }
+        }
+    }
+    if gone.is_empty() {
+        return;
+    }
+    gone.sort_unstable();
+    gone.dedup();
+    let mut k = 0;
+    entities.retain(|_| {
+        let keep = gone.binary_search(&k).is_err();
+        k += 1;
+        keep
+    });
+}
+
 /// An angle's lines, where an extension line carries a part's edge on past the part, become
 /// that edge: the sketch holds the edge, not the extension line beyond it. An edge counts when it
 /// lies along the line, within `tol` of it and 3 degrees of its direction.
@@ -2969,10 +3065,28 @@ fn radial_from_numbers(entities: &[Entity], words: &[(String, Point, f64, f64)],
             if off > 1.5 * height || along < -(half + height) || along > len + half + height {
                 continue;
             }
-            for (pass, c, tip) in aims(a, b, *centre) {
-                let score = off / height + pass;
-                if best.is_none_or(|b| score < b.0) && !circle_used[c] {
-                    best = Some((score, c, tip));
+            // The leader, and the leader carried on through a piece in line with it beyond
+            // either end (a leader traced in two where a line crosses it, or a gap in its ink).
+            let mut leaders = vec![(a, b)];
+            for (end, start) in [(b, a), (a, b)] {
+                for &(p, q) in &lines {
+                    for (near, far) in [(p, q), (q, p)] {
+                        let gap = dist(near, end);
+                        let m = dist(near, far);
+                        let along_far = (far[0] - end[0]) * (end[0] - start[0]) / len + (far[1] - end[1]) * (end[1] - start[1]) / len;
+                        let off_line = |x: Point| ((x[0] - a[0]) * u[1] - (x[1] - a[1]) * u[0]).abs();
+                        if gap < arrow && gap > 1e-9 && m > arrow * 0.5 && along_far > m * 0.9 && off_line(near) < arrow * 0.15 && off_line(far) < arrow * 0.15 {
+                            leaders.push((start, far));
+                        }
+                    }
+                }
+            }
+            for (la, lb) in leaders {
+                for (pass, c, tip) in aims(la, lb, *centre) {
+                    let score = off / height + pass;
+                    if best.is_none_or(|b| score < b.0) && !circle_used[c] {
+                        best = Some((score, c, tip));
+                    }
                 }
             }
             // A note written level on a landing (a short level line under or beside it), the
@@ -5567,6 +5681,26 @@ mod tests {
         leader_tips(&mut es, 3.0, 0.2);
         assert_eq!(es[0].layer, THIN);
         assert_eq!(es[2].layer, "0");
+    }
+
+    #[test]
+    fn a_spur_off_a_straight_edge_goes_and_a_corner_stays() {
+        // A chamfer's edge with lettering touching it: two short strokes hang off where the edge
+        // is traced in two, ending free. A short edge at a corner (two edges meeting square) stays.
+        let mut entities = vec![
+            solid(Shape::Line { a: [0.0, 3.0], b: [10.0, 3.0] }),
+            solid(Shape::Line { a: [10.0, 3.0], b: [60.0, 3.0] }),
+            solid(Shape::Line { a: [10.0, 3.0], b: [10.25, 2.5] }),
+            solid(Shape::Line { a: [10.25, 2.5], b: [10.5, 2.5] }),
+            // An edge running into a corner, short of its next edge by a free end.
+            solid(Shape::Line { a: [60.0, 3.0], b: [60.0, 40.0] }),
+            solid(Shape::Line { a: [60.0, 40.0], b: [60.5, 40.0] }),
+        ];
+        drop_spurs(&mut entities, 1.0, 0.05);
+        let lines: Vec<Shape> = entities.iter().map(|e| e.shape.clone()).collect();
+        assert_eq!(lines.len(), 4, "{lines:?}");
+        assert!(!lines.contains(&Shape::Line { a: [10.0, 3.0], b: [10.25, 2.5] }));
+        assert!(lines.contains(&Shape::Line { a: [60.0, 40.0], b: [60.5, 40.0] }));
     }
 
     #[test]
