@@ -1,0 +1,15 @@
+{
+  "entry": "drawing",
+  "description": "The plate photographed at an angle, opened as an image to sketch over: nothing on it gives its scale, so the summary says 1:1 is assumed.",
+  "file": "drawings/scan/plate-at-angle.jpg",
+  "params": {
+    "mode": "image to sketch over"
+  },
+  "expect": {
+    "reply": {
+      "loss_report": {
+        "summary": "Opened the drawing as an image to sketch over, at 1:1 (assumed: nothing on it gives its scale, so calibrate it on a length you know): 420 x 297.1 mm at the part's size, on the XY plane. Sketch on it, or trace it with Canvas to Sketch."
+      }
+    }
+  }
+}
