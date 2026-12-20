@@ -1,0 +1,20 @@
+{
+  "entry": "drawing",
+  "description": "A 6 mm plate in one view whose 40 is drawn to a virtual sharp, as the textbook bracket's 33 is: thin lines carry a slanted edge and a step's top on past the R15 blend between them to where they meet, and the 40's extension line rises from there. The sharp is made as a construction point held in line with both edges, so the 40 drives the blend's place. The R15 is traced as an arc, though its leader and the thin lines meet it.",
+  "file": "drawings/scan/sharp-plate.png",
+  "params": {},
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 20559.121
+      }
+    },
+    "tolerance": 0.001,
+    "reply": {
+      "loss_report": {
+        "summary": "Made the part from its one view as a plate 6 mm thick (from the note on the drawing), filleted 1 corner and placed 5 dimensions."
+      }
+    }
+  }
+}
