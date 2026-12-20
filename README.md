@@ -73,7 +73,11 @@ new design with:
   part's lowest corner: every view holds the same place, so a dimension linked across views
   moves the same edge in each. A level in line with one already held is left to it, and one
   with a round's point on it is left to the round (on a scan or a PDF, whose rounds are where
-  the ink was, it is held too). So sizes no number sets stay as drawn when another size changes. A dimension also goes on the other
+  the ink was, it is held too). So sizes no number sets stay as drawn when another size changes.
+  Each view after the first is intersected from 10 mm before the part to 10 mm past it (its
+  depth the part's size plus 20), so its ends are never on the part's own faces: coincident
+  faces would leave a fillet's edge named by whichever the kernel met first, and lost when a
+  size change made the other win. A dimension also goes on the other
   views that show the same span (the whole part's size, or edges at both ends of it), as the
   expression naming it; where another view has its own dimension of that span, it becomes that
   expression. A circle's diameter drives the lines at its sides in the other views, either side

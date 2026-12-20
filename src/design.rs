@@ -507,7 +507,21 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
                 }
             }
         }
+        // A view's intersect runs 10 mm past the part at each end: its caps on the part's own
+        // faces would be coincident faces, which the kernel names by whichever it meets first, so
+        // a fillet's edge picked on one face is lost when a size change makes the other win (and
+        // a scan's views, a millimetre apart, re-solve a millimetre or so off one another). The
+        // other two views' outlines bound the part that way too, so the part is the same.
+        let overshoot = e.operation == "intersect" && e.start.abs() < 1e-6;
+        if overshoot {
+            distance = format!("{distance} + 20");
+        }
         let mut extent = json!({"convention": "total_distance", "direction": "positive", "distance": distance});
+        if overshoot {
+            extent["start_offset"] = json!("-10");
+            *next_param += 1;
+            names.push(format!("d{next_param}"));
+        }
         // A cut that starts inside the part starts this far along the plane's normal; the
         // offset is a parameter of its own.
         if e.start > 1e-6 {
@@ -1881,10 +1895,12 @@ mod tests {
             extrudes(&b),
             vec![
                 ("Front view extrude".into(), "new_body".into(), "d5".into()),
-                ("Top view intersect".into(), "intersect".into(), "d2".into()),
-                ("Left view intersect".into(), "intersect".into(), "d1".into()),
+                ("Top view intersect".into(), "intersect".into(), "d2 + 20".into()),
+                ("Left view intersect".into(), "intersect".into(), "d1 + 20".into()),
             ]
         );
+        // (Each intersect 10 mm past the part each end, its caps off the part's faces.)
+        assert!(b.design["features"].as_array().unwrap().iter().filter(|f| f["operation"] == "intersect").all(|f| f["extent"]["start_offset"] == "-10"));
         // The three extrudes, three overall sizes carried to the views that show them too, and the
         // 5 mm leg carried to the top view, where the leg's edges show it too.
         assert_eq!(b.linked, 7);
