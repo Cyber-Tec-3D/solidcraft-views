@@ -1209,17 +1209,25 @@ impl Sketch {
                         let p = match self.find(a).or_else(|| self.level(a, ax, None, slack)) {
                             Some(p) => p,
                             None => {
-                                let Some((c, o)) = self.arc_side(a, ax, slack) else { return Err(Some("it measures to a point no sketch has, such as the middle of an edge")) };
-                                offsets[0] = o;
-                                c
+                                match self.arc_side(a, ax, slack) {
+                                    Some((c, o)) => {
+                                        offsets[0] = o;
+                                        c
+                                    }
+                                    None => self.virtual_sharp(a, slack).ok_or(Some("it measures to a point no sketch has, such as the middle of an edge"))?,
+                                }
                             }
                         };
                         let q = match self.find(b).or_else(|| self.level(b, ax, Some(p), slack)) {
                             Some(q) => q,
                             None => {
-                                let Some((c, o)) = self.arc_side(b, ax, slack) else { return Err(Some("it measures to a point no sketch has, such as the middle of an edge")) };
-                                offsets[1] = o;
-                                c
+                                match self.arc_side(b, ax, slack) {
+                                    Some((c, o)) => {
+                                        offsets[1] = o;
+                                        c
+                                    }
+                                    None => self.virtual_sharp(b, slack).ok_or(Some("it measures to a point no sketch has, such as the middle of an edge"))?,
+                                }
                             }
                         };
                         (p, q)
@@ -1293,6 +1301,88 @@ impl Sketch {
 
     /// The arc (or circle) whose far side along axis `ax` is at `p`: its centre's point and the
     /// offset from it to `p` along that axis (plus or minus the radius).
+    /// A virtual sharp at `p`: where an edge, carried on past an end where a round takes over
+    /// from it, meets another edge, or that edge carried on past a round's end too (a web's side
+    /// carried up past the blend at its root to the base it blends into, the corner a dimension
+    /// is drawn to). Made as a construction point held on an edge it lies on, and in line with an
+    /// edge it lies past by a construction line back to that edge's end, so it follows both.
+    /// Within `slack` (and a micrometre) of `p`.
+    fn virtual_sharp(&mut self, p: Point, slack: f64) -> Option<usize> {
+        let tol = 1e-3 + slack;
+        let ends = |c: &Value| Some((c["a"].as_u64()? as usize, c["b"].as_u64()? as usize));
+        let lines: Vec<(usize, usize, usize)> = self
+            .curves
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| c["type"] == "line" && c["construction"] != true)
+            .filter_map(|(i, c)| ends(c).map(|(a, b)| (i, a, b)))
+            .collect();
+        let round_ends: Vec<usize> = self.curves.iter().filter(|c| c["type"] == "arc" && c["construction"] != true).filter_map(|c| ends(c)).flat_map(|(a, b)| [a, b]).collect();
+        let on_segment = |a: Point, b: Point, x: Point| {
+            let (d, l2) = ([b[0] - a[0], b[1] - a[1]], (b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2));
+            let t = ((x[0] - a[0]) * d[0] + (x[1] - a[1]) * d[1]) / l2.max(1e-12);
+            let q = [a[0] + t * d[0], a[1] + t * d[1]];
+            (t, ((x[0] - q[0]).powi(2) + (x[1] - q[1]).powi(2)).sqrt())
+        };
+        let mut best: Option<(f64, Point, usize, usize, usize)> = None; // (miss, sharp, on, carried, its end)
+        for &(i, a1, b1) in &lines {
+            let (s1, e1) = (self.pos[a1], self.pos[b1]);
+            let (t, off) = on_segment(s1, e1, p);
+            // On the edge, or on it carried on past an end where a round starts.
+            let past = if t > 1.0 { round_ends.contains(&b1) } else if t < 0.0 { round_ends.contains(&a1) } else { true };
+            if off > tol || !past {
+                continue;
+            }
+            let d1 = [e1[0] - s1[0], e1[1] - s1[1]];
+            for &(j, a2, b2) in &lines {
+                if j == i {
+                    continue;
+                }
+                let (s2, e2) = (self.pos[a2], self.pos[b2]);
+                let d2 = [e2[0] - s2[0], e2[1] - s2[1]];
+                let cross = d1[0] * d2[1] - d1[1] * d2[0];
+                let (n1, n2) = ((d1[0] * d1[0] + d1[1] * d1[1]).sqrt(), (d2[0] * d2[0] + d2[1] * d2[1]).sqrt());
+                if cross.abs() < (10f64).to_radians().sin() * n1 * n2 {
+                    continue;
+                }
+                // Where the two meet, carried on: past the end of the second where a round starts.
+                let u = ((s2[0] - s1[0]) * d2[1] - (s2[1] - s1[1]) * d2[0]) / cross;
+                let x = [s1[0] + u * d1[0], s1[1] + u * d1[1]];
+                let (t2, _) = on_segment(s2, e2, x);
+                let end = if t2 > 1.0 { b2 } else if t2 < 0.0 { a2 } else { continue };
+                if !round_ends.contains(&end) {
+                    continue;
+                }
+                let miss = ((x[0] - p[0]).powi(2) + (x[1] - p[1]).powi(2)).sqrt();
+                if miss <= tol && best.is_none_or(|b| miss < b.0) {
+                    best = Some((miss, x, i, j, end));
+                }
+            }
+        }
+        let (_, x, on, carried, end) = best?;
+        let n = self.next("v");
+        let v = self.point(x, format!("v{n}"));
+        // In line with each edge: on the one it lies on, or by a construction line back to the
+        // round's end of an edge it lies past.
+        for (line, its_end) in [(on, None), (carried, Some(end))] {
+            let (a, b) = ends(&self.curves[line])?;
+            let (t, _) = on_segment(self.pos[a], self.pos[b], x);
+            let end = its_end.or(if t > 1.0 + 1e-6 { Some(b) } else if t < -1e-6 { Some(a) } else { None });
+            match end {
+                None => {
+                    let k = self.next("k");
+                    self.constraints.push(json!({"c": line, "id": format!("k{k}"), "p": v, "type": "point_on_curve"}));
+                }
+                Some(e) => {
+                    self.line(x, self.pos[e], true)?;
+                    let k = self.next("k");
+                    self.constraints.push(json!({"a": self.curves.len() - 1, "b": line, "id": format!("k{k}"), "type": "collinear"}));
+                }
+            }
+        }
+        Some(v)
+    }
+
     fn arc_side(&self, p: Point, ax: usize, slack: f64) -> Option<(usize, f64)> {
         self.round
             .iter()
@@ -1683,6 +1773,26 @@ mod tests {
         assert!(added[0]["param"].is_null());
         let ys: Vec<f64> = [added[0]["p"].as_u64().unwrap(), added[0]["q"].as_u64().unwrap()].iter().map(|&i| s.pos[i as usize][1]).collect();
         assert_eq!(ys, vec![-6.0, 0.0]);
+    }
+
+    #[test]
+    fn a_dimension_to_a_virtual_sharp_measures_to_where_the_edges_would_meet() {
+        // A step's top (y = 20) and a slanted edge up to (30, 60), an R15 blend between them in
+        // place of their corner at (40, 20): the 40 from the left edge is drawn to that corner.
+        let mut s = Sketch::new();
+        let (t1, t2, c) = ([51.72, 20.0], [36.37, 34.53], [51.72, 35.0]);
+        for (a, b) in [([0.0, 0.0], [100.0, 0.0]), ([100.0, 0.0], [100.0, 20.0]), ([100.0, 20.0], t1), (t2, [30.0, 60.0]), ([30.0, 60.0], [0.0, 60.0]), ([0.0, 60.0], [0.0, 0.0])] {
+            s.line(a, b, false);
+        }
+        s.arc(c, t2, t1, false);
+        let placed = s.dimension(DimensionKind::Linear, [0.0, 60.0], [40.0, 20.0], 0.0, 40.0, "d1", 0.1);
+        assert!(placed.is_ok(), "{placed:?}");
+        // A construction point where the two edges meet, held in line with both.
+        let v = s.points.iter().position(|p| p["id"].as_str().is_some_and(|id| id.starts_with('v'))).expect("the sharp");
+        assert!((s.pos[v][0] - 40.0).hypot(s.pos[v][1] - 20.0) < 0.05, "{:?}", s.pos[v]);
+        assert_eq!(s.constraints.iter().filter(|k| k["type"] == "collinear").count(), 2);
+        // Nothing there, and no round next to it: not a sharp.
+        assert!(s.dimension(DimensionKind::Linear, [0.0, 60.0], [70.0, 10.0], 0.0, 70.0, "d2", 0.1).is_err());
     }
 
     #[test]

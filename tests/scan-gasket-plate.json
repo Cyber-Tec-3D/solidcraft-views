@@ -1,6 +1,6 @@
 {
   "entry": "drawing",
-  "description": "The gasket plate scanned at 200 dpi, 6 mm given in the import form: a plate with R8 corners, a 40 x 20 window and four 10 mm holes. Its dimensions' extension lines run along the edges into the round corners, and the R8 leader's arrowhead lands on one: each corner, traced in short pieces, is fitted as the arc tangent to its edges, and the outline closes. Within 0.1% of the true volume (corners read R7.5 to R8).",
+  "description": "The gasket plate scanned at 200 dpi, 6 mm given in the import form: a plate with R8 corners, a 40 x 20 window and four 10 mm holes. Its dimensions' extension lines run along the edges into the round corners, and the R8 leader's arrowhead lands on one: each corner, traced in short pieces, is fitted as the arc tangent to its edges, and the outline closes. The R8 is matched to its corner, so the corners are held at R8 and the volume is the true one (within a micrometre's rounding).",
   "file": "drawings/scan/gasket-plate.png",
   "params": {
     "thickness": 6
@@ -12,6 +12,6 @@
         "volume_mm3": 50585.416
       }
     },
-    "tolerance": 0.001
+    "tolerance": 1e-06
   }
 }

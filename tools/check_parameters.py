@@ -49,6 +49,9 @@ CHANGES = [
      48000 - 270 - math.pi * 5.5 ** 2 * 4 - math.pi * 9 * 16 - math.pi * 9 * 17
      - math.pi * 3 / 3 * ((3 + 3 * math.tan(math.radians(60))) ** 2 + (3 + 3 * math.tan(math.radians(60))) * 3 + 9),
      [60, 40, 20]),
+    # The sharp plate: its 40 (d1), drawn to the virtual sharp under the R15 blend, moves the
+    # sharp and the blend with it to 45 (tools/make_test_scans.py sharp_plate_volume(45)).
+    ("scan-sharp-plate", "d1", "45", 21117.433, [100, 60, 6]),
     # The eared block dimensioned as the textbook's flanges: its 2-Ø12, number outside and
     # arrows in at the walls (d8), drives both holes through the ears.
     ("scan-eared-dims", "d8", "10", 100 * 40 * 20 + 2 * 20 * 12 * 25 - 2 * math.pi * 5 ** 2 * 12, [100, 40, 45]),
@@ -94,7 +97,7 @@ CHANGES = [
     ("real/boss-plate", "d3", "40", 100 * 60 * 8 + math.pi * 225 * 32 - math.pi * 36 * 40, [100, 60, 40]),
     # A scan's diameter, read from its number by its leader: the gasket's four Ø10 holes (d5, held
     # equal) go to 12, from the scan's volume (its test case's).
-    ("scan-gasket-plate", "d5", "12", 50615.35294303068 - 4 * math.pi * (36 - 25) * 6, [120, 80, 6]),
+    ("scan-gasket-plate", "d5", "12", 50585.416 - 4 * math.pi * (36 - 25) * 6, [120, 80, 6]),
     # A scan's boss dimensioned Ø50 across the front view (d3): it drives the boss's circle in
     # the top view, and its sides stay either side of its centre. At 60 the boss, 34 above the
     # 16 plate, is wider all round, its Ø30 bore the same.

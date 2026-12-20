@@ -58,6 +58,12 @@ edges and true widths, as a scanner gives. Variants:
                             textbook style (A4, 89 dpi, JPEG, 1:2): its top view a section
                             through the holes, hatched only in the ears either side of each hole,
                             the holes' walls visible lines there
+  eared-dims.jpg            the same block dimensioned as the textbook's flanges are (150 dpi): its
+                            80 between the holes' centre lines in the section, its 2-Ø12 with
+                            the number outside and the arrows pointing in at the walls
+  sharp-plate.png           200 dpi PNG of a 6 mm plate in one view whose 40 is drawn to a virtual
+                            sharp: thin lines carry a slanted edge and a step's top past the R15
+                            blend between them to where they meet
 
 Run from the repository root after tools/make_test_pdfs.py:  python tools/make_test_scans.py
 (needs pdftoppm from poppler, and pip install pillow reportlab)
@@ -572,6 +578,132 @@ def eared_volume():
     return 100 * 40 * 20 + 2 * 20 * 12 * 25 - 2 * math.pi * 6 ** 2 * 12
 
 
+R_SHARP = 15
+
+
+def sharp_plate_geometry(at=40.0):
+    """The sharp-plate's outline, part mm: 100 x 60, the right 60 stepping down to 20 high, the
+    step's top meeting the slanted edge up to (30, 60) at (40, 20), where an R15 blends the two.
+    Returns (outline corners with the sharp, the sharp, the blend's tangent points and centre,
+    the angle between the two edges, the tangent distance)."""
+    r = R_SHARP
+    sharp = (at, 20.0)
+    top = (30.0, 60.0)
+    v = (top[0] - sharp[0], top[1] - sharp[1])
+    n = math.hypot(*v)
+    v = (v[0] / n, v[1] / n)
+    phi = math.acos(v[0])  # between the step's top (along +x) and the slanted edge
+    t = r / math.tan(phi / 2)
+    t1 = (sharp[0] + t, sharp[1])
+    t2 = (sharp[0] + t * v[0], sharp[1] + t * v[1])
+    centre = (t1[0], t1[1] + r)
+    return [(0, 0), (100, 0), (100, 20), sharp, top, (0, 60)], sharp, t1, t2, centre, phi, t
+
+
+def sharp_plate_volume(at=40.0):
+    """The plate's volume, 6 mm thick, its sharp `at` across: the sharp outline's area plus the
+    blend's fill."""
+    pts, _, _, _, _, phi, t = sharp_plate_geometry(at)
+    area = 0.5 * abs(sum(pts[i][0] * pts[(i + 1) % len(pts)][1] - pts[(i + 1) % len(pts)][0] * pts[i][1] for i in range(len(pts))))
+    return (area + t * R_SHARP - R_SHARP ** 2 * (math.pi - phi) / 2) * 6
+
+
+def sharp_plate_pdf(path):
+    """A4 sheet, 1:1: the sharp-plate in one view with the note "6 MM PLATE" under it. Its 40
+    is drawn to the virtual sharp, as the textbook bracket's 33 is: thin lines carry the slanted
+    edge and the step's top on past the R15 blend to where they meet, and the extension line
+    goes up from the blend above it. Also 100, 60, 20 (the step), 30 (the top) and R15."""
+    c = canvas.Canvas(str(path), pagesize=A4)
+    c.setLineCap(0)
+    c.setLineJoin(0)
+    ox, oy = 55, 110
+
+    def P(x, y):
+        return ((ox + x) * MM, (oy + y) * MM)
+
+    def L(a, b, width=THICK):
+        c.setLineWidth(width * MM)
+        c.line(*P(*a), *P(*b))
+
+    def text(at, s, size=3.5, angle=0):
+        c.saveState()
+        c.translate(*P(*at))
+        c.rotate(angle)
+        c.setFont("Helvetica", size * MM)
+        c.drawString(-c.stringWidth(s, "Helvetica", size * MM) / 2, 0, s)
+        c.restoreState()
+
+    def arrow(tip, toward):
+        dx, dy = toward[0] - tip[0], toward[1] - tip[1]
+        n = math.hypot(dx, dy)
+        ux, uy = dx / n, dy / n
+        pts = [tip, (tip[0] + ux * 3 - uy * 0.5, tip[1] + uy * 3 + ux * 0.5), (tip[0] + ux * 3 + uy * 0.5, tip[1] + uy * 3 - ux * 0.5)]
+        p = c.beginPath()
+        p.moveTo(*P(*pts[0]))
+        for q in pts[1:]:
+            p.lineTo(*P(*q))
+        p.close()
+        c.setLineWidth(0.1 * MM)
+        c.drawPath(p, stroke=1, fill=1)
+
+    def hdim(x0, x1, y_from, y_line, label):
+        for x in (x0, x1):
+            L((x, y_from + 1.5), (x, y_line + 2), THIN)
+        L((x0, y_line), (x1, y_line), THIN)
+        arrow((x0, y_line), (x1, y_line))
+        arrow((x1, y_line), (x0, y_line))
+        text(((x0 + x1) / 2, y_line + 1.2), label)
+
+    def vdim(y0, y1, x_from, x_line, label):
+        s = 1 if x_line > x_from else -1
+        for y in (y0, y1):
+            L((x_from + s * 1.5, y), (x_line + s * 2, y), THIN)
+        L((x_line, y0), (x_line, y1), THIN)
+        arrow((x_line, y0), (x_line, y1))
+        arrow((x_line, y1), (x_line, y0))
+        text((x_line - 1.2 * s, (y0 + y1) / 2), label, angle=90)
+
+    pts, sharp, t1, t2, centre, phi, t = sharp_plate_geometry()
+    r = R_SHARP
+    # The outline, the blend in place of the sharp.
+    L((0, 0), (100, 0))
+    L((100, 0), (100, 20))
+    L((100, 20), t1)
+    L(t2, (30, 60))
+    L((30, 60), (0, 60))
+    L((0, 60), (0, 0))
+    c.setLineWidth(THICK * MM)
+    start = math.degrees(math.atan2(t2[1] - centre[1], t2[0] - centre[0]))
+    c.arc((ox + centre[0] - r) * MM, (oy + centre[1] - r) * MM, (ox + centre[0] + r) * MM, (oy + centre[1] + r) * MM, start, -90 - start)
+    # The two edges carried on past the blend to the sharp, thin.
+    L(t2, sharp, THIN)
+    L(t1, sharp, THIN)
+    hdim(0, 100, -12, -12, "100")
+    L((0, -1.5), (0, -14), THIN)
+    L((100, -1.5), (100, -14), THIN)
+    vdim(0, 60, 0, -12, "60")
+    vdim(0, 20, 100, 112, "20")
+    hdim(0, 30, 60, 70, "30")
+    # The 40 to the sharp: its extension line up from just above the blend over it.
+    over = centre[1] - math.sqrt(r * r - (sharp[0] - centre[0]) ** 2)
+    L((0, 61.5), (0, 82), THIN)
+    L((sharp[0], over + 1.5), (sharp[0], 82), THIN)
+    L((0, 80), (sharp[0], 80), THIN)
+    arrow((0, 80), (sharp[0], 80))
+    arrow((sharp[0], 80), (0, 80))
+    text((sharp[0] / 2, 81.2), "40")
+    # R15: a leader from the open side, through the blend's centre to the middle of its arc.
+    mid = math.radians((start - 90) / 2)
+    tip = (centre[0] + r * math.cos(mid), centre[1] + r * math.sin(mid))
+    far = (centre[0] - 12 * math.cos(mid), centre[1] - 12 * math.sin(mid))
+    L(tip, far, THIN)
+    arrow(tip, far)
+    text((far[0] - 4 * math.cos(mid), far[1] - 4 * math.sin(mid) - 1.2), "R15")
+    text((50, -25), "6 MM PLATE")
+    c.showPage()
+    c.save()
+
+
 def textbook_volume():
     """The bracket's volume: 205623.360 mm3."""
     base = 140 * 80 * 16 - 4 * (100 - math.pi * 100 / 4) * 16
@@ -612,6 +744,8 @@ def main():
         render(Path(tmp) / "eared-block.pdf", 89).save(OUT / "eared-block.jpg", quality=75)
         eared_pdf(Path(tmp) / "eared-dims.pdf", textbook_dims=True)
         render(Path(tmp) / "eared-dims.pdf", 150).save(OUT / "eared-dims.jpg", quality=80, dpi=(150, 150))
+        sharp_plate_pdf(Path(tmp) / "sharp-plate.pdf")
+        render(Path(tmp) / "sharp-plate.pdf", 200).save(OUT / "sharp-plate.png", dpi=(200, 200))
     roughen(render(PDFS / "field-sketch.pdf", 150), 0.8, seed=3).save(OUT / "field-sketch.jpg", quality=80, dpi=(150, 150))
     for f in sorted(OUT.iterdir()):
         print(f"wrote tests/drawings/scan/{f.name} ({f.stat().st_size // 1024} KB)")

@@ -359,7 +359,13 @@ Scanned or flat-photographed drawings, as PNG or JPEG, open too. No AI: classic 
   hole's "2-Ø10" beside it), is read between the two extension lines on that side whose spacing
   is the number at the scale the drawing's other dimensions give. An extension line drawn as a
   hole's centre line in a section, where the hole shows only its walls, measures to that hole's
-  centre in another view. An edge at least 8 mm long that leans one
+  centre in another view. A dimension drawn to a virtual sharp (where two edges would meet
+  without the round between them, a thin line carrying an edge on past the round to it) measures
+  to it: the sketch gets a construction point there, held in line with both edges, so the
+  dimension moves the round with the corner. A big round traced as up to a dozen straight
+  pieces is found as one arc, and so is one where an outline's trace happens to start and end
+  (a leader's arrowhead landing on it). A radius's arrowhead traced as a stroke of the part,
+  running out from the round, goes with the leader. An edge at least 8 mm long that leans one
   rounding step off square is made square where another view, or a dimension ending on it, has
   its face, when only one of its two ends has one: built from both views, the part would keep a
   sliver face between the two. Check the sizes against the drawing.

@@ -288,6 +288,7 @@ pub fn read(bytes: &[u8], scale: Option<f64>, dpi: Option<f64>) -> Result<(Drawi
     out.extend(dims);
     out.extend(radial);
     out.extend(angles);
+    arrowheads_off_rounds(&mut out, 3.5 / pdf::MM_PER_PT, 1.5 * pt_per_px);
     let mut unmatched = Vec::new();
     for (k, (text, centre, _, _)) in numbers_pt.iter().enumerate() {
         if !used.contains(&k) {
@@ -1831,6 +1832,41 @@ pub(crate) fn fit_circle(pts: &[Point]) -> Option<(Point, f64, f64)> {
 /// One chain as shapes: a circle, an arc, or straight lines.
 /// `min_fillet`: the smallest fillet radius looked for inside a line (in the points' units).
 pub(crate) fn fit(pts: &[Point], closed: bool, px: f64, min_fillet: f64) -> Vec<Entity> {
+    // A line ending where it starts (traced round to a junction, as an outline is where a
+    // leader's arrowhead touches it) is a loop; so is a closed line. Where one starts in a round
+    // (turning there, over ten traced points either side, by between 3 and 40 degrees: a corner
+    // turns more, a straight edge less), the round is cut in two where it starts and ends, and
+    // neither half has edges both sides to be found from. It is traced from the middle of its
+    // longest straight stretch too, and that kept if it finds more rounds with no more straight
+    // pieces.
+    let looped = !closed && pts.len() > 8 && dist(pts[0], pts[pts.len() - 1]) <= 1.5 * px;
+    let starts_in_round = (closed || looped) && pts.len() > 40 && {
+        let n = pts.len() - usize::from(looped);
+        let (a, b, c) = (pts[n - 11], pts[0], pts[10]);
+        let (u, w) = ([b[0] - a[0], b[1] - a[1]], [c[0] - b[0], c[1] - b[1]]);
+        let bend = (u[0] * w[1] - u[1] * w[0]).atan2(u[0] * w[0] + u[1] * w[1]).abs().to_degrees();
+        (3.0..40.0).contains(&bend)
+    };
+    let here = fit_from(pts, closed, px, min_fillet);
+    if !starts_in_round {
+        return here;
+    }
+    let body = if looped || dist(pts[0], pts[pts.len() - 1]) < 1e-9 { &pts[..pts.len() - 1] } else { pts };
+    let idx = douglas_peucker_indices(body, 1.0 * px);
+    let Some(w) = idx.windows(2).max_by(|a, b| dist(body[a[0]], body[a[1]]).total_cmp(&dist(body[b[0]], body[b[1]]))) else { return here };
+    if w[1] <= w[0] + 2 || dist(body[w[0]], body[w[1]]) <= 20.0 * px {
+        return here;
+    }
+    let mid = (w[0] + w[1]) / 2;
+    let rotated: Vec<Point> = body[mid..].iter().chain(body[..mid].iter()).copied().collect();
+    let there = fit_from(&rotated, true, px, min_fillet);
+    let count = |v: &[Entity]| (v.iter().filter(|e| matches!(e.shape, Shape::Arc { .. })).count(), v.iter().filter(|e| matches!(e.shape, Shape::Line { .. })).count());
+    let ((arcs_here, lines_here), (arcs_there, lines_there)) = (count(&here), count(&there));
+    if arcs_there > arcs_here && lines_there <= lines_here { there } else { here }
+}
+
+/// One chain as shapes, traced from its first point: see `fit`.
+fn fit_from(pts: &[Point], closed: bool, px: f64, min_fillet: f64) -> Vec<Entity> {
     let entity = |shape| Entity { shape, layer: "0".into(), style: Style::Solid };
     let simple = douglas_peucker(pts, 1.0 * px);
     let curved = simple.len() > 3;
@@ -2006,7 +2042,8 @@ fn find_fillets(pts: &[Point], idx: &[usize], v: &[Point], px: f64, min_r: f64) 
         // The stretch: segments k..=m, each short against the edges either side.
         let mut m = k;
         let mut best: Option<Fillet> = None;
-        while m + 1 < segs && m < k + 4 {
+        // (Up to a dozen pieces: a big round, kept within a pixel, is traced as that many.)
+        while m + 1 < segs && m < k + 12 {
             let stretch = dist(v[k], v[m + 1]);
             // Each edge at least as long as the stretch, enough pixels to fit its line.
             if len(k - 1) >= stretch.max(6.0 * px) && len(m + 1) >= stretch.max(6.0 * px) && stretch > 2.0 * px {
@@ -2543,6 +2580,37 @@ fn drop_spurs(entities: &mut Vec<Entity>, max: f64, tol: f64) {
     });
 }
 
+/// A radius's arrowhead, traced as a short stroke of the part where it meets its round (the ink
+/// thick there): a line of the part running out along the leader from just by the round's tip,
+/// no longer than an arrowhead (`arrow`), one end within `tol` of the tip. It is the leader's,
+/// not the part's. (The outline's own short pieces at the tip run along the round, not out.)
+fn arrowheads_off_rounds(entities: &mut [Entity], arrow: f64, tol: f64) {
+    let tips: Vec<(Point, Point)> = entities
+        .iter()
+        .filter_map(|e| match e.shape {
+            Shape::Dimension { kind: crate::dxf::DimensionKind::Radius, from: Some(c), to: Some(t), .. } if dist(c, t) > 1e-9 => Some((c, t)),
+            _ => None,
+        })
+        .collect();
+    for e in entities.iter_mut().filter(|e| e.layer == "0") {
+        let Shape::Line { a, b } = e.shape else { continue };
+        let l = dist(a, b);
+        if l > arrow || l < 1e-9 {
+            continue;
+        }
+        let along = tips.iter().any(|&(c, t)| {
+            let r = dist(c, t);
+            let u = [(t[0] - c[0]) / r, (t[1] - c[1]) / r];
+            let (near, far) = if dist(a, t) < dist(b, t) { (a, b) } else { (b, a) };
+            let w = [(far[0] - near[0]) / l, (far[1] - near[1]) / l];
+            dist(near, t) < tol && (w[0] * u[0] + w[1] * u[1]).abs() > 15f64.to_radians().cos()
+        });
+        if along {
+            e.layer = THIN_ANNOTATION.into();
+        }
+    }
+}
+
 /// An angle's lines, where an extension line carries a part's edge on past the part, become
 /// that edge: the sketch holds the edge, not the extension line beyond it. An edge counts when it
 /// lies along the line, within `tol` of it and 3 degrees of its direction.
@@ -2955,6 +3023,74 @@ fn dimensions_from_numbers(entities: &[Entity], words: &[(String, Point, f64, f6
                 _ => None,
             })
             .collect();
+        // Virtual sharps: an edge ending where a round starts, carried on past that end (up to
+        // twice the round's radius) to the first edge it meets (or that edge carried on past a
+        // round's end of its own); where the corner would be without the round, a dimension can
+        // be drawn to.
+        let sharps: Vec<Point> = {
+            // (Each round's ends, with its radius and which round it is.)
+            let rounds: Vec<(Point, f64, usize)> = entities
+                .iter()
+                .enumerate()
+                .filter(|(_, e)| e.layer == "0")
+                .flat_map(|(i, e)| match e.shape {
+                    Shape::Arc { centre, radius, start, end } => [start, end].map(|t| ([centre[0] + radius * t.to_radians().cos(), centre[1] + radius * t.to_radians().sin()], radius, i)).to_vec(),
+                    _ => vec![],
+                })
+                .collect();
+            let edges: Vec<(Point, Point)> = entities
+                .iter()
+                .filter(|e| e.layer == "0")
+                .filter_map(|e| match e.shape {
+                    Shape::Line { a, b } => Some((a, b)),
+                    _ => None,
+                })
+                .collect();
+            let mut out = Vec::new();
+            for &(a, b) in &edges {
+                for (from, at) in [(a, b), (b, a)] {
+                    let Some(&(_, r, round)) = rounds.iter().find(|(p, _, _)| dist(*p, at) < 2.0 * tol) else { continue };
+                    let l = dist(from, at);
+                    if l < 1e-9 {
+                        continue;
+                    }
+                    let u = [(at[0] - from[0]) / l, (at[1] - from[1]) / l];
+                    // (One on another edge as drawn before one on an edge carried on too.)
+                    let (mut first, mut first_past): (Option<(f64, Point)>, Option<(f64, Point)>) = (None, None);
+                    for &(p, q) in &edges {
+                        let d = [q[0] - p[0], q[1] - p[1]];
+                        let cross = u[0] * d[1] - u[1] * d[0];
+                        let m = (d[0] * d[0] + d[1] * d[1]).sqrt();
+                        if cross.abs() < 10f64.to_radians().sin() * m {
+                            continue;
+                        }
+                        // at + s·u = p + t·d
+                        let w = [p[0] - at[0], p[1] - at[1]];
+                        let s_ = (w[0] * d[1] - w[1] * d[0]) / cross;
+                        let t = (w[0] * u[1] - w[1] * u[0]) / cross;
+                        // On the other edge, or on it carried on past an end of its where the same
+                        // round starts (the sharp under a blend between two edges both stopping at
+                        // it).
+                        let beyond = |end: Point, past: f64| past * m < 2.0 * r && rounds.iter().any(|(p, _, k)| *k == round && dist(*p, end) < 2.0 * tol);
+                        if !(s_ > 2.0 * tol && s_ < 2.0 * r) {
+                            continue;
+                        }
+                        let x = [at[0] + s_ * u[0], at[1] + s_ * u[1]];
+                        if (-1e-6..=1.0 + 1e-6).contains(&t) {
+                            if first.is_none_or(|f| s_ < f.0) {
+                                first = Some((s_, x));
+                            }
+                        } else if ((t > 1.0 && beyond(q, t - 1.0)) || (t < 0.0 && beyond(p, -t))) && first_past.is_none_or(|f| s_ < f.0) {
+                            first_past = Some((s_, x));
+                        }
+                    }
+                    if let Some((_, x)) = first.or(first_past) {
+                        out.push(x);
+                    }
+                }
+            }
+            out
+        };
         // Each end back to the part along its extension line (square to the dimension line, the
         // end on it), to the point of the part level with it nearest the extension line's far
         // end; without an extension line, the end itself.
@@ -3016,6 +3152,19 @@ fn dimensions_from_numbers(entities: &[Entity], words: &[(String, Point, f64, f6
                 // Else, for an extension line drawn as a centre line (a hole's, in a section that
                 // shows only its walls), the centre of a hole level with it in another view.
                 .or_else(|| ext.and(holes.iter().filter(|c| (c[0] * dir[0] + c[1] * dir[1] - level).abs() < 2.0 * tol).min_by(|m, n| dist(**m, end).total_cmp(&dist(**n, end))).copied()))
+                // Else a virtual sharp level with it, near the extension line or on past its far end
+                // (drawn from above the blend over the sharp) within the dimension's length (a
+                // scan's traced edges, carried on, meet within a millimetre and a half of where it
+                // was drawn).
+                .or_else(|| {
+                    ext.and(
+                        sharps
+                            .iter()
+                            .filter(|m| (m[0] * dir[0] + m[1] * dir[1] - level).abs() < (2.0 * tol).max(1.5 / pdf::MM_PER_PT) && (from_ext(**m) < reach || dist(**m, far) < span))
+                            .min_by(|m, n| from_ext(**m).total_cmp(&from_ext(**n)))
+                            .copied(),
+                    )
+                })
         };
         // Measuring to nothing on the part, it would not be placed: its number is left for the
         // arrowheads to pair.
@@ -5761,6 +5910,39 @@ mod tests {
         leader_tips(&mut es, 3.0, 0.2);
         assert_eq!(es[0].layer, THIN);
         assert_eq!(es[2].layer, "0");
+    }
+
+    #[test]
+    fn a_loop_traced_from_the_middle_of_a_big_round_still_has_it() {
+        // A 100 x 120 outline (in pixels) with an R30 corner at its top right, traced point by
+        // point starting half way round the corner: the round, cut in two where the trace starts
+        // and ends, is still one arc, from the trace started on the top edge instead.
+        let mut pts: Vec<Point> = Vec::new();
+        let (c, r) = ([70.0, 90.0], 30.0);
+        for k in 0..=24 {
+            let t = (45.0 - 45.0 * k as f64 / 24.0).to_radians();
+            pts.push([c[0] + r * t.cos(), c[1] + r * t.sin()]);
+        }
+        for y in (0..90).rev() {
+            pts.push([100.0, y as f64]);
+        }
+        for x in (0..100).rev() {
+            pts.push([x as f64, 0.0]);
+        }
+        for y in 1..=120 {
+            pts.push([0.0, y as f64]);
+        }
+        for x in 1..=70 {
+            pts.push([x as f64, 120.0]);
+        }
+        for k in 1..24 {
+            let t = (90.0 - 45.0 * k as f64 / 24.0).to_radians();
+            pts.push([c[0] + r * t.cos(), c[1] + r * t.sin()]);
+        }
+        let shapes = fit(&pts, true, 1.0, 5.0);
+        let arcs: Vec<(Point, f64)> = shapes.iter().filter_map(|e| match e.shape { Shape::Arc { centre, radius, .. } => Some((centre, radius)), _ => None }).collect();
+        assert_eq!(arcs.len(), 1, "{shapes:?}");
+        assert!(dist(arcs[0].0, c) < 1.0 && (arcs[0].1 - r).abs() < 1.0, "{arcs:?}");
     }
 
     #[test]
