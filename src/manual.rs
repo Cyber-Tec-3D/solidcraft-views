@@ -35,7 +35,7 @@ pub fn open(file: &str, stem: &str, bytes: &[u8], scale: Option<f64>, dpi: Optio
             crate::report::scan_items(&mut reply, file, &info);
             items = reply["items"].as_array().cloned().unwrap_or_default();
             items.retain(|i| !matches!(i["code"].as_str(), Some("scan-sizes" | "scan-fills")));
-            Place { paper, scale: info.scale, tilt: info.tilt }
+            Place { paper, scale: info.scale, tilt: info.tilt, assumed: matches!(info.scale_source, crate::pdf::ScaleSource::Assumed) }
         }
         Err(e) => {
             // Not readable as a drawing (no lines found): its size from what is known.
@@ -44,7 +44,7 @@ pub fn open(file: &str, stem: &str, bytes: &[u8], scale: Option<f64>, dpi: Optio
             items.push(json!({"severity": "degraded", "title": "Size assumed", "subject": file,
                 "message": format!("Its lines could not be read ({e}), so it is taken at {} dpi and {}. Calibrate the canvas on a length you know.",
                     crate::report::round(d), ratio(scale.unwrap_or(1.0))), "code": "manual-size-assumed"}));
-            Place { paper: [w as f64 / d * 25.4, h as f64 / d * 25.4], scale: scale.unwrap_or(1.0), tilt: 0.0 }
+            Place { paper: [w as f64 / d * 25.4, h as f64 / d * 25.4], scale: scale.unwrap_or(1.0), tilt: 0.0, assumed: scale.is_none() }
         }
     };
     let width = place.paper[0] * place.scale;
@@ -74,8 +74,9 @@ pub fn open(file: &str, stem: &str, bytes: &[u8], scale: Option<f64>, dpi: Optio
     });
     let size = |v: f64| crate::report::round((v * 10.0).round() / 10.0);
     let summary = format!(
-        "Opened the drawing as an image to sketch over, at {}: {} x {} mm at the part's size, on the XY plane. Sketch on it, or trace it with Canvas to Sketch.",
+        "Opened the drawing as an image to sketch over, at {}{}: {} x {} mm at the part's size, on the XY plane. Sketch on it, or trace it with Canvas to Sketch.",
         ratio(place.scale),
+        if place.assumed { " (assumed: nothing on it gives its scale, so calibrate it on a length you know)" } else { "" },
         size(width),
         size(height)
     );
@@ -92,6 +93,8 @@ struct Place {
     scale: f64,
     /// How far the scan is turned, in degrees.
     tilt: f64,
+    /// Whether the scale is a guess: none given, and nothing on the drawing says it.
+    assumed: bool,
 }
 
 fn ratio(scale: f64) -> String {
@@ -146,6 +149,20 @@ mod tests {
         assert_eq!(design["features"].as_array().unwrap().len(), 0);
         assert!(reply["summary"].as_str().unwrap().starts_with("Opened the drawing as an image to sketch over, at 1:2"));
         assert!(open("x.dxf", "x", b"0\nSECTION\n", None, None).is_err());
+    }
+
+    #[test]
+    fn a_scale_nothing_gives_is_said_to_be_assumed() {
+        // The plate at an angle says nothing of its scale: 1:1 is a guess, and the summary says
+        // so. Given one, it is not.
+        let path = format!("{}/tests/drawings/scan/plate-at-angle.jpg", env!("CARGO_MANIFEST_DIR"));
+        let bytes = std::fs::read(path).unwrap();
+        let (_, reply) = open("plate-at-angle.jpg", "plate-at-angle", &bytes, None, None).unwrap();
+        let summary = reply["summary"].as_str().unwrap();
+        assert!(summary.starts_with("Opened the drawing as an image to sketch over, at 1:1 (assumed:"), "{summary}");
+        assert!(reply["items"].as_array().unwrap().iter().any(|i| i["title"] == "Scale assumed" && i["severity"] == "degraded"));
+        let (_, reply) = open("plate-at-angle.jpg", "plate-at-angle", &bytes, Some(1.0), None).unwrap();
+        assert!(!reply["summary"].as_str().unwrap().contains("assumed"));
     }
 
     #[test]

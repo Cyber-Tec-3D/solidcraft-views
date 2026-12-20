@@ -97,7 +97,7 @@ centred on the origin, half see-through, and nothing is traced. It is sized to t
 size from the scan's resolution (from the file, the page it fills, or **Scan resolution**) and
 its scale (**Drawing scale**, or worked out from the numbers printed on it), and turned straight
 if it was scanned turned, so a length drawn over it is the part's length. The report says what
-the size came from; check it on a length you know with Calibrate Canvas, then sketch over the
+the size came from, and when nothing gives the scale the summary itself says 1:1 is assumed; check it on a length you know with Calibrate Canvas, then sketch over the
 views (or trace one with Canvas to Sketch). DXF and PDF drawings are read as they are and are
 not opened this way.
 
