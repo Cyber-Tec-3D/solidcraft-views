@@ -49,6 +49,9 @@ CHANGES = [
      48000 - 270 - math.pi * 5.5 ** 2 * 4 - math.pi * 9 * 16 - math.pi * 9 * 17
      - math.pi * 3 / 3 * ((3 + 3 * math.tan(math.radians(60))) ** 2 + (3 + 3 * math.tan(math.radians(60))) * 3 + 9),
      [60, 40, 20]),
+    # The eared block dimensioned as the textbook's flanges: its 2-Ø12, number outside and
+    # arrows in at the walls (d8), drives both holes through the ears.
+    ("scan-eared-dims", "d8", "10", 100 * 40 * 20 + 2 * 20 * 12 * 25 - 2 * math.pi * 5 ** 2 * 12, [100, 40, 45]),
     # The mounting bracket scanned on a busy sheet: its upright (d1) made thicker. The base's 6,
     # set by no number on this scan, stays 6 (held as drawn), and the upright's Ø10 hole goes
     # through the thicker upright.

@@ -153,15 +153,15 @@ mod tests {
 
     #[test]
     fn a_scale_nothing_gives_is_said_to_be_assumed() {
-        // The plate at an angle says nothing of its scale: 1:1 is a guess, and the summary says
-        // so. Given one, it is not.
-        let path = format!("{}/tests/drawings/scan/plate-at-angle.jpg", env!("CARGO_MANIFEST_DIR"));
+        // The plate with no resolution in its file says nothing of its scale: 1:1 is a guess,
+        // and the summary says so. Given one, it is not.
+        let path = format!("{}/tests/drawings/scan/plate-no-dpi.png", env!("CARGO_MANIFEST_DIR"));
         let bytes = std::fs::read(path).unwrap();
-        let (_, reply) = open("plate-at-angle.jpg", "plate-at-angle", &bytes, None, None).unwrap();
+        let (_, reply) = open("plate-no-dpi.png", "plate-no-dpi", &bytes, None, None).unwrap();
         let summary = reply["summary"].as_str().unwrap();
         assert!(summary.starts_with("Opened the drawing as an image to sketch over, at 1:1 (assumed:"), "{summary}");
         assert!(reply["items"].as_array().unwrap().iter().any(|i| i["title"] == "Scale assumed" && i["severity"] == "degraded"));
-        let (_, reply) = open("plate-at-angle.jpg", "plate-at-angle", &bytes, Some(1.0), None).unwrap();
+        let (_, reply) = open("plate-no-dpi.png", "plate-no-dpi", &bytes, Some(1.0), None).unwrap();
         assert!(!reply["summary"].as_str().unwrap().contains("assumed"));
     }
 

@@ -348,7 +348,14 @@ Scanned or flat-photographed drawings, as PNG or JPEG, open too. No AI: classic 
   countersink's angle drives its cone. A hidden line whose end dashes stop short of the edges it
   runs between (by up to 1.5 mm) is run on to them. A leader traced in two pieces in line (a gap
   in its ink, or a line crossing it) is read as one, and a stroke under a millimetre hanging off a
-  straight edge to a free end (a note's lettering touching the edge) is dropped. An edge at least 8 mm long that leans one
+  straight edge to a free end (a note's lettering touching the edge) is dropped. A dimension
+  line traced with a piece missing (up to a height and a quarter of its number) is read whole,
+  and one stopping just short of its extension line (within two heights) runs on to it. A size
+  with its number outside it, the arrows pointing in at its extension lines from outside (a
+  hole's "2-Ø10" beside it), is read between the two extension lines on that side whose spacing
+  is the number at the scale the drawing's other dimensions give. An extension line drawn as a
+  hole's centre line in a section, where the hole shows only its walls, measures to that hole's
+  centre in another view. An edge at least 8 mm long that leans one
   rounding step off square is made square where another view, or a dimension ending on it, has
   its face, when only one of its two ends has one: built from both views, the part would keep a
   sliver face between the two. Check the sizes against the drawing.

@@ -400,7 +400,7 @@ def textbook_pdf(path):
     c.save()
 
 
-def eared_pdf(path):
+def eared_pdf(path, textbook_dims=False):
     """A4 portrait sheet in the same textbook style, at 1:2, third-angle: a block 100 x 40 x 20
     with two ears standing at the back of its ends (20 wide, 12 deep, to 45 high), each with a
     12 mm hole through it front to back, 35 up. The top view is drawn as a section through the
@@ -409,7 +409,13 @@ def eared_pdf(path):
     textbook bracket the issue came from draws its flanges' holes. The front view shows the
     holes as circles; the right view leaves their hidden lines out (only their centre line),
     so the section alone says how deep they go. Title block with the projection symbol.
-    Outlines 0.8 mm, everything else 0.55 mm. Volume: see eared_volume."""
+    Outlines 0.8 mm, everything else 0.55 mm. Volume: see eared_volume.
+
+    With `textbook_dims`, dimensioned as the textbook bracket's flanges are: the holes' 80
+    between their centre lines in the section (whose holes have no centre there, only walls),
+    not on the front view, and their 2-Ø12 with the number outside, the arrows pointing in at
+    the walls from outside and the line running on to the number past the next wall's
+    extension."""
     c = canvas.Canvas(str(path), pagesize=A4)
     c.setLineCap(0)
     c.setLineJoin(0)
@@ -497,7 +503,8 @@ def eared_pdf(path):
         L(F(x - 8, 35), F(x + 8, 35), THIN, CENTRE)
         L(F(x, 27), F(x, 43), THIN, CENTRE)
     hdim(F(-50, 0)[0], F(50, 0)[0], F(0, 0)[1], F(0, 0)[1] - 12, "100")
-    hdim(F(-40, 0)[0], F(40, 0)[0], F(0, 45)[1], F(0, 45)[1] + 10, "80")
+    if not textbook_dims:
+        hdim(F(-40, 0)[0], F(40, 0)[0], F(0, 45)[1], F(0, 45)[1] + 10, "80")
     vdim(F(0, 0)[1], F(0, 20)[1], F(-50, 0)[0], F(-50, 0)[0] - 8, "20")
     vdim(F(0, 0)[1], F(0, 45)[1], F(-50, 0)[0], F(-50, 0)[0] - 16, "45")
     vdim(F(0, 0)[1], F(0, 35)[1], F(50, 0)[0], F(50, 0)[0] + 8, "35")
@@ -530,7 +537,21 @@ def eared_pdf(path):
         L(T(x, 4), T(x, 24), THIN, CENTRE)
     vdim(T(0, -20)[1], T(0, 20)[1], T(50, 0)[0], T(50, 0)[0] + 8, "40")
     vdim(T(0, 8)[1], T(0, 20)[1], T(-50, 0)[0], T(-50, 0)[0] - 8, "12")
-    hdim(T(-46, 0)[0], T(-34, 0)[0], T(0, 20)[1], T(0, 20)[1] + 8, "2-Ø12")
+    if not textbook_dims:
+        hdim(T(-46, 0)[0], T(-34, 0)[0], T(0, 20)[1], T(0, 20)[1] + 8, "2-Ø12")
+    else:
+        # The 80 between the centre lines, carried up as extension lines.
+        hdim(T(-40, 0)[0], T(40, 0)[0], T(0, 24)[1], T(0, 20)[1] + 18, "80")
+        # 2-Ø12 outside: extension lines up from the right hole's walls, arrows in from outside,
+        # the line running on right past the ear's edge to the number.
+        y_line = T(0, 20)[1] + 8
+        x0, x1 = T(34, 0)[0], T(46, 0)[0]
+        for x in (x0, x1):
+            L((x, T(0, 20)[1] + 1.5), (x, y_line + 2), THIN)
+        L((x0 - 6, y_line), (x1 + 16, y_line), THIN)
+        arrow((x0, y_line), (x0 - 4, y_line))
+        arrow((x1, y_line), (x1 + 4, y_line))
+        text((x1 + 11, y_line + 1.2), "2-Ø12")
 
     # Right view (y, z), to the right of the front view.
     rx, ry = 165, fy
@@ -589,6 +610,8 @@ def main():
         render(Path(tmp) / "textbook-bracket.pdf", 89).save(OUT / "textbook-bracket.jpg", quality=75)
         eared_pdf(Path(tmp) / "eared-block.pdf")
         render(Path(tmp) / "eared-block.pdf", 89).save(OUT / "eared-block.jpg", quality=75)
+        eared_pdf(Path(tmp) / "eared-dims.pdf", textbook_dims=True)
+        render(Path(tmp) / "eared-dims.pdf", 150).save(OUT / "eared-dims.jpg", quality=80, dpi=(150, 150))
     roughen(render(PDFS / "field-sketch.pdf", 150), 0.8, seed=3).save(OUT / "field-sketch.jpg", quality=80, dpi=(150, 150))
     for f in sorted(OUT.iterdir()):
         print(f"wrote tests/drawings/scan/{f.name} ({f.stat().st_size // 1024} KB)")
