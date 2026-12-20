@@ -550,6 +550,9 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
         features.push(feature);
     };
     let mut linked = 0;
+    // (A drawing traced from pixels or a page's curves, whose rounds are where the ink was, not
+    // where their tangencies put them: their levels are held too.)
+    let traced = drawing.precision > 0.0;
     for (k, step) in steps.into_iter().enumerate() {
         let sketch_id = next_id;
         next_id += 1;
@@ -557,7 +560,8 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
             "id": sketch_id,
             "name": step.cut_only.clone().map(|n| format!("{n} sketch")).unwrap_or_else(|| format!("{} view", capitalised(step.role.name()))),
             "plane": {"name": step.plane, "type": "origin"},
-            "sketch": step.sketch.finish(&mut params),
+            // (The Front plane's sketch y is -Z: down the part.)
+            "sketch": step.sketch.finish(&mut params, [true, step.role != Role::Front], traced),
             "suppressed": false,
             "type": "sketch",
         }));
@@ -1455,13 +1459,14 @@ impl Sketch {
     /// drawn distance from the nearest level that is fixed, by a constraint with no parameter.
     /// A level with a point on an arc, a circle, a slanted line or any other constraint is left
     /// to them.
-    fn hold_levels(&mut self) {
+    fn hold_levels(&mut self, upward: [bool; 2], traced: bool) {
         let n = self.points.len();
         let curve_points = |c: &Value| -> Vec<usize> { ["a", "b", "c", "m"].iter().filter_map(|k| c[*k].as_u64().map(|v| v as usize)).collect() };
         let mut busy = vec![false; n];
         let mut level_lines: Vec<(usize, usize, usize)> = Vec::new(); // (axis held equal, a, b)
         // Points of the part's own curves, not construction: only their levels are held.
         let mut real = vec![false; n];
+        let mut round = vec![false; n];
         let held: HashMap<usize, usize> = self
             .constraints
             .iter()
@@ -1482,6 +1487,10 @@ impl Sketch {
                 (Some("line"), Some(&ax)) => level_lines.push((ax, c["a"].as_u64().unwrap() as usize, c["b"].as_u64().unwrap() as usize)),
                 _ => curve_points(c).into_iter().for_each(|p| busy[p] = true),
             }
+            // (A round's points: its centre and ends, which its radius and tangency place.)
+            if c["construction"] != true && c["type"] != "line" {
+                curve_points(c).into_iter().for_each(|p| round[p] = true);
+            }
         }
         let all: Vec<&Value> = self.constraints.iter().chain(self.dimensions.iter().map(|d| &d.0)).collect();
         let mut ties: Vec<(Option<usize>, usize, usize)> = Vec::new(); // (axis or both, p, q)
@@ -1499,6 +1508,12 @@ impl Sketch {
                     ties.push((Some(held[&c]), p, self.curves[c]["a"].as_u64().unwrap() as usize));
                 }
                 _ => {
+                    // (A point held on a round goes with the round: a web's edge ending on a boss.)
+                    if let (Some("point_on_curve"), Some(p), Some(c)) = (k["type"].as_str(), p, k["c"].as_u64()) {
+                        if self.curves.get(c as usize).is_some_and(|c| c["type"] != "line" && c["construction"] != true) {
+                            round[p] = true;
+                        }
+                    }
                     for key in ["p", "q"] {
                         if let Some(v) = k[key].as_u64() {
                             busy[v as usize] = true;
@@ -1548,13 +1563,37 @@ impl Sketch {
                 e.0.push(i);
                 e.1 |= fixed[i];
                 // (Construction follows the part; it does not hold it.)
-                e.2 |= busy[i] && real[i];
+                e.2 |= round[i];
                 e.3 |= real[i];
             }
-            let mut anchored: Vec<usize> = levels.values().filter(|l| l.1).flat_map(|l| l.0.iter().copied()).collect();
-            let mut loose: Vec<Vec<usize>> = levels.into_values().filter(|l| !l.1 && !l.2 && l.3 && l.0.len() > 1).map(|l| l.0).collect();
+            // Held from a point that is fixed itself (not one a dimension ties to it, which moves
+            // when the dimension changes): a loose level stays where it is drawn on the part.
+            let anchored: Vec<usize> = (0..n).filter(|&i| fixed[i]).collect();
+            // Each loose level, by the point of the part's own nearest the part's lowest corner
+            // along this axis: the one held, the same in every view, so a dimension linked across
+            // views moves the same edge in each.
+            let lowest = |lv: &Vec<usize>| -> usize {
+                *lv.iter().filter(|&&p| real[p]).min_by(|&&a, &&b| {
+                    let (va, vb) = (self.pos[a][ax], self.pos[b][ax]);
+                    if upward[ax] { va.total_cmp(&vb) } else { vb.total_cmp(&va) }
+                }).unwrap_or(&lv[0])
+            };
+            // (Not one at the same place as a level that is held, fixed or tied by a dimension: a
+            // plate's top either side of a boss is held in line with the other side, and moves
+            // with it.)
+            let tied: Vec<f64> = levels.values().filter(|l| l.1).flat_map(|l| l.0.iter().map(|&p| self.pos[p][ax])).collect();
+            let mut loose: Vec<Vec<usize>> = levels
+                .into_values()
+                .filter(|l| !l.1 && (!l.2 || traced) && l.3 && l.0.len() > 1)
+                .filter(|l| !l.0.iter().any(|&p| tied.iter().any(|&v| (v - self.pos[p][ax]).abs() < 1e-6)))
+                .map(|l| l.0)
+                .collect();
             loose.sort();
-            // Nearest first, so a level held makes the next one's nearest fixed level its own.
+            for lv in loose.iter_mut() {
+                let p = lowest(lv);
+                lv.retain(|&q| q != p);
+                lv.insert(0, p);
+            }
             while !loose.is_empty() && !anchored.is_empty() {
                 let gap = |lv: &Vec<usize>| -> (f64, usize, usize) {
                     let p = lv[0];
@@ -1569,13 +1608,12 @@ impl Sketch {
                     let k = self.next("k");
                     self.constraints.push(json!({"id": format!("k{k}"), "p": p, "q": q, "type": if ax == 0 { "distance_x" } else { "distance_y" }, "value": d}));
                 }
-                anchored.extend(lv);
             }
         }
     }
 
-    fn finish(mut self, params: &mut Vec<Value>) -> Value {
-        self.hold_levels();
+    fn finish(mut self, params: &mut Vec<Value>, upward: [bool; 2], traced: bool) -> Value {
+        self.hold_levels(upward, traced);
         for (mut constraint, name, value, expr, unit) in std::mem::take(&mut self.dimensions) {
             let n = self.next("k");
             constraint["id"] = json!(format!("k{n}"));
@@ -1638,13 +1676,52 @@ mod tests {
             s.dimension(DimensionKind::Linear, a, b, if a[0] == b[0] { 90.0 } else { 0.0 }, v, name, 0.0).unwrap();
         }
         let before = s.constraints.len();
-        s.hold_levels();
+        s.hold_levels([true, false], false);
         let added: Vec<&Value> = s.constraints[before..].iter().collect();
         assert_eq!(added.len(), 1, "{added:?}");
         assert_eq!((added[0]["type"].as_str(), added[0]["value"].as_f64()), (Some("distance_y"), Some(6.0)));
         assert!(added[0]["param"].is_null());
         let ys: Vec<f64> = [added[0]["p"].as_u64().unwrap(), added[0]["q"].as_u64().unwrap()].iter().map(|&i| s.pos[i as usize][1]).collect();
         assert_eq!(ys, vec![-6.0, 0.0]);
+    }
+
+    #[test]
+    fn a_loose_level_is_held_where_it_is_on_the_part_the_same_in_every_view() {
+        // A front view (sketch y is -Z), from its top left corner: a step 75 up and a top 45
+        // above it, tied to each other by the 45 but to nothing fixed. Held at the point nearest
+        // the part's bottom (the step, 75 up), from the fixed origin, not from a level a
+        // dimension moves: changing the 45 moves the top, here as in any other view held so.
+        let mut s = Sketch::new();
+        let outline = [[0.0, 0.0], [150.0, 0.0], [150.0, -75.0], [100.0, -75.0], [100.0, -120.0], [50.0, -120.0], [50.0, -75.0], [0.0, -75.0]];
+        for i in 0..outline.len() {
+            s.line(outline[i], outline[(i + 1) % outline.len()], false);
+        }
+        s.dimension(DimensionKind::Linear, [100.0, -120.0], [100.0, -75.0], 90.0, 45.0, "d1", 0.0).unwrap();
+        s.dimension(DimensionKind::Linear, [0.0, 0.0], [150.0, 0.0], 0.0, 150.0, "d2", 0.0).unwrap();
+        let before = s.constraints.len();
+        s.hold_levels([true, false], false);
+        let held: Vec<(f64, f64, f64)> = s.constraints[before..]
+            .iter()
+            .filter(|k| k["type"] == "distance_y")
+            .map(|k| (s.pos[k["p"].as_u64().unwrap() as usize][1], s.pos[k["q"].as_u64().unwrap() as usize][1], k["value"].as_f64().unwrap()))
+            .collect();
+        // (Both sides of the step, each held at 75: the top's level is held through the 45.)
+        assert!(!held.is_empty() && held.iter().all(|h| *h == (-75.0, 0.0, 75.0)), "{held:?}");
+    }
+
+    #[test]
+    fn a_level_in_line_with_a_tied_one_is_left_to_it() {
+        // A plate 8 thick (dimensioned on its left), its bottom either side of a boss: the right
+        // piece is at the same place as the left, which the 8 ties, so it is not held on its own
+        // (it is held in line with it, and moves with it).
+        let mut s = Sketch::new();
+        for (a, b) in [([0.0, 0.0], [100.0, 0.0]), ([100.0, 0.0], [100.0, -8.0]), ([100.0, -8.0], [65.0, -8.0]), ([65.0, -8.0], [65.0, -28.0]), ([65.0, -28.0], [35.0, -28.0]), ([35.0, -28.0], [35.0, -8.0]), ([35.0, -8.0], [0.0, -8.0]), ([0.0, -8.0], [0.0, 0.0])] {
+            s.line(a, b, false);
+        }
+        s.dimension(DimensionKind::Linear, [0.0, -8.0], [0.0, 0.0], 90.0, 8.0, "d1", 0.0).unwrap();
+        let before = s.constraints.len();
+        s.hold_levels([true, false], false);
+        assert!(!s.constraints[before..].iter().any(|k| k["type"] == "distance_y" && s.pos[k["p"].as_u64().unwrap() as usize][1] == -8.0 && s.pos[k["q"].as_u64().unwrap() as usize][0] > 50.0), "{:?}", &s.constraints[before..]);
     }
 
     #[test]
