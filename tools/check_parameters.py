@@ -54,9 +54,10 @@ CHANGES = [
     # through the thicker upright.
     ("scan-busy-sheet", "d1", "8", 28762.832 + 2 * 44 * 40 - math.pi * 25 * 2, [80, 40, 50]),
     ("scan-busy-sheet", "d1", "10", 28762.832 + 4 * 44 * 40 - math.pi * 25 * 4, [80, 40, 50]),
-    # Its scan at 200 dpi: the 90 degrees read off the scan and set on the cone's lines (d4)
-    # drives it the same.
-    ("scan-countersunk-block", "d4", "120",
+    # Its scan at 200 dpi: the 90 degrees read off the scan and set on the cone's lines (d5)
+    # drives it the same, and the counterbore's Ø11 (d4), read off its leader, widens it.
+    ("scan-countersunk-block", "d4", "13", 46218.894 - math.pi * (6.5 ** 2 - 5.5 ** 2) * 4, [60, 40, 20]),
+    ("scan-countersunk-block", "d5", "120",
      48000 - 270 - math.pi * 5.5 ** 2 * 4 - math.pi * 9 * 16 - math.pi * 9 * 17
      - math.pi * 3 / 3 * ((3 + 3 * math.tan(math.radians(60))) ** 2 + (3 + 3 * math.tan(math.radians(60))) * 3 + 9),
      [60, 40, 20]),
@@ -140,10 +141,7 @@ def main():
         # the circle) trace as short straight pieces at 89 dpi.
         # scan-sectioned-busy: where its hatching runs into the section's corners, the outline
         # keeps a short bent piece or two (a few tenths of a millimetre out of line).
-        # scan-countersunk-block: its Ø11 leader, crossing the chamfer's edge near the top
-        # view's corner, is not matched to its number yet, so a half-millimetre piece of it stays
-        # on the edge (the part's volume is right).
-        known_failures = {"scan-link-web", "scan-sectioned-busy", "scan-countersunk-block"}
+        known_failures = {"scan-link-web", "scan-sectioned-busy"}
         for sc in sorted(p for p in Path(out).glob("scan-*.sc") if p.stem not in known_failures):
             doc = json.loads(zipfile.ZipFile(sc).read("document.json"))
             slanted = []
