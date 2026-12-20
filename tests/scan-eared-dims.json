@@ -1,0 +1,22 @@
+{
+  "entry": "drawing",
+  "description": "The eared block dimensioned as the textbook bracket's flanges are: the holes' 80 between their centre lines in the section, where the holes are only walls (the circles are in the front view), and 2-Ø12 with its number outside and the arrows pointing in at the walls. Both are matched.",
+  "file": "drawings/scan/eared-dims.jpg",
+  "params": {
+    "scale": "1:2"
+  },
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 89285.664
+      }
+    },
+    "tolerance": 0.001,
+    "reply": {
+      "loss_report": {
+        "summary": "Made the part from its front, top and right views, cut 2 holes and placed 8 dimensions (third-angle, from the projection symbol)."
+      }
+    }
+  }
+}

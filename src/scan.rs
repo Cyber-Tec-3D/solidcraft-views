@@ -2774,11 +2774,24 @@ fn dimensions_from_numbers(entities: &[Entity], words: &[(String, Point, f64, f6
         .collect();
     let mut out = Vec::new();
     let mut used = Vec::new();
+    // The page's length for one unit of the numbers (pt per mm, at the drawing's scale): from the
+    // dimensions matched on the first pass, for the second's (a size with its number outside it).
+    let mut per_unit: Vec<f64> = Vec::new();
+    let mut unit: Option<f64> = None;
+    for pass in 0..2 {
+    if pass == 1 {
+        per_unit.sort_by(f64::total_cmp);
+        unit = per_unit.get(per_unit.len() / 2).copied();
+        if unit.is_none() {
+            break;
+        }
+    }
     for (k, (text, centre, angle, height)) in words.iter().enumerate() {
         // (A diameter can be one too, across a cylinder's side view.)
-        if text.chars().any(|c| matches!(c, 'R' | '°' | 'M')) {
+        if text.chars().any(|c| matches!(c, 'R' | '°' | 'M')) || used.contains(&k) {
             continue;
         }
+        let value = crate::design::dimension_value(None, Some(text));
         let t = angle.to_radians();
         let along = [t.cos(), t.sin()];
         let half = text.chars().count() as f64 * 0.35 * height;
@@ -2820,7 +2833,10 @@ fn dimensions_from_numbers(entities: &[Entity], words: &[(String, Point, f64, f6
                     if let Some(last) = runs.last_mut() {
                         let gap = p0 - last.1;
                         let holds = last.1 <= half + tol && p0 >= -half - tol && gap <= 2.0 * half + 6.0 * height;
-                        if gap <= tol || holds {
+                        // (A dimension line traced with a short piece missing, up to a height and a
+                        // quarter of its number: where it runs along the part's edge, traced as
+                        // the edge's piece, too tilted to be taken.)
+                        if gap <= tol || holds || (dir == along && gap <= 1.25 * *height) {
                             last.1 = last.1.max(p1);
                             continue;
                         }
@@ -2828,6 +2844,13 @@ fn dimensions_from_numbers(entities: &[Entity], words: &[(String, Point, f64, f6
                     runs.push((p0, p1));
                 }
                 let Some(&(mut lo, mut hi)) = runs.iter().find(|r| r.0 <= 0.0 && r.1 >= 0.0) else { continue };
+                let (run_lo, run_hi) = (lo, hi);
+                // Where extension lines cross the run, each side of the number.
+                let (mut before, mut after): (Vec<f64>, Vec<f64>) = (Vec::new(), Vec::new());
+                // The first extension line just past each end of the run (within two heights of
+                // the number): a run whose last piece, by the arrowhead, was traced too tilted
+                // to be taken stops short of it.
+                let (mut beyond_lo, mut beyond_hi) = (f64::NEG_INFINITY, f64::INFINITY);
                 // A run can go on past an extension line into the next dimension of a chain:
                 // it ends at the first extension line (or centre line) across it each side.
                 for &(p, q) in &crossers {
@@ -2843,20 +2866,62 @@ fn dimensions_from_numbers(entities: &[Entity], words: &[(String, Point, f64, f6
                     if o0 > o + tol || o1 < o - tol {
                         continue;
                     }
+                    if at < -half && at > run_lo + tol {
+                        before.push(at);
+                    } else if at > half && at < run_hi - tol {
+                        after.push(at);
+                    } else if at > half && at >= run_hi - tol && at <= run_hi + 2.0 * height {
+                        beyond_hi = beyond_hi.min(at);
+                    } else if at < -half && at <= run_lo + tol && at >= run_lo - 2.0 * height {
+                        beyond_lo = beyond_lo.max(at);
+                    }
                     if at < -half && at > lo + tol {
                         lo = at;
                     } else if at > half && at < hi - tol {
                         hi = at;
                     }
                 }
-                if !(lo <= 0.0 && hi >= 0.0) {
+                if after.is_empty() && hi.is_finite() && beyond_hi.is_finite() {
+                    hi = beyond_hi;
+                }
+                if before.is_empty() && lo.is_finite() && beyond_lo.is_finite() {
+                    lo = beyond_lo;
+                }
+                // A small size with its number outside it, the arrows pointing in from outside
+                // (a hole's width, "2-Ø10" beside it): every extension line across the run is on
+                // one side of the number, and the size is between the two nearest it.
+                before.sort_by(|a, b| b.total_cmp(a));
+                after.sort_by(f64::total_cmp);
+                let mut outside = false;
+                // (The number at the run's end, the line running from it to the arrows.) Of the
+                // extension lines on that side, the two whose spacing is the number at the page's
+                // scale, within a tenth: a centre line or the next edge's extension line can cross
+                // too. Second pass only, when the scale is known from the rest.
+                let side = if after.is_empty() && run_hi <= half + *height { &before } else if before.is_empty() && run_lo >= -half - *height { &after } else { &before };
+                if let (1, true, Some(unit), Some(v)) = (pass, dir == along && side.len() >= 2 && (after.is_empty() || before.is_empty()), unit, value) {
+                    let want = v * unit;
+                    let mut pick: Option<(f64, f64, f64)> = None;
+                    for i in 0..side.len() {
+                        for j in i + 1..side.len() {
+                            let (x, y) = (side[i].min(side[j]), side[i].max(side[j]));
+                            let miss = ((y - x) - want).abs() / want;
+                            if miss < 0.1 && pick.is_none_or(|p| miss < p.2) {
+                                pick = Some((x, y, miss));
+                            }
+                        }
+                    }
+                    if let Some((x, y, _)) = pick {
+                        (lo, hi, outside) = (x, y, true);
+                    }
+                }
+                if !outside && !(lo <= 0.0 && hi >= 0.0) {
                     continue;
                 }
                 // Not a long line passing by (an outline's edge): a dimension line is no more
                 // than a little longer than what it measures, and the number is on its span.
                 let a = [centre[0] + dir[0] * lo - dir[1] * o, centre[1] + dir[1] * lo + dir[0] * o];
                 let b = [centre[0] + dir[0] * hi - dir[1] * o, centre[1] + dir[1] * hi + dir[0] * o];
-                if hi - lo < 2.0 * half {
+                if hi - lo < 2.0 * half && !outside {
                     continue;
                 }
                 // A number is printed along its dimension line, or level across an upright one
@@ -2880,6 +2945,14 @@ fn dimensions_from_numbers(entities: &[Entity], words: &[(String, Point, f64, f6
                 Shape::Line { a, b } => vec![a, b],
                 Shape::Circle { centre, .. } | Shape::Arc { centre, .. } => vec![centre],
                 _ => vec![],
+            })
+            .collect();
+        let holes: Vec<Point> = entities
+            .iter()
+            .filter(|e| e.layer == "0")
+            .filter_map(|e| match e.shape {
+                Shape::Circle { centre, .. } => Some(centre),
+                _ => None,
             })
             .collect();
         // Each end back to the part along its extension line (square to the dimension line, the
@@ -2940,6 +3013,9 @@ fn dimensions_from_numbers(entities: &[Entity], words: &[(String, Point, f64, f6
                 // extension line found only in pieces, as a centre line's dashes are).
                 .or_else(|| level_with.iter().filter(|m| dist(**m, end) < 1.5 * span).min_by(|m, n| dist(**m, end).total_cmp(&dist(**n, end))))
                 .copied()
+                // Else, for an extension line drawn as a centre line (a hole's, in a section that
+                // shows only its walls), the centre of a hole level with it in another view.
+                .or_else(|| ext.and(holes.iter().filter(|c| (c[0] * dir[0] + c[1] * dir[1] - level).abs() < 2.0 * tol).min_by(|m, n| dist(**m, end).total_cmp(&dist(**n, end))).copied()))
         };
         // Measuring to nothing on the part, it would not be placed: its number is left for the
         // arrowheads to pair.
@@ -2962,6 +3038,10 @@ fn dimensions_from_numbers(entities: &[Entity], words: &[(String, Point, f64, f6
             style: Style::Solid,
         });
         used.push(k);
+        if let Some(v) = value.filter(|v| *v > 0.0) {
+            per_unit.push(span / v);
+        }
+    }
     }
     (out, used)
 }
