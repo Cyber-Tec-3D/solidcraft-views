@@ -938,6 +938,77 @@ def open_slot_block():
     return doc
 
 
+def framed_sheet():
+    """A block 4 x 2.5 x 2.5 in, third-angle, four 0.25 in holes down through it from the top,
+    on an ANSI C sheet as Creo exports one: the sheet's edge drawn as four lines, and a frame
+    0.2 in inside it with the title block's lines, both on layer 0 with the part's visible
+    lines; the part's hidden and centre lines on a layer named for axes. An isometric view
+    beside it drawn as splines. The edge is the border; the frame, holding every view, is one
+    too. Volume: 4 x 2.5 x 2.5 less four 0.25 in holes 2.5 deep, in mm^3."""
+    doc, msp = setup(units=1, metric=0, layers=[("02___PRT_ALL_AXES", "CONTINUOUS", 7)])
+    axes = "02___PRT_ALL_AXES"
+    w, d, h = 4.0, 2.5, 2.5
+    holes = [(0.75, 0.6), (3.25, 0.6), (0.75, 1.9), (3.25, 1.9)]
+    # Front view (X across, Z up) at (3, 2); top view above it (third-angle), right view right.
+    fx, fz = 3.0, 2.0
+    box_lines(msp, fx, fz, fx + w, fz + h)
+    for x, _ in holes[:2]:
+        for u in (x - 0.125, x + 0.125):
+            line(msp, (fx + u, fz), (fx + u, fz + h), layer=axes, linetype="HIDDEN")
+        line(msp, (fx + x, fz - 0.15), (fx + x, fz + h + 0.15), layer=axes, linetype="CENTER")
+    tx, ty = fx, fz + h + 1.5
+    box_lines(msp, tx, ty, tx + w, ty + d)
+    for x, y in holes:
+        msp.add_circle((tx + x, ty + y), 0.125, dxfattribs={"layer": axes})
+    rx, rz = fx + w + 1.5, fz
+    box_lines(msp, rx, rz, rx + d, rz + h)
+    for _, y in holes[::2]:
+        for u in (y - 0.125, y + 0.125):
+            line(msp, (rx + u, rz), (rx + u, rz + h), layer=axes, linetype="HIDDEN")
+    # The isometric, as splines (each edge through five points).
+    c30, s30 = math.cos(math.radians(30)), math.sin(math.radians(30))
+    def iso(x, y, z):
+        return (15.0 + (x - y) * c30, 9.0 + (x + y) * s30 + z)
+    corners = [(x, y, z) for x in (0, w) for y in (0, d) for z in (0, h)]
+    for a in corners:
+        for b in corners:
+            if a < b and sum(1 for i in range(3) if a[i] != b[i]) == 1:
+                pts = [iso(*[a[i] + (b[i] - a[i]) * t / 4 for i in range(3)]) for t in range(5)]
+                msp.add_spline(pts, dxfattribs={"layer": axes})
+    for x, y in holes:
+        pts = [iso(x + 0.125 * math.cos(t), y + 0.125 * math.sin(t), h) for t in [k * math.pi / 8 for k in range(17)]]
+        msp.add_spline(pts, dxfattribs={"layer": axes})
+    # Dimensions.
+    dim(msp, (fx, fz - 0.6), (fx, fz), (fx + w, fz), layer="0")
+    dim(msp, (fx - 0.6, fz), (fx, fz), (fx, fz + h), angle=90, layer="0")
+    dim(msp, (rx, rz - 0.6), (rx, rz), (rx + d, rz), layer="0")
+    dim(msp, (tx, ty + d + 0.5), (tx, ty + d), (tx + holes[0][0], ty + holes[0][1]), layer="0")
+    # The sheet's edge, and the frame inside it with a title block.
+    box_lines(msp, 0, 0, 22, 17)
+    box_lines(msp, 0.2, 0.2, 21.8, 16.8)
+    line(msp, (15.0, 0.2), (15.0, 2.2)); line(msp, (15.0, 2.2), (21.8, 2.2)); line(msp, (15.0, 1.2), (21.8, 1.2))
+    msp.add_text("FRAMED BLOCK", height=0.25).set_placement((15.2, 1.6))
+    msp.add_text("THIRD ANGLE PROJECTION   UNITS: INCH", height=0.12).set_placement((15.2, 0.6))
+    return doc
+
+
+def long_outline_plate():
+    """A 6 mm plate exported with its outline as 12000 short lines (as a laser-cutting file or a
+    mesh export gives a curve): a 120 mm disc with a 20 mm hole in its middle, drawn in one view
+    with "6 MM PLATE" under it. The lines are read as the circle they follow, so the volume is a
+    true disc's: pi (60^2 - 10^2) 6."""
+    doc, msp = setup()
+    n, r = 12000, 60.0
+    pts = [(r * math.cos(2 * math.pi * k / n), r * math.sin(2 * math.pi * k / n)) for k in range(n)]
+    for k in range(n):
+        line(msp, pts[k], pts[(k + 1) % n])
+    msp.add_circle((0, 0), 10)
+    dim(msp, (-60, -75), (-60, 0), (60, 0))
+    diameter(msp, (0, 0), 10, angle=45)
+    msp.add_text("6 MM PLATE", height=4).set_placement((-20, -95))
+    return doc
+
+
 DRAWINGS = {
     "mounting-bracket": mounting_bracket,
     "flange-plate-inch": flange_plate_inch,
@@ -962,6 +1033,8 @@ DRAWINGS = {
     "angled-plate": angled_plate,
     "notched-boss": notched_boss,
     "open-slot-block": open_slot_block,
+    "framed-sheet": framed_sheet,
+    "long-outline-plate": long_outline_plate,
 }
 
 

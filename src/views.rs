@@ -157,10 +157,15 @@ pub fn find(drawing: &Drawing, setting: Option<Projection>) -> Layout {
         }
     }
 
-    // 2. The border, with whatever touches it.
+    // 2. The border, with whatever touches it; and again, for a sheet drawn with its edge and a
+    // frame inside it (the frame then holds every other group, as the edge did).
     let mut border = Vec::new();
-    if groups.len() > 1 {
-        if let Some(b) = groups.iter().position(|g| {
+    let mut border_outline: Option<Extent> = None;
+    for _ in 0..3 {
+        if groups.len() <= 1 {
+            break;
+        }
+        let Some(b) = groups.iter().position(|g| {
             // It holds every group that matters: a note or a stray mark outside it (a scale note
             // under the frame, a speck on a scan) does not stop a border being one; only
             // something reaching across it does.
@@ -174,11 +179,21 @@ pub fn find(drawing: &Drawing, setting: Option<Projection>) -> Layout {
                         || geom::width(h.all).max(geom::height(h.all)) < big * 0.03
                 })
             })
-        }) {
-            if is_border(drawing, &groups[b]) || frames_views(drawing, &groups, b, tol) {
-                border = groups.remove(b).entities;
-            }
+        }) else {
+            break;
+        };
+        // (Again only for a frame just inside the first border, each side at least four fifths
+        // of it, as an ISO frame's 20 mm binding margin leaves on A4: a part's outline inside a
+        // border is no border, however it is dimensioned.)
+        let inner = match (border_outline, groups[b].outline) {
+            (Some(p), Some(o)) => geom::width(o) >= 0.8 * geom::width(p) && geom::height(o) >= 0.8 * geom::height(p),
+            _ => true,
+        };
+        if !(inner && (is_border(drawing, &groups[b]) || frames_views(drawing, &groups, b, tol))) {
+            break;
         }
+        border_outline = groups[b].outline;
+        border.extend(groups.remove(b).entities);
     }
 
     // 3. Groups inside another group's outline join it. Largest first, so a parent is placed
