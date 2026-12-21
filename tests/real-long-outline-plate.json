@@ -1,0 +1,19 @@
+{
+  "entry": "drawing",
+  "description": "A 6 mm plate whose outline was exported as 12000 short lines, as a laser-cutting file or a mesh export gives a curve. The lines are read as the circle they follow, so the part is a true disc that rebuilds at once when a dimension changes, and the 120 across it becomes the circle's diameter. (Read as lines, holding each one's ends on the edges near it ran out of the plugin's fuel.)",
+  "file": "drawings/real/long-outline-plate.dxf",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 65973.446
+      }
+    },
+    "reply": {
+      "loss_report": {
+        "summary": "Made the part from its one view as a plate 6 mm thick (from the note on the drawing), cut 1 hole and placed 2 dimensions."
+      }
+    },
+    "tolerance": 1e-06
+  }
+}

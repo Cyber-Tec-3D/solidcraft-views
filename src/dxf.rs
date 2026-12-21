@@ -450,8 +450,299 @@ pub fn read(bytes: &[u8]) -> Result<Drawing, ReadError> {
         let mut reader = Reader { layers: &layers, blocks: &blocks, out: &mut entities, budget: 1_000_000 };
         reader.read(records, &place, 0, true);
     }
+    arcs_from_short_lines(&mut entities);
 
     Ok(Drawing { units, precision: 0.0, layers, entities })
+}
+
+/// Curves exported as runs of short lines (a laser-cutting file, a mesh or STL outline, an old
+/// CAM post) become the arcs and circles they follow: drawn as thousands of lines, a round plate's
+/// outline would be thousands of sketch lines, slow to solve and no use to dimension. A run is
+/// eight lines or more, joined end to end on one layer and in one style, whose corners all lie on
+/// one circle (to a five-hundredth of its radius) and turn the same way by under 20° each; a chain
+/// of lines that only turns at corners (a part's straight edges) is left as it is.
+fn arcs_from_short_lines(entities: &mut Vec<Entity>) {
+    let dist = |a: Point, b: Point| (a[0] - b[0]).hypot(a[1] - b[1]);
+    let lines: Vec<usize> = (0..entities.len()).filter(|&i| matches!(entities[i].shape, Shape::Line { .. })).collect();
+    let ends = |e: &Entity| match e.shape {
+        Shape::Line { a, b } => [a, b],
+        _ => [[f64::NAN; 2]; 2],
+    };
+    // Ends meet when they are the same point to a millionth of the drawing's size.
+    let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+    for &i in &lines {
+        for p in ends(&entities[i]) {
+            for k in 0..2 {
+                lo[k] = lo[k].min(p[k]);
+                hi[k] = hi[k].max(p[k]);
+            }
+        }
+    }
+    let tol = 1e-6 * (hi[0] - lo[0]).max(hi[1] - lo[1]).max(1e-9);
+    let cell = |p: Point| ((p[0] / tol / 4.0).floor() as i64, (p[1] / tol / 4.0).floor() as i64);
+    let mut grid: HashMap<(i64, i64), Vec<(usize, usize)>> = HashMap::default();
+    for &i in &lines {
+        for (k, p) in ends(&entities[i]).iter().enumerate() {
+            grid.entry(cell(*p)).or_default().push((i, k));
+        }
+    }
+    // The other lines (of the same layer and style) with an end at this end.
+    let partners = |i: usize, k: usize| -> Vec<(usize, usize)> {
+        let p = ends(&entities[i])[k];
+        let (cx, cy) = cell(p);
+        let mut out = Vec::new();
+        for dx in -1..=1 {
+            for dy in -1..=1 {
+                for &(j, m) in grid.get(&(cx + dx, cy + dy)).into_iter().flatten() {
+                    if j != i && dist(ends(&entities[j])[m], p) <= tol && entities[j].layer == entities[i].layer && entities[j].style == entities[i].style {
+                        out.push((j, m));
+                    }
+                }
+            }
+        }
+        out
+    };
+    let mut used = vec![false; entities.len()];
+    let mut gone = vec![false; entities.len()];
+    let mut line_moves: Vec<(usize, Point, Point)> = Vec::new();
+    let mut added = Vec::new();
+    for &start in &lines {
+        if used[start] {
+            continue;
+        }
+        used[start] = true;
+        // Walk each way from the start while each end meets exactly one other line.
+        let mut chain = std::collections::VecDeque::from([start]);
+        let mut pts = std::collections::VecDeque::from(ends(&entities[start]).to_vec());
+        let mut closed = false;
+        for side in [1usize, 0] {
+            let (mut cur, mut end) = (start, side);
+            loop {
+                let next = partners(cur, end);
+                if next.len() != 1 || partners(next[0].0, next[0].1).len() != 1 {
+                    break;
+                }
+                let (j, m) = next[0];
+                if j == start {
+                    closed = true;
+                    break;
+                }
+                if used[j] {
+                    break;
+                }
+                used[j] = true;
+                let far = ends(&entities[j])[1 - m];
+                if side == 1 {
+                    chain.push_back(j);
+                    pts.push_back(far);
+                } else {
+                    chain.push_front(j);
+                    pts.push_front(far);
+                }
+                cur = j;
+                end = 1 - m;
+            }
+            if closed {
+                break;
+            }
+        }
+        if chain.len() < 8 {
+            continue;
+        }
+        let chain: Vec<usize> = chain.into();
+        let mut pts: Vec<Point> = pts.into();
+        if closed {
+            pts.pop(); // the last point is the first again
+        }
+        let (layer, style) = (entities[start].layer.clone(), entities[start].style.clone());
+        let n = pts.len();
+        let mut moved: Vec<(usize, Point)> = Vec::new();
+        for (segs, shape, ends) in curve_runs(&pts, closed) {
+            for s in segs {
+                gone[chain[s]] = true;
+            }
+            if matches!(shape, Shape::Arc { .. }) {
+                moved.extend(ends);
+            }
+            added.push(Entity { shape, layer: layer.clone(), style: style.clone() });
+        }
+        // The lines left on either side of an arc end where it does.
+        for (v, to) in moved {
+            let from = pts[v];
+            for s in [(v + n - 1) % n, v] {
+                if s >= chain.len() || gone[chain[s]] {
+                    continue;
+                }
+                line_moves.push((chain[s], from, to));
+            }
+        }
+    }
+    for (i, from, to) in line_moves {
+        if let Shape::Line { a, b } = &mut entities[i].shape {
+            for p in [a, b] {
+                if dist(*p, from) <= tol {
+                    *p = to;
+                }
+            }
+        }
+    }
+    // A polyline drawn with straight segments only (as such files usually hold a curve) is
+    // split the same way: its runs become arcs and the rest its lines.
+    for i in 0..entities.len() {
+        let Shape::Polyline { vertices, closed } = &entities[i].shape else { continue };
+        if vertices.len() < 9 || vertices.iter().any(|v| v.1 != 0.0) {
+            continue;
+        }
+        let mut pts: Vec<Point> = vertices.iter().map(|v| v.0).collect();
+        // One whose last point is its first is closed, whether or not the file says so.
+        let size = pts.iter().map(|&p| dist(p, pts[0])).fold(0.0, f64::max);
+        let meets = dist(pts[0], pts[pts.len() - 1]) <= 1e-6 * size;
+        if meets {
+            pts.pop();
+        }
+        let closed = *closed || meets;
+        let runs = curve_runs(&pts, closed);
+        if runs.is_empty() {
+            continue;
+        }
+        let n = pts.len();
+        let mut taken = vec![false; if closed { n } else { n - 1 }];
+        let (layer, style) = (entities[i].layer.clone(), entities[i].style.clone());
+        let mut at = pts.clone();
+        for (segs, shape, ends) in runs {
+            for s in segs {
+                taken[s] = true;
+            }
+            if matches!(shape, Shape::Arc { .. }) {
+                for (v, p) in ends {
+                    at[v] = p;
+                }
+            }
+            added.push(Entity { shape, layer: layer.clone(), style: style.clone() });
+        }
+        // Its lines left, each ending where an arc beside it does.
+        for (s, t) in taken.iter().enumerate() {
+            if !t {
+                added.push(Entity { shape: Shape::Line { a: at[s], b: at[(s + 1) % n] }, layer: layer.clone(), style: style.clone() });
+            }
+        }
+        gone[i] = true;
+    }
+    if added.is_empty() {
+        return;
+    }
+    let mut i = 0;
+    entities.retain(|_| {
+        i += 1;
+        !gone[i - 1]
+    });
+    entities.extend(added);
+}
+
+/// The curves in a chain of points joined by straight segments (segment k from `pts[k]` to the
+/// next): each with the segments it replaces and where it starts and ends (each a vertex of the
+/// chain, and that vertex moved onto the curve, for the lines on either side to meet it there).
+/// A closed chain all on one circle is that circle.
+fn curve_runs(pts: &[Point], closed: bool) -> Vec<(Vec<usize>, Shape, [(usize, Point); 2])> {
+    let dist = |a: Point, b: Point| (a[0] - b[0]).hypot(a[1] - b[1]);
+    let n = pts.len();
+    let segs = if closed { n } else { n.saturating_sub(1) };
+    let mut out = Vec::new();
+    if segs < 8 {
+        return out;
+    }
+    // Each corner's circle, through it and its neighbours, and which way it turns.
+    let corner = |k: usize| -> Option<(Point, f64, f64)> {
+        if !closed && (k == 0 || k + 1 >= n) {
+            return None;
+        }
+        let (a, b, c) = (pts[(k + n - 1) % n], pts[k], pts[(k + 1) % n]);
+        let (u, v) = ([b[0] - a[0], b[1] - a[1]], [c[0] - b[0], c[1] - b[1]]);
+        let cross = u[0] * v[1] - u[1] * v[0];
+        let turn = cross.atan2(u[0] * v[0] + u[1] * v[1]);
+        if turn.abs() < 1e-9 || turn.abs() > 20f64.to_radians() {
+            return None;
+        }
+        let d = 2.0 * (a[0] * (b[1] - c[1]) + b[0] * (c[1] - a[1]) + c[0] * (a[1] - b[1]));
+        let sq = |p: Point| p[0] * p[0] + p[1] * p[1];
+        let x = (sq(a) * (b[1] - c[1]) + sq(b) * (c[1] - a[1]) + sq(c) * (a[1] - b[1])) / d;
+        let y = (sq(a) * (c[0] - b[0]) + sq(b) * (a[0] - c[0]) + sq(c) * (b[0] - a[0])) / d;
+        Some(([x, y], dist([x, y], b), turn.signum()))
+    };
+    let same = |p: &(Point, f64, f64), q: &(Point, f64, f64)| p.2 == q.2 && dist(p.0, q.0) <= 0.002 * p.1 && (p.1 - q.1).abs() <= 0.002 * p.1;
+    let corners: Vec<Option<(Point, f64, f64)>> = (0..n).map(corner).collect();
+    if closed && corners.iter().all(|c| c.as_ref().is_some_and(|c| corners[0].as_ref().is_some_and(|c0| same(c0, c)))) {
+        let c0 = corners[0].unwrap();
+        let r = pts.iter().map(|&p| dist(p, c0.0)).sum::<f64>() / n as f64;
+        let (c, r) = match crate::scan::fit_circle(pts) {
+            Some((c, fr, _)) if dist(c, c0.0) <= 0.002 * r => (c, fr),
+            _ => (c0.0, r),
+        };
+        if pts.iter().all(|&p| (dist(p, c) - r).abs() <= 0.002 * r) {
+            out.push(((0..n).collect(), Shape::Circle { centre: c, radius: r }, [(0, pts[0]), (0, pts[0])]));
+        }
+        return out;
+    }
+    // A closed chain: walk it from a corner that is no part of a run, so no run wraps past the
+    // start. `shift` maps a walked index back to the chain's own.
+    let shift = if closed {
+        match (0..n).find(|&k| corners[k].is_none() || corners[(k + n - 1) % n].as_ref().zip(corners[k].as_ref()).is_some_and(|(p, q)| !same(p, q))) {
+            Some(s) => s,
+            None => return out,
+        }
+    } else {
+        0
+    };
+    let at = |k: usize| (k + shift) % n;
+    // Runs of corners on one circle; corner k joins segments k - 1 and k (for the walk's first
+    // corner of a closed chain, the last segment and the first).
+    let mut taken = vec![false; segs];
+    let mut k = if closed { 0 } else { 1 };
+    while k < n {
+        let Some(c0) = corners[at(k)] else {
+            k += 1;
+            continue;
+        };
+        let mut l = k;
+        while l + 1 < n && corners[at(l + 1)].as_ref().is_some_and(|c| same(&c0, c)) {
+            l += 1;
+        }
+        let before = if k > 0 { k - 1 } else { segs - 1 };
+        let mut run_segs: Vec<usize> = std::iter::once(before).chain(k..=l.min(segs - 1)).collect();
+        k = l + 1;
+        run_segs.dedup();
+        if run_segs.first().is_some_and(|&s| taken[s]) {
+            run_segs.remove(0);
+        }
+        if run_segs.len() < 8 || run_segs.iter().any(|&s| taken[s]) {
+            continue;
+        }
+        let run: Vec<Point> = run_segs.iter().map(|&s| pts[at(s)]).chain(std::iter::once(pts[at((run_segs[run_segs.len() - 1] + 1) % n)])).collect();
+        let r = run.iter().map(|&p| dist(p, c0.0)).sum::<f64>() / run.len() as f64;
+        // The circle through all its points (on a clean export, through each one exactly).
+        let (centre, r) = match crate::scan::fit_circle(&run) {
+            Some((c, fr, _)) if dist(c, c0.0) <= 0.002 * r => (c, fr),
+            _ => (c0.0, r),
+        };
+        if !run.iter().all(|&p| (dist(p, centre) - r).abs() <= 0.002 * r) {
+            continue;
+        }
+        let angle = |p: Point| {
+            let a = (p[1] - centre[1]).atan2(p[0] - centre[0]).to_degrees().rem_euclid(360.0);
+            if a > 360.0 - 1e-6 { 0.0 } else { a }
+        };
+        let (a, b) = (angle(run[0]), angle(run[run.len() - 1]));
+        let (start, end) = if c0.2 > 0.0 { (a, b) } else { (b, a) };
+        let on = |deg: f64| [centre[0] + r * deg.to_radians().cos(), centre[1] + r * deg.to_radians().sin()];
+        let ends = [(at(run_segs[0]), on(a)), (at((run_segs[run_segs.len() - 1] + 1) % n), on(b))];
+        // (All the way round: the circle. An arc's start and end are never one.)
+        let shape = if closed && (run_segs.len() == segs || (end - start).rem_euclid(360.0) < 1e-6) { Shape::Circle { centre, radius: r } } else { Shape::Arc { centre, radius: r, start, end } };
+        for &s in &run_segs {
+            taken[s] = true;
+        }
+        out.push((run_segs.iter().map(|&s| at(s)).collect(), shape, ends));
+    }
+    out
 }
 
 /// Where the entities being read go: an affine map onto the drawing (from the inserts they are
@@ -1108,6 +1399,98 @@ mod tests {
             .to_string()
             + &dxf("0\nLINE\n8\nOFF\n10\n0\n20\n0\n11\n1\n21\n0\n");
         assert!(read(text.as_bytes()).unwrap().entities.is_empty());
+    }
+
+    fn line_entity(a: Point, b: Point) -> Entity {
+        Entity { shape: Shape::Line { a, b }, layer: "0".into(), style: Style::Solid }
+    }
+
+    #[test]
+    fn a_circle_exported_as_short_lines_is_read_as_the_circle() {
+        let n = 360;
+        let at = |k: usize| {
+            let t = std::f64::consts::TAU * k as f64 / n as f64;
+            [5.0 + 40.0 * t.cos(), -3.0 + 40.0 * t.sin()]
+        };
+        let mut entities: Vec<Entity> = (0..n).map(|k| line_entity(at(k), at((k + 1) % n))).collect();
+        arcs_from_short_lines(&mut entities);
+        assert_eq!(entities.len(), 1, "{entities:?}");
+        let Shape::Circle { centre, radius } = entities[0].shape else { panic!("{entities:?}") };
+        assert!((centre[0] - 5.0).abs() < 1e-6 && (centre[1] + 3.0).abs() < 1e-6 && (radius - 40.0).abs() < 0.01, "{centre:?} {radius}");
+    }
+
+    #[test]
+    fn a_rounded_corner_exported_as_short_lines_is_read_as_an_arc_between_the_edges() {
+        // A 100 x 60 outline with an R10 corner at the top right drawn as 30 lines, its straight
+        // edges as one line each: the edges stay, the 30 lines become one arc.
+        let mut pts = vec![[0.0, 0.0], [100.0, 0.0], [100.0, 50.0]];
+        for k in 1..30 {
+            let t = std::f64::consts::FRAC_PI_2 * k as f64 / 30.0;
+            pts.push([90.0 + 10.0 * t.cos(), 50.0 + 10.0 * t.sin()]);
+        }
+        pts.extend([[90.0, 60.0], [0.0, 60.0]]);
+        let n = pts.len();
+        let mut entities: Vec<Entity> = (0..n).map(|k| line_entity(pts[k], pts[(k + 1) % n])).collect();
+        arcs_from_short_lines(&mut entities);
+        let arcs: Vec<&Shape> = entities.iter().map(|e| &e.shape).filter(|s| matches!(s, Shape::Arc { .. })).collect();
+        assert_eq!(arcs.len(), 1, "{entities:?}");
+        let Shape::Arc { centre, radius, start, end } = *arcs[0] else { unreachable!() };
+        assert!((centre[0] - 90.0).abs() < 1e-6 && (centre[1] - 50.0).abs() < 1e-6 && (radius - 10.0).abs() < 0.01, "{arcs:?}");
+        assert!(start.abs() < 1e-6 && (end - 90.0).abs() < 1e-6, "{arcs:?}");
+        assert_eq!(entities.len(), 5, "four straight edges and the arc: {entities:?}");
+    }
+
+    #[test]
+    fn a_polyline_with_a_curve_as_short_segments_has_it_read_as_an_arc() {
+        // A slot's outline as one closed polyline: two straight sides and two R5 ends, each end
+        // drawn as 20 short segments.
+        let mut v = Vec::new();
+        for (cx, from) in [(40.0, -90.0), (0.0, 90.0)] {
+            for k in 0..=20 {
+                let t = (from + 180.0 * k as f64 / 20.0_f64).to_radians();
+                v.push(([cx + 5.0 * t.cos(), 5.0 * t.sin()], 0.0));
+            }
+        }
+        let mut entities = vec![Entity { shape: Shape::Polyline { vertices: v, closed: true }, layer: "0".into(), style: Style::Solid }];
+        arcs_from_short_lines(&mut entities);
+        let arcs = entities.iter().filter(|e| matches!(e.shape, Shape::Arc { radius, .. } if (radius - 5.0).abs() < 0.01)).count();
+        let lines = entities.iter().filter(|e| matches!(e.shape, Shape::Line { .. })).count();
+        assert_eq!((arcs, lines, entities.len()), (2, 2, 4), "{entities:?}");
+    }
+
+    #[test]
+    fn a_circle_as_a_polyline_ending_where_it_starts_is_the_circle_though_not_marked_closed() {
+        let v: Vec<(Point, f64)> = (0..=32)
+            .map(|k| {
+                let t = std::f64::consts::TAU * k as f64 / 32.0 + std::f64::consts::FRAC_PI_2;
+                ([10.0 + 17.5 * t.cos(), 20.0 + 17.5 * t.sin()], 0.0)
+            })
+            .collect();
+        let mut entities = vec![Entity { shape: Shape::Polyline { vertices: v, closed: false }, layer: "0".into(), style: Style::Solid }];
+        arcs_from_short_lines(&mut entities);
+        assert!(matches!(entities[..], [Entity { shape: Shape::Circle { radius, .. }, .. }] if (radius - 17.5).abs() < 1e-6), "{entities:?}");
+    }
+
+    #[test]
+    fn an_open_polyline_all_on_a_curve_is_an_arc_not_a_circle() {
+        // A rounded corner exported on its own: a quarter circle as 14 segments.
+        let v: Vec<(Point, f64)> = (0..=14).map(|k| {
+            let t = std::f64::consts::FRAC_PI_2 * k as f64 / 14.0;
+            ([5.2 * t.cos(), 5.2 * t.sin()], 0.0)
+        }).collect();
+        let mut entities = vec![Entity { shape: Shape::Polyline { vertices: v, closed: false }, layer: "0".into(), style: Style::Solid }];
+        arcs_from_short_lines(&mut entities);
+        assert!(matches!(entities[..], [Entity { shape: Shape::Arc { start, end, .. }, .. }] if start.abs() < 1e-6 && (end - 90.0).abs() < 1e-6), "{entities:?}");
+    }
+
+    #[test]
+    fn a_zigzag_of_short_lines_is_left_as_lines() {
+        // Knurling or a saw edge: each corner turns back the other way, so no run is a curve.
+        let pts: Vec<Point> = (0..40).map(|k| [k as f64, if k % 2 == 0 { 0.0 } else { 0.5 }]).collect();
+        let mut entities: Vec<Entity> = pts.windows(2).map(|w| line_entity(w[0], w[1])).collect();
+        arcs_from_short_lines(&mut entities);
+        assert_eq!(entities.len(), 39);
+        assert!(entities.iter().all(|e| matches!(e.shape, Shape::Line { .. })));
     }
 
     #[test]

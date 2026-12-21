@@ -398,6 +398,7 @@ counts. Entities AutoCAD saves facing down after a mirror are read the right way
 are read as true ellipses (an elliptical arc as a polyline along it), and splines as polylines
 through points along them. A binary DXF is read as the same groups as an ASCII one.
 Details and pictorial views are not used; a front, top or side view drawn as a section is, and so is a section drawn apart (A-A) when it is labelled and its cutting plane is marked.
+A sheet drawn with both its edge and a frame inside it (as Creo and SolidWorks export one) has both set aside as borders. A curve exported as a run of short lines, or as a polyline of short straight segments (a laser-cutting file, a mesh export), is read as the arc or circle it follows, so the part has true round faces and rebuilds at once; a linear dimension across a circle from side to side is placed as its diameter.
 
 ## Roadmap
 

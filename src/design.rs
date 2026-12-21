@@ -952,36 +952,84 @@ impl Sketch {
             v.dedup();
             v
         };
+        // Each curve's shape read once (a line by its ends, a whole circle by its centre and
+        // radius; others none), and indexed by the cells of a coarse grid its box covers, so each
+        // end looks only at the curves near it (a sheet's splines make thousands of lines).
+        enum Edge {
+            Line(usize, usize),
+            Circle(usize, f64),
+            None,
+        }
+        let edges: Vec<Edge> = self
+            .curves
+            .iter()
+            .map(|c| {
+                if c["construction"] == true {
+                    return Edge::None;
+                }
+                match c["type"].as_str() {
+                    Some("circle") => match (c["c"].as_u64(), c["r"].as_f64()) {
+                        (Some(o), Some(r)) => Edge::Circle(o as usize, r),
+                        _ => Edge::None,
+                    },
+                    Some("line") => match (c["a"].as_u64(), c["b"].as_u64()) {
+                        (Some(a), Some(b)) => Edge::Line(a as usize, b as usize),
+                        _ => Edge::None,
+                    },
+                    _ => Edge::None,
+                }
+            })
+            .collect();
+        let boxes: Vec<Option<[f64; 4]>> = edges
+            .iter()
+            .map(|e| match *e {
+                Edge::Line(a, b) => Some([self.pos[a][0].min(self.pos[b][0]), self.pos[a][1].min(self.pos[b][1]), self.pos[a][0].max(self.pos[b][0]), self.pos[a][1].max(self.pos[b][1])]),
+                Edge::Circle(o, r) => Some([self.pos[o][0] - r, self.pos[o][1] - r, self.pos[o][0] + r, self.pos[o][1] + r]),
+                Edge::None => None,
+            })
+            .collect();
+        let (lo, hi) = boxes.iter().flatten().fold(([f64::MAX; 2], [f64::MIN; 2]), |(lo, hi), b| ([lo[0].min(b[0]), lo[1].min(b[1])], [hi[0].max(b[2]), hi[1].max(b[3])]));
+        let cell = ((hi[0] - lo[0]).max(hi[1] - lo[1]) / 64.0).max(1e-6);
+        let key = |x: f64, y: f64| (((x - lo[0]) / cell).floor() as i64, ((y - lo[1]) / cell).floor() as i64);
+        let mut grid: HashMap<(i64, i64), Vec<usize>> = HashMap::default();
+        for (i, b) in boxes.iter().enumerate() {
+            let Some(b) = b else { continue };
+            let ((x0, y0), (x1, y1)) = (key(b[0] - 1e-6, b[1] - 1e-6), key(b[2] + 1e-6, b[3] + 1e-6));
+            for x in x0..=x1 {
+                for y in y0..=y1 {
+                    grid.entry((x, y)).or_default().push(i);
+                }
+            }
+        }
         let mut found = Vec::new();
         for p in ends.into_iter().filter(|&p| p != 0) {
             let at = self.pos[p];
-            let edge = self.curves.iter().position(|c| {
-                if c["construction"] == true {
-                    return false;
+            let on = |i: usize| -> bool {
+                match edges[i] {
+                    // On a whole circle: an edge run into a boss.
+                    Edge::Circle(centre, r) => {
+                        let o = self.pos[centre];
+                        ((at[0] - o[0]).hypot(at[1] - o[1]) - r).abs() < 1e-6
+                    }
+                    Edge::Line(a, b) => {
+                        if a == p || b == p {
+                            return false;
+                        }
+                        let (pa, pb) = (self.pos[a], self.pos[b]);
+                        let d = [pb[0] - pa[0], pb[1] - pa[1]];
+                        let len2 = d[0] * d[0] + d[1] * d[1];
+                        if len2 < 1e-12 {
+                            return false;
+                        }
+                        let t = ((at[0] - pa[0]) * d[0] + (at[1] - pa[1]) * d[1]) / len2;
+                        let off = ((at[0] - pa[0]) * d[1] - (at[1] - pa[1]) * d[0]).abs() / len2.sqrt();
+                        t > 1e-9 && t < 1.0 - 1e-9 && off < 1e-6
+                    }
+                    Edge::None => false,
                 }
-                // On a whole circle: an edge run into a boss.
-                if c["type"] == "circle" {
-                    let (Some(centre), Some(r)) = (c["c"].as_u64(), c["r"].as_f64()) else { return false };
-                    let o = self.pos[centre as usize];
-                    return ((at[0] - o[0]).hypot(at[1] - o[1]) - r).abs() < 1e-6;
-                }
-                if c["type"] != "line" {
-                    return false;
-                }
-                let (a, b) = (c["a"].as_u64().unwrap() as usize, c["b"].as_u64().unwrap() as usize);
-                if a == p || b == p {
-                    return false;
-                }
-                let (pa, pb) = (self.pos[a], self.pos[b]);
-                let d = [pb[0] - pa[0], pb[1] - pa[1]];
-                let len2 = d[0] * d[0] + d[1] * d[1];
-                if len2 < 1e-12 {
-                    return false;
-                }
-                let t = ((at[0] - pa[0]) * d[0] + (at[1] - pa[1]) * d[1]) / len2;
-                let off = ((at[0] - pa[0]) * d[1] - (at[1] - pa[1]) * d[0]).abs() / len2.sqrt();
-                t > 1e-9 && t < 1.0 - 1e-9 && off < 1e-6
-            });
+            };
+            // (The first such curve, as a scan of them all in order would find.)
+            let edge = grid.get(&key(at[0], at[1])).and_then(|near| near.iter().copied().filter(|&i| on(i)).min());
             if let Some(c) = edge {
                 found.push((p, c));
             }
@@ -1201,6 +1249,12 @@ impl Sketch {
     fn dimension(&mut self, kind: DimensionKind, a: Point, b: Point, angle: f64, value: f64, param: &str, slack: f64) -> Result<Option<(usize, f64, f64)>, Option<&'static str>> {
         let mut sizes = None;
         let constraint = match kind {
+            // Across a round from side to side (a disc's width, as a plate drawn in one view is
+            // often dimensioned; or a diameter drawn as a linear dimension, its extension lines
+            // tangent to the circle): its diameter. Where an end has no point to measure to.
+            DimensionKind::Linear | DimensionKind::Aligned if self.across_round(kind, a, b, angle, value, slack).is_some() => {
+                json!({"c": self.across_round(kind, a, b, angle, value, slack).unwrap(), "type": "diameter"})
+            }
             DimensionKind::Linear | DimensionKind::Aligned => {
                 let turn = angle.rem_euclid(180.0);
                 let axis = if kind == DimensionKind::Aligned {
@@ -1311,6 +1365,37 @@ impl Sketch {
         }
         self.dimensions.push((constraint, param.to_string(), value, None, "mm"));
         Ok(sizes)
+    }
+
+    /// The round (its curve) a dimension from `a` to `b` measures across from side to side:
+    /// both ends on it, opposite each other; or, for an across or up one, each end level with
+    /// one of its sides (centre less and plus the radius, within one and a half radii of the
+    /// centre the other way) and one end with no point to measure to. Its value is the diameter.
+    fn across_round(&self, kind: DimensionKind, a: Point, b: Point, angle: f64, value: f64, slack: f64) -> Option<usize> {
+        let tol = slack.max(1e-3);
+        let turn = angle.rem_euclid(180.0);
+        let axis = match kind {
+            DimensionKind::Linear if turn < 1e-6 || turn > 180.0 - 1e-6 => Some(0),
+            DimensionKind::Linear if (turn - 90.0).abs() < 1e-6 => Some(1),
+            _ => None,
+        };
+        let unmatched = |ax: usize| [a, b].iter().any(|&p| self.find(p).is_none() && self.level(p, ax, None, slack).is_none());
+        self.round.iter().find_map(|&(c, r, curve)| {
+            if (value - 2.0 * r).abs() > 1e-3 + 2.0 * slack {
+                return None;
+            }
+            let at = self.pos[c];
+            let on = |p: Point| ((p[0] - at[0]).hypot(p[1] - at[1]) - r).abs() <= tol;
+            let mid = ((a[0] + b[0]) / 2.0 - at[0]).hypot((a[1] + b[1]) / 2.0 - at[1]) <= tol;
+            if on(a) && on(b) && mid {
+                return Some(curve);
+            }
+            let ax = axis?;
+            let (lo, hi) = if a[ax] <= b[ax] { (a, b) } else { (b, a) };
+            let sides = (lo[ax] - (at[ax] - r)).abs() <= tol && (hi[ax] - (at[ax] + r)).abs() <= tol;
+            let near = [a, b].iter().all(|p| (p[1 - ax] - at[1 - ax]).abs() <= 1.5 * r + tol);
+            (sides && near && unmatched(ax)).then_some(curve)
+        })
     }
 
     /// The arc (or circle) whose far side along axis `ax` is at `p`: its centre's point and the

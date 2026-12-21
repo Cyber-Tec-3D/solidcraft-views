@@ -49,14 +49,23 @@ pub fn segments(shape: &Shape) -> Vec<Segment> {
 }
 
 /// Segments along an arc from `start` degrees, `sweep` degrees counter-clockwise; about one
-/// segment per 11.25 degrees.
+/// segment per 11.25 degrees, with a segment end at each quarter point it passes (its leftmost,
+/// rightmost, top and bottom points), so its extent is the arc's own.
 fn arc(centre: Point, radius: f64, start: f64, sweep: f64) -> Vec<Segment> {
     let steps = ((sweep / 11.25).ceil() as usize).clamp(1, 32);
-    let at = |i: usize| {
-        let a = (start + sweep * i as f64 / steps as f64).to_radians();
+    let mut angles: Vec<f64> = (0..=steps).map(|i| start + sweep * i as f64 / steps as f64).collect();
+    let mut q = (start / 90.0).floor() * 90.0 + 90.0;
+    while q < start + sweep - 1e-6 {
+        angles.push(q);
+        q += 90.0;
+    }
+    angles.sort_by(f64::total_cmp);
+    angles.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
+    let at = |a: f64| {
+        let a = a.to_radians();
         [centre[0] + radius * a.cos(), centre[1] + radius * a.sin()]
     };
-    (0..steps).map(|i| [at(i), at(i + 1)]).collect()
+    angles.windows(2).map(|w| [at(w[0]), at(w[1])]).collect()
 }
 
 /// The centre of the arc a polyline segment with a bulge draws from `p0` to `p1`, or none when
@@ -156,6 +165,14 @@ fn crosses(s: Segment, t: Segment) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_arc_a_hair_over_a_half_circle_reaches_its_full_width() {
+        // 17 even steps put no segment end on the leftmost point; its extent must still be 35 wide.
+        let shape = crate::dxf::Shape::Arc { centre: [0.0, 0.0], radius: 17.5, start: 90.0 - 1e-7, end: 270.0 };
+        let e = extent_of(&segments(&shape)).unwrap();
+        assert!((e[0][0] + 17.5).abs() < 1e-9, "{e:?}");
+    }
 
     #[test]
     fn a_semicircle_bulge_ends_on_its_vertex_and_bulges_the_right_way() {
