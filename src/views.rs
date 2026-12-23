@@ -96,6 +96,9 @@ pub struct Layout {
     pub thickness: Option<(f64, Source)>,
     /// The views' roles were given in the import form, not worked out.
     pub roles_given: bool,
+    /// The views line up only roughly, not exactly (a drafting slip): by up to this much
+    /// (drawing units); 0 when they line up exactly or there is one view.
+    pub rough: f64,
     /// Sections drawn apart that are used: their label ("A-A"), the role they take and the view
     /// their cutting plane is drawn on.
     pub apart: Vec<(String, Role, Role)>,
@@ -138,7 +141,7 @@ pub fn find(drawing: &Drawing, setting: Option<Projection>) -> Layout {
             (None, None) => (Projection::First, Source::Assumed),
         },
     };
-    let empty = Layout { views: Vec::new(), border: Vec::new(), projection, source, loose: 0, annotation: 0, thickness: None, roles_given: false, apart: Vec::new() };
+    let empty = Layout { views: Vec::new(), border: Vec::new(), projection, source, loose: 0, annotation: 0, thickness: None, roles_given: false, rough: 0.0, apart: Vec::new() };
     let Some(all) = pieces.iter().filter_map(|(_, s, _)| geom::extent_of(s)).reduce(geom::union) else {
         return empty;
     };
@@ -252,7 +255,7 @@ pub fn find(drawing: &Drawing, setting: Option<Projection>) -> Layout {
     });
 
     // 4 and 5.
-    let mut layout = Layout { views, border, projection, source, loose, annotation, thickness: None, roles_given: false, apart: Vec::new() };
+    let mut layout = Layout { views, border, projection, source, loose, annotation, thickness: None, roles_given: false, rough: 0.0, apart: Vec::new() };
     name_views(&mut layout, tol);
     sections_apart(drawing, &mut layout, tol);
     layout
@@ -482,16 +485,56 @@ fn touching_groups(pieces: &[(usize, Vec<Segment>, bool)], all: Extent, tol: f64
             }
         }
     }
+    // First the part's own lines; then each centre line joins what it touches (a hole's centre
+    // lines join it to the block it is in), but one that runs through several views side by side
+    // (a centre line drawn across a row of views) joins none, or it would make them one.
+    let mut axis_touches: Vec<Vec<usize>> = vec![Vec::new(); n];
     for members in grid.values() {
         for (a, &(pa, sa)) in members.iter().enumerate() {
             for &(pb, sb) in &members[a + 1..] {
-                if pa == pb {
+                if pa == pb || (pieces[pa].2 && pieces[pb].2) {
                     continue;
                 }
-                let (ra, rb) = (find(&mut parent, pa), find(&mut parent, pb));
-                if ra != rb && geom::distance(pieces[pa].1[sa], pieces[pb].1[sb]) <= tol {
-                    parent[ra] = rb;
+                if geom::distance(pieces[pa].1[sa], pieces[pb].1[sb]) > tol {
+                    continue;
                 }
+                match (pieces[pa].2, pieces[pb].2) {
+                    (true, false) => axis_touches[pa].push(pb),
+                    (false, true) => axis_touches[pb].push(pa),
+                    _ => {
+                        let (ra, rb) = (find(&mut parent, pa), find(&mut parent, pb));
+                        if ra != rb {
+                            parent[ra] = rb;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let mut extent_of_root: HashMap<usize, Extent> = HashMap::default();
+    for p in (0..n).filter(|&p| !pieces[p].2) {
+        let r = find(&mut parent, p);
+        if let Some(e) = geom::extent_of(&pieces[p].1) {
+            let merged = extent_of_root.get(&r).map_or(e, |&x| geom::union(x, e));
+            extent_of_root.insert(r, merged);
+        }
+    }
+    let mut joins: Vec<(usize, Vec<usize>)> = Vec::new();
+    for p in 0..n {
+        let mut roots: Vec<usize> = axis_touches[p].iter().map(|&q| find(&mut parent, q)).collect();
+        roots.sort_unstable();
+        roots.dedup();
+        let boxes: Vec<Extent> = roots.iter().filter_map(|r| extent_of_root.get(r).copied()).collect();
+        let Some(&outer) = boxes.iter().max_by(|a, b| area(**a).total_cmp(&area(**b))) else { continue };
+        if boxes.iter().all(|&b| geom::contains(outer, b, tol)) {
+            joins.push((p, roots));
+        }
+    }
+    for (p, roots) in joins {
+        for r in roots {
+            let (a, b) = (find(&mut parent, p), find(&mut parent, r));
+            if a != b {
+                parent[a] = b;
             }
         }
     }
@@ -517,6 +560,20 @@ fn touching_groups(pieces: &[(usize, Vec<Segment>, bool)], all: Extent, tol: f64
 
 /// Whether the group that surrounds everything is a border, not a view of a part with features
 /// inside it.
+/// A group that is only a hole: its solid lines all circles or arcs about one centre.
+fn is_hole(drawing: &Drawing, group: &Group) -> bool {
+    let Some(o) = group.outline else { return false };
+    let near = 1e-3 * geom::width(o).max(geom::height(o));
+    let mut centre: Option<Point> = None;
+    group.entities.iter().map(|&i| &drawing.entities[i]).filter(|e| e.style == Style::Solid).all(|e| match e.shape {
+        Shape::Circle { centre: c, .. } | Shape::Arc { centre: c, .. } => {
+            let first = *centre.get_or_insert(c);
+            dist(first, c) <= near
+        }
+        _ => false,
+    })
+}
+
 fn is_border(drawing: &Drawing, group: &Group) -> bool {
     let outline = group.outline.unwrap();
     let named = group.entities.iter().any(|&i| {
@@ -556,7 +613,10 @@ fn frames_views(drawing: &Drawing, groups: &[Group], b: usize, tol: f64) -> bool
     let views: Vec<Extent> = groups
         .iter()
         .enumerate()
+        // (Nothing but circles and arcs about one centre is a hole in a part, a tapped one drawn
+        // with its thread's three-quarter arc too: not a view.)
         .filter(|&(k, g)| k != b && g.outline.is_some() && has_loop(drawing, &g.entities, tol))
+        .filter(|(_, g)| !is_hole(drawing, g))
         .filter_map(|(_, g)| g.outline)
         .filter(|e| geom::contains(o, *e, tol) && geom::width(*e).max(geom::height(*e)) > 0.1 * geom::width(o).min(geom::height(o)))
         .collect();
@@ -849,7 +909,30 @@ fn name_views(layout: &mut Layout, tol: f64) {
         views[0].role = Role::Front;
         return;
     }
-    let lined_up: Vec<(Vec<usize>, Vec<usize>)> = (0..views.len()).map(|i| neighbours(views, i, tol)).collect();
+    let mut lined_up: Vec<(Vec<usize>, Vec<usize>)> = (0..views.len()).map(|i| neighbours(views, i, tol)).collect();
+    // None line up exactly: then roughly, each end within a fiftieth of the span (a hand-drafted
+    // view a hair taller than the one beside it), and the report says by how much.
+    if lined_up.iter().all(|(d, a)| d.is_empty() && a.is_empty()) {
+        let close = |a: [f64; 2], b: [f64; 2]| {
+            let span = (a[1] - a[0]).max(b[1] - b[0]);
+            let off = (a[0] - b[0]).abs().max((a[1] - b[1]).abs());
+            (off <= 0.02 * span).then_some(off)
+        };
+        let mut worst: f64 = 0.0;
+        lined_up = (0..views.len())
+            .map(|i| {
+                let e = views[i].extent;
+                let mut pick = |f: &dyn Fn(Extent) -> [f64; 2]| -> Vec<usize> {
+                    (0..views.len())
+                        .filter(|&j| j != i)
+                        .filter(|&j| close(f(e), f(views[j].extent)).inspect(|&o| worst = worst.max(o)).is_some())
+                        .collect()
+                };
+                (pick(&xs), pick(&ys))
+            })
+            .collect();
+        layout.rough = worst;
+    }
     let centre_y = |v: &View| (v.extent[0][1] + v.extent[1][1]) / 2.0;
     let centre_x = |v: &View| (v.extent[0][0] + v.extent[1][0]) / 2.0;
 

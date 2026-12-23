@@ -1009,6 +1009,60 @@ def long_outline_plate():
     return doc
 
 
+def drafted_hook():
+    """A hook bent from 0.5 mm strip, as a hobbyist drafts one in a free CAD program: drawn at
+    about ten times size on an A4 sheet marked "SCALE: N/A", in two views side by side (the bend
+    and the strip's 1.3 width). Hand-drafted slips: the top edge stops 0.04 short of the bend's
+    arc; the side view is drawn 0.3 taller than the front; each dimension stores 0 as its
+    value; and one (the 15 drawn tail) is typed 1.2, which no scale agrees with. Read at the
+    scale most dimensions agree on (10:1), the hook is as drawn at a tenth size. Volume: the
+    band (25 x 5 and 15 x 5 legs, a half annulus R10.5 / R5.5) times 0.01 for area, times 1.3."""
+    doc, msp = setup()
+    # The band: bottom leg, the bend round to the top leg, back along it (lines and arcs).
+    line(msp, (20, 50), (45, 50)); line(msp, (45, 55), (20, 55)); line(msp, (20, 55), (20, 50))
+    msp.add_arc((45, 60.5), 10.5, -90, 90)
+    msp.add_arc((45, 60.5), 5.5, -90, 90)
+    line(msp, (44.96, 71), (30, 71)); line(msp, (30, 71), (30, 66)); line(msp, (30, 66), (45, 66))
+    # The side view: the strip's 1.3 width (13 drawn), 0.3 taller than the front.
+    box_lines(msp, 80, 50, 93, 71.3)
+    line(msp, (80, 55), (93, 55)); line(msp, (80, 66), (93, 66))
+    # Dimensions, typed at full size; all store 0.
+    dim(msp, (20, 42), (20, 50), (55.5, 50), text="3.55", layer="0", store=False)
+    dim(msp, (12, 50), (20, 50), (20, 55), angle=90, text="0.5", layer="0", store=False)
+    dim(msp, (64, 50), (55.5, 50), (55.5, 71), angle=90, text="2.1", layer="0", store=False)
+    dim(msp, (30, 78), (30, 71), (45, 71), text="1.2", layer="0", store=False)
+    dim(msp, (80, 42), (80, 50), (93, 50), text="1.3", layer="0", store=False)
+    # The sheet, its title block and notes.
+    box_lines(msp, 0, 0, 297, 210)
+    line(msp, (200, 0), (200, 30)); line(msp, (200, 30), (297, 30))
+    msp.add_text("HOOK, 0.5 STRIP", height=3.5).set_placement((205, 18))
+    msp.add_text("SCALE: N/A   DIMENSIONS IN MM", height=2.5).set_placement((205, 8))
+    return doc
+
+
+def hatched_bush():
+    """A bush, 20 diameter and 30 long with an 8 bore, as an older CAD drawing has it: its front
+    view a section, the hatching drawn as plain lines on the part's layer (not a HATCH), and its
+    end view beside it, one centre line drawn through both views. The dimensions show their
+    measurement ("<>") but store 0 as it. Volume: pi (10^2 - 4^2) 30."""
+    doc, msp = setup(layers=[("CENTRE", "CENTER", 1)])
+    # The section: the outline, the bore's edges, and the two walls hatched.
+    box_lines(msp, 20, 40, 50, 60)
+    line(msp, (20, 46), (50, 46)); line(msp, (20, 54), (50, 54))
+    hatch_rect(msp, 20, 40, 50, 46, pitch=1.5, layer="0")
+    hatch_rect(msp, 20, 54, 50, 60, pitch=1.5, layer="0")
+    # The end view: the outside and the bore.
+    msp.add_circle((80, 50), 10)
+    msp.add_circle((80, 50), 4)
+    # One centre line through both views, and the end view's upright one.
+    line(msp, (15, 50), (95, 50), layer="CENTRE")
+    line(msp, (80, 37), (80, 63), layer="CENTRE")
+    dim(msp, (20, 32), (20, 40), (50, 40), layer="0", store=False)
+    dim(msp, (12, 40), (20, 40), (20, 60), angle=90, layer="0", store=False)
+    dim(msp, (60, 40), (50, 46), (50, 54), angle=90, layer="0", store=False)
+    return doc
+
+
 DRAWINGS = {
     "mounting-bracket": mounting_bracket,
     "flange-plate-inch": flange_plate_inch,
@@ -1035,6 +1089,8 @@ DRAWINGS = {
     "open-slot-block": open_slot_block,
     "framed-sheet": framed_sheet,
     "long-outline-plate": long_outline_plate,
+    "drafted-hook": drafted_hook,
+    "hatched-bush": hatched_bush,
 }
 
 

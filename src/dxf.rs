@@ -451,6 +451,8 @@ pub fn read(bytes: &[u8]) -> Result<Drawing, ReadError> {
         reader.read(records, &place, 0, true);
     }
     arcs_from_short_lines(&mut entities);
+    close_small_gaps(&mut entities);
+    hatching_drawn_as_lines(&mut entities);
 
     Ok(Drawing { units, precision: 0.0, layers, entities })
 }
@@ -637,6 +639,230 @@ fn arcs_from_short_lines(entities: &mut Vec<Entity>) {
         !gone[i - 1]
     });
     entities.extend(added);
+}
+
+/// What a DXF's own dimensions say about the scale it is drawn at: each typed number over the
+/// length it measures. CAD drawings are usually drawn full size; a detail drawn at 5:1, or a
+/// sketch drawn at about ten times size and dimensioned, is not.
+#[derive(Debug, Clone, PartialEq)]
+pub enum DrawnScale {
+    /// Full size, or nothing to tell by.
+    Full,
+    /// Every dimension agrees (within 1%) the drawing is drawn at this many times full size
+    /// over (0.2 for 5:1).
+    Exact(f64),
+    /// Most agree (within 6%), the others are not drawn to it: the drawing is not to scale.
+    /// The scale and the dimensions that disagree with it by more than 8%.
+    Rough(f64, Vec<usize>),
+}
+
+/// A dimension's typed number over the length it measures, both in drawing units.
+fn dimension_ratio(e: &Entity) -> Option<f64> {
+    let Shape::Dimension { text: Some(text), .. } = &e.shape else { return None };
+    if text.contains("<>") {
+        return None;
+    }
+    let measured = measured_length(e)?;
+    crate::design::dimension_value(None, Some(text)).map(|v| v / measured)
+}
+
+/// What a linear, aligned, diameter or radius dimension measures, in drawing units: from its
+/// points for a linear or aligned one (many files store 0 as its value), else as stored.
+pub fn measured_length(e: &Entity) -> Option<f64> {
+    let Shape::Dimension { kind, value, from, to, angle, .. } = &e.shape else { return None };
+    let between = match (kind, from, to) {
+        (DimensionKind::Linear, Some(a), Some(b)) => {
+            let t = angle.to_radians();
+            Some(((b[0] - a[0]) * t.cos() + (b[1] - a[1]) * t.sin()).abs())
+        }
+        (DimensionKind::Aligned, Some(a), Some(b)) => Some((b[0] - a[0]).hypot(b[1] - a[1])),
+        _ => None,
+    };
+    let measured = match kind {
+        DimensionKind::Linear | DimensionKind::Aligned => between.filter(|v| *v > 0.0).or(value.filter(|v| *v > 0.0)),
+        DimensionKind::Diameter | DimensionKind::Radius => value.filter(|v| *v > 0.0),
+        _ => None,
+    };
+    measured
+}
+
+pub fn drawn_scale(drawing: &Drawing) -> DrawnScale {
+    let ratios: Vec<(usize, f64)> = drawing.entities.iter().enumerate().filter_map(|(i, e)| dimension_ratio(e).map(|r| (i, r))).collect();
+    if ratios.len() < 2 {
+        return DrawnScale::Full;
+    }
+    let mut sorted: Vec<f64> = ratios.iter().map(|r| r.1).collect();
+    sorted.sort_by(f64::total_cmp);
+    const USUAL: [f64; 15] = [1.0, 2.0, 2.5, 4.0, 5.0, 10.0, 20.0, 25.0, 50.0, 100.0, 0.5, 0.4, 0.25, 0.2, 0.1];
+    let usual = |m: f64, within: f64| USUAL.iter().copied().find(|u| (m / u - 1.0).abs() < within).unwrap_or(m);
+    let median = sorted[sorted.len() / 2];
+    if sorted.iter().all(|r| (r / median - 1.0).abs() <= 0.01) {
+        let m = usual(median, 0.01);
+        return if (m - 1.0).abs() < 1e-9 { DrawnScale::Full } else { DrawnScale::Exact(m) };
+    }
+    // Not all agree: the group most agree with, if at least three and half of them all, and
+    // more than any other group.
+    let agree = |m: f64| sorted.iter().filter(|r| (*r / m - 1.0).abs() <= 0.06).count();
+    let Some(best) = sorted.iter().copied().max_by_key(|&m| agree(m)) else { return DrawnScale::Full };
+    let near: Vec<f64> = sorted.iter().copied().filter(|r| (r / best - 1.0).abs() <= 0.06).collect();
+    let rival = sorted.iter().copied().filter(|r| (r / best - 1.0).abs() > 0.12).map(agree).max().unwrap_or(0);
+    if near.len() < 3 || 2 * near.len() < sorted.len() || rival >= near.len() {
+        return DrawnScale::Full;
+    }
+    let m = usual(near[near.len() / 2], 0.03);
+    // Near full size, the disagreeing ones are the drafter's typed overrides: leave them be.
+    if (m - 1.0).abs() < 0.03 {
+        return DrawnScale::Full;
+    }
+    let off = ratios.iter().filter(|(_, r)| (r / m - 1.0).abs() > 0.08).map(|(i, _)| *i).collect();
+    DrawnScale::Rough(m, off)
+}
+
+/// Every size in the drawing times `k` (about the origin), as a drawing drawn at a scale is read
+/// at full size. Angles and texts stay as they are.
+pub fn rescale(drawing: &mut Drawing, k: f64) {
+    let p = |q: Point| [q[0] * k, q[1] * k];
+    for e in &mut drawing.entities {
+        e.shape = match std::mem::replace(&mut e.shape, Shape::Other(String::new())) {
+            Shape::Line { a, b } => Shape::Line { a: p(a), b: p(b) },
+            Shape::Circle { centre, radius } => Shape::Circle { centre: p(centre), radius: radius * k },
+            Shape::Arc { centre, radius, start, end } => Shape::Arc { centre: p(centre), radius: radius * k, start, end },
+            Shape::Ellipse { centre, major, ratio } => Shape::Ellipse { centre: p(centre), major: p(major), ratio },
+            Shape::Polyline { vertices, closed } => Shape::Polyline { vertices: vertices.into_iter().map(|(q, b)| (p(q), b)).collect(), closed },
+            Shape::Text { at, text } => Shape::Text { at: p(at), text },
+            Shape::Dimension { kind, value, text, at, from, to, angle, lines } => {
+                Shape::Dimension { kind, value: value.map(|v| v * k), text, at: at.map(p), from: from.map(p), to: to.map(p), angle, lines: lines.map(|l| l.map(|pair| pair.map(p))) }
+            }
+            other => other,
+        };
+    }
+    drawing.precision *= k;
+}
+
+/// A section's hatching drawn as plain lines on the part's layer (not a HATCH), set aside onto a
+/// hatching layer as a scan's is (`scan::set_aside_hatching`): it is not part of any outline, so
+/// a hatched section is one region, and it still tells the cut faces.
+fn hatching_drawn_as_lines(entities: &mut [Entity]) {
+    let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+    for e in entities.iter() {
+        if let Shape::Line { a, b } = e.shape {
+            for p in [a, b] {
+                for k in 0..2 {
+                    lo[k] = lo[k].min(p[k]);
+                    hi[k] = hi[k].max(p[k]);
+                }
+            }
+        }
+    }
+    let size = (hi[0] - lo[0]).max(hi[1] - lo[1]);
+    if !(size > 0.0) {
+        return;
+    }
+    // (A HATCH's own lines, on a hatching layer already, help tell the family but keep their
+    // layer.)
+    let own: Vec<(usize, String)> = entities.iter().enumerate().filter(|(_, e)| e.layer.to_ascii_uppercase().contains("HATCH")).map(|(i, e)| (i, e.layer.clone())).collect();
+    crate::scan::set_aside_hatching(entities, 1e-6 * size, 0.01 * size);
+    for (i, layer) in own {
+        entities[i].layer = layer;
+    }
+}
+
+/// Ends left a hair apart where they were meant to meet (a line stopping 0.04 mm short of the arc
+/// it runs into, as hand-drafted CAD drawings often have), closed: an end that meets no other,
+/// and the nearest such end on the same layer and in the same style, each the other's nearest,
+/// within three ten-thousandths of the drawing's size. Only a line's or an open polyline's end
+/// moves, onto the other end (to halfway, when both can move); an arc or a circle stays exact.
+fn close_small_gaps(entities: &mut [Entity]) {
+    let dist = |a: Point, b: Point| (a[0] - b[0]).hypot(a[1] - b[1]);
+    // (entity, which end: 0 first, 1 last, its point, whether it can move)
+    let ends_of = |e: &Entity| -> Vec<(usize, Point, bool)> {
+        match &e.shape {
+            Shape::Line { a, b } => vec![(0, *a, true), (1, *b, true)],
+            Shape::Polyline { vertices, closed: false } if vertices.len() >= 2 => vec![(0, vertices[0].0, true), (1, vertices[vertices.len() - 1].0, true)],
+            Shape::Arc { centre, radius, start, end } => {
+                let at = |d: f64| [centre[0] + radius * d.to_radians().cos(), centre[1] + radius * d.to_radians().sin()];
+                vec![(0, at(*start), false), (1, at(*end), false)]
+            }
+            _ => Vec::new(),
+        }
+    };
+    let mut ends: Vec<(usize, usize, Point, bool)> = Vec::new();
+    for (i, e) in entities.iter().enumerate() {
+        for (k, p, m) in ends_of(e) {
+            ends.push((i, k, p, m));
+        }
+    }
+    if ends.len() < 2 {
+        return;
+    }
+    let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+    for &(_, _, p, _) in &ends {
+        for k in 0..2 {
+            lo[k] = lo[k].min(p[k]);
+            hi[k] = hi[k].max(p[k]);
+        }
+    }
+    let size = (hi[0] - lo[0]).max(hi[1] - lo[1]);
+    if size <= 0.0 {
+        return;
+    }
+    let (meet, gap) = (1e-6 * size, 3e-4 * size);
+    let cell = |p: Point| ((p[0] / gap).floor() as i64, (p[1] / gap).floor() as i64);
+    let mut grid: HashMap<(i64, i64), Vec<usize>> = HashMap::default();
+    for (n, &(_, _, p, _)) in ends.iter().enumerate() {
+        grid.entry(cell(p)).or_default().push(n);
+    }
+    let near = |n: usize, within: f64| -> Vec<usize> {
+        let p = ends[n].2;
+        let (cx, cy) = cell(p);
+        let mut out = Vec::new();
+        for dx in -1..=1 {
+            for dy in -1..=1 {
+                for &m in grid.get(&(cx + dx, cy + dy)).into_iter().flatten() {
+                    if ends[m].0 != ends[n].0 && dist(ends[m].2, p) <= within {
+                        out.push(m);
+                    }
+                }
+            }
+        }
+        out
+    };
+    let alike = |a: usize, b: usize| entities[ends[a].0].layer == entities[ends[b].0].layer && entities[ends[a].0].style == entities[ends[b].0].style;
+    let lone: Vec<bool> = (0..ends.len()).map(|n| near(n, meet).is_empty()).collect();
+    let nearest = |n: usize| -> Option<usize> {
+        near(n, gap).into_iter().filter(|&m| lone[m] && alike(n, m)).min_by(|&a, &b| dist(ends[a].2, ends[n].2).total_cmp(&dist(ends[b].2, ends[n].2)))
+    };
+    let mut moves: Vec<(usize, usize, Point)> = Vec::new();
+    for n in 0..ends.len() {
+        if !lone[n] {
+            continue;
+        }
+        let Some(m) = nearest(n) else { continue };
+        if m < n || nearest(m) != Some(n) {
+            continue; // each pair once, and only each other's nearest
+        }
+        let (a, b) = (ends[n], ends[m]);
+        match (a.3, b.3) {
+            (true, true) => {
+                let mid = [(a.2[0] + b.2[0]) / 2.0, (a.2[1] + b.2[1]) / 2.0];
+                moves.push((a.0, a.1, mid));
+                moves.push((b.0, b.1, mid));
+            }
+            (true, false) => moves.push((a.0, a.1, b.2)),
+            (false, true) => moves.push((b.0, b.1, a.2)),
+            (false, false) => {}
+        }
+    }
+    for (i, k, to) in moves {
+        match &mut entities[i].shape {
+            Shape::Line { a, b } => *(if k == 0 { a } else { b }) = to,
+            Shape::Polyline { vertices, .. } => {
+                let v = if k == 0 { 0 } else { vertices.len() - 1 };
+                vertices[v].0 = to;
+            }
+            _ => {}
+        }
+    }
 }
 
 /// The curves in a chain of points joined by straight segments (segment k from `pts[k]` to the
@@ -1310,7 +1536,8 @@ fn dimension(record: &Record) -> Shape {
         6 => DimensionKind::Ordinate,
         _ => DimensionKind::Other,
     };
-    let value = record.number(42).filter(|v| *v >= 0.0).or_else(|| measure(kind, record));
+    // (Many files store 0: then it is measured from its points.)
+    let value = record.number(42).filter(|v| *v > 0.0).or_else(|| measure(kind, record));
     let text = record.text(1).filter(|t| !t.is_empty()).map(str::to_string);
     let (from, to) = match kind {
         DimensionKind::Diameter => (record.point(15), record.point(10)),
@@ -1481,6 +1708,24 @@ mod tests {
         let mut entities = vec![Entity { shape: Shape::Polyline { vertices: v, closed: false }, layer: "0".into(), style: Style::Solid }];
         arcs_from_short_lines(&mut entities);
         assert!(matches!(entities[..], [Entity { shape: Shape::Arc { start, end, .. }, .. }] if start.abs() < 1e-6 && (end - 90.0).abs() < 1e-6), "{entities:?}");
+    }
+
+    #[test]
+    fn a_line_stopping_just_short_of_the_arc_it_meets_is_joined_to_it() {
+        // A 40 x 20 outline with an R5 end; the top line stops 0.01 short of the arc.
+        let arc = Entity { shape: Shape::Arc { centre: [40.0, 15.0], radius: 5.0, start: 0.0, end: 90.0 }, layer: "0".into(), style: Style::Solid };
+        let mut entities = vec![
+            line_entity([0.0, 20.0], [39.99, 20.0]),
+            arc,
+            line_entity([45.0, 15.0], [45.0, 0.0]),
+            line_entity([45.0, 0.0], [0.0, 0.0]),
+            line_entity([0.0, 0.0], [0.0, 20.0]),
+            // A separate line 1 away: no gap to close, left where it is.
+            line_entity([0.0, 21.0], [39.0, 21.0]),
+        ];
+        close_small_gaps(&mut entities);
+        assert!(matches!(entities[0].shape, Shape::Line { b, .. } if (b[0] - 40.0).abs() < 1e-9 && (b[1] - 20.0).abs() < 1e-9), "{:?}", entities[0]);
+        assert!(matches!(entities[5].shape, Shape::Line { a, b } if a == [0.0, 21.0] && b == [39.0, 21.0]));
     }
 
     #[test]

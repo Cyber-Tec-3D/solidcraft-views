@@ -134,6 +134,10 @@ impl Guest for Importer {
                 drawing.units = u;
             }
         }
+        // A DXF drawn at a scale: read at full size. Its dimensions say the scale (or the form
+        // does); where they only mostly agree, the drawing is not to scale, and those that
+        // disagree are set aside so they cannot pull the sketch out of shape.
+        let drawn = if is_dxf { read_at_scale(&mut drawing, scale) } else { None };
         let mut layout = views::find(&drawing, setting);
         // A scan's sizes, rounded to the step the drawing is dimensioned in, and its views found
         // again from them.
@@ -264,6 +268,9 @@ impl Guest for Importer {
         if let Some(info) = &from_photo {
             report::photo_items(&mut reply, &file.name, info);
         }
+        if let Some((found, given)) = &drawn {
+            report::dxf_scale_items(&mut reply, &file.name, found, *given);
+        }
         report::section_items(&mut reply, &layout, &sections);
         report::choice_items(&mut reply, &file.name, &drawing, units.filter(|_| !is_dxf), chosen_units);
         Ok(reply.to_string())
@@ -271,6 +278,32 @@ impl Guest for Importer {
 }
 
 /// "1:2" is 2 (the part twice the size drawn), "2:1" is 0.5, "1" is 1.
+/// A DXF drawn at a scale, read at full size: at the scale the form gives, else the one its
+/// dimensions say. Where they only mostly agree, the drawing is not to scale, and those that
+/// disagree are set aside (measured from the drawing, not typed) so they cannot pull the sketch
+/// out of shape. What was found, and whether the form gave it, for the report.
+fn read_at_scale(drawing: &mut dxf::Drawing, given: Option<f64>) -> Option<(dxf::DrawnScale, bool)> {
+    let found = match given {
+        Some(g) => dxf::DrawnScale::Exact(g),
+        None => dxf::drawn_scale(drawing),
+    };
+    match &found {
+        dxf::DrawnScale::Exact(k) => dxf::rescale(drawing, *k),
+        dxf::DrawnScale::Rough(k, off) => {
+            dxf::rescale(drawing, *k);
+            for &i in off {
+                let measured = dxf::measured_length(&drawing.entities[i]);
+                if let dxf::Shape::Dimension { text, value, .. } = &mut drawing.entities[i].shape {
+                    *text = None;
+                    *value = measured;
+                }
+            }
+        }
+        dxf::DrawnScale::Full => return None,
+    }
+    Some((found, given.is_some()))
+}
+
 fn parse_scale(text: &str) -> Option<f64> {
     let mut parts = text.split([':', '/']).map(|p| p.trim().parse::<f64>().ok());
     match (parts.next().flatten(), parts.next().flatten()) {
@@ -484,6 +517,8 @@ mod print_reports {
                     (dxf::read(&bytes).unwrap(), None)
                 };
                 let mut drawing = drawing;
+                let is_dxf = from_scan.is_none() && from_pdf.is_none() && from_photo.is_none();
+                let drawn = if is_dxf { read_at_scale(&mut drawing, None) } else { None };
                 let mut layout = views::find(&drawing, None);
                 if from_scan.is_some() || from_photo.is_some() {
                     let step = scan::step(0.5, drawing.precision);
@@ -510,6 +545,9 @@ mod print_reports {
                 }
                 if let Some(info) = &from_photo {
                     report::photo_items(&mut r, &name, info);
+                }
+                if let Some((found, given)) = &drawn {
+                    report::dxf_scale_items(&mut r, &name, found, *given);
                 }
                 report::section_items(&mut r, &layout, &sections);
                 println!("=== {}/{name}\n{}", dir.strip_prefix(&format!("{root}/")).unwrap_or(dir), r["summary"].as_str().unwrap());
