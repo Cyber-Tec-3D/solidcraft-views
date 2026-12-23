@@ -1063,6 +1063,23 @@ def hatched_bush():
     return doc
 
 
+def drill_template():
+    """A drilling template, as one is printed to tape on a board and drill through: a 200 x 200
+    plate outline with four 5 mm holes, and a target mark (a circle with a cross through it,
+    8 across) at each corner outside it, the marks lining up with each other as views would.
+    They are marks, not views. "3 MM PLATE" under it. Volume: 200 x 200 x 3 less the holes."""
+    doc, msp = setup()
+    box_lines(msp, 20, 20, 220, 220)
+    for x, y in [(60, 60), (180, 60), (60, 180), (180, 180)]:
+        msp.add_circle((x, y), 2.5)
+    for x, y in [(8, 8), (232, 8), (8, 232), (232, 232)]:
+        msp.add_circle((x, y), 2.0)
+        line(msp, (x - 4, y), (x + 4, y))
+        line(msp, (x, y - 4), (x, y + 4))
+    msp.add_text("3 MM PLATE", height=5).set_placement((90, 10))
+    return doc
+
+
 DRAWINGS = {
     "mounting-bracket": mounting_bracket,
     "flange-plate-inch": flange_plate_inch,
@@ -1091,6 +1108,7 @@ DRAWINGS = {
     "long-outline-plate": long_outline_plate,
     "drafted-hook": drafted_hook,
     "hatched-bush": hatched_bush,
+    "drill-template": drill_template,
 }
 
 

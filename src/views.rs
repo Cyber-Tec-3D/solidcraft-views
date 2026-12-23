@@ -247,7 +247,9 @@ pub fn find(drawing: &Drawing, setting: Option<Projection>) -> Layout {
     // lines (as CAD programs export text), a projection symbol, an arrowhead.
     let biggest = views.iter().map(|v| geom::width(v.extent).max(geom::height(v.extent))).fold(0.0, f64::max);
     views.retain(|v| {
-        let small = geom::width(v.extent).max(geom::height(v.extent)) < biggest * 0.04;
+        // (And a target or registration mark, a circle with lines crossing at its centre, as a
+        // drilling template or a sheet's corners have, is no view, however it lines up.)
+        let small = geom::width(v.extent).max(geom::height(v.extent)) < biggest * 0.04 || is_mark(drawing, &v.entities);
         if small {
             annotation += v.entities.len();
         }
@@ -560,6 +562,38 @@ fn touching_groups(pieces: &[(usize, Vec<Segment>, bool)], all: Extent, tol: f64
 
 /// Whether the group that surrounds everything is a border, not a view of a part with features
 /// inside it.
+/// A target mark: circles about one centre and straight lines through that centre reaching
+/// past the largest of them (at least two, not all parallel), and nothing else drawn solid.
+fn is_mark(drawing: &Drawing, entities: &[usize]) -> bool {
+    let solid: Vec<&Shape> = entities.iter().map(|&i| &drawing.entities[i]).filter(|e| e.style == Style::Solid).map(|e| &e.shape).collect();
+    let circles: Vec<(Point, f64)> = solid.iter().filter_map(|s| match s {
+        Shape::Circle { centre, radius } => Some((*centre, *radius)),
+        _ => None,
+    }).collect();
+    let Some(&(c, _)) = circles.first() else { return false };
+    let r = circles.iter().map(|x| x.1).fold(0.0, f64::max);
+    if circles.iter().any(|x| dist(x.0, c) > 1e-3 * r) {
+        return false;
+    }
+    let mut directions: Vec<f64> = Vec::new();
+    for s in &solid {
+        match s {
+            Shape::Circle { .. } => {}
+            Shape::Line { a, b } => {
+                // Through the centre, reaching past the circle at least one way.
+                let (u, w) = ([b[0] - a[0], b[1] - a[1]], [c[0] - a[0], c[1] - a[1]]);
+                let len = u[0].hypot(u[1]);
+                if len <= 0.0 || (u[0] * w[1] - u[1] * w[0]).abs() / len > 1e-3 * r || dist(*a, c).max(dist(*b, c)) <= r {
+                    return false;
+                }
+                directions.push(u[1].atan2(u[0]).rem_euclid(std::f64::consts::PI));
+            }
+            _ => return false,
+        }
+    }
+    directions.len() >= 2 && directions.iter().any(|d| (d - directions[0]).abs() > 0.1 && (d - directions[0]).abs() < std::f64::consts::PI - 0.1)
+}
+
 /// A group that is only a hole: its solid lines all circles or arcs about one centre.
 fn is_hole(drawing: &Drawing, group: &Group) -> bool {
     let Some(o) = group.outline else { return false };
