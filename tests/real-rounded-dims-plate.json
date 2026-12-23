@@ -1,0 +1,19 @@
+{
+  "entry": "drawing",
+  "description": "A plate whose corners are at odd places (-39.74, -61.72), dimensioned from points rounded to 0.1, as some programs export a dimension's points: each lands 0.04 off the corner it measures, and both are placed.",
+  "file": "drawings/real/rounded-dims-plate.dxf",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 39434.51332830868
+      }
+    },
+    "reply": {
+      "loss_report": {
+        "summary": "Made the part from its one view as a plate 5 mm thick (from the note on the drawing), cut 1 hole and placed 2 dimensions."
+      }
+    },
+    "tolerance": 1e-06
+  }
+}
