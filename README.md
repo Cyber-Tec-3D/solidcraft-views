@@ -464,9 +464,9 @@ solidcraft-cli plugin test dist/solidcraft-views --require-cases
 `cargo test` runs the reader, the view finder, the feature finder and the design writer on the
 drawings in `tests/drawings/`. `plugin test` opens each drawing in a real SolidCraft session and
 checks the report and the solid's volume. `python tools/check_parameters.py` then changes the
-imported parts' dimensions and checks the parts follow. The workflow runs them all on every push.
-`python tools/sweep_parameters.py` changes every parameter of every test drawing by 2% up and
-down and reports any feature that then fails.
+imported parts' dimensions and checks the parts follow, and `python tools/sweep_parameters.py`
+changes every parameter of every test drawing by 2% up and down and fails if any feature then
+fails to build. The workflow runs them all on every push.
 
 The test drawings are made by `tools/make_test_drawings.py` and
 `tools/make_realistic_drawings.py` (both need `pip install ezdxf`). The realistic ones, in

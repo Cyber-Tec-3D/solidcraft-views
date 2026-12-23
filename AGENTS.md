@@ -21,6 +21,7 @@ scripts/build.sh                                      # builds dist/solidcraft-v
 solidcraft-cli plugin check dist/solidcraft-views     # manifest and component
 solidcraft-cli plugin test dist/solidcraft-views --require-cases
 python3 tools/check_parameters.py                     # dimensions drive parts; no stray chamfers
+python3 tools/sweep_parameters.py                     # every parameter ±2%: parts still build
 ```
 
 `plugin test` opens every drawing in `tests/drawings/` inside SolidCraft's real plugin sandbox

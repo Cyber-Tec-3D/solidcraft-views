@@ -65,6 +65,11 @@ jobs:
       - name: Dimensions drive the part
         run: python3 tools/check_parameters.py ./solidcraft-cli
 
+      # Changes every parameter of every imported part by 2% up and down and fails if any
+      # feature then fails to build: a part that only works at exactly the drawn sizes.
+      - name: Parts survive small changes
+        run: python3 tools/sweep_parameters.py ./solidcraft-cli
+
       - uses: actions/upload-artifact@v4
         with:
           name: package
