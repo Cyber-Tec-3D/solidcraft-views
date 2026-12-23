@@ -1,0 +1,19 @@
+{
+  "entry": "drawing",
+  "description": "A hook hand-drafted at about ten times size on a sheet marked SCALE: N/A: most of its dimensions say 10:1, one does not, so it is read at 10:1 with that one set aside. Its top edge stops 0.04 short of the bend, its side view is drawn 0.3 taller than the front, and its dimensions store 0 as their value.",
+  "file": "drawings/real/drafted-hook.dxf",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 4.233628179866691
+      }
+    },
+    "reply": {
+      "loss_report": {
+        "summary": "Made the part from its front and left views and placed 4 dimensions (first-angle, assumed)."
+      }
+    },
+    "tolerance": 1e-06
+  }
+}

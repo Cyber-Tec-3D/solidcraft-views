@@ -128,7 +128,8 @@ row first, left to right). If the plugin gets a view wrong, or cannot tell which
 of a sketch that do not line up), open the drawing again and name them in **Views**: "1 top, 2
 front", "2 front, 1 plan, 3 right". Views not named are not used. **Units** overrides what a DXF
 says its units are, or gives units to one that says nothing (AutoCAD R12 files cannot). PDFs and
-scans are measured on the paper, so for them it is the **scale** that sets the size.
+scans are measured on the paper, so for them it is the **scale** that sets the size; for a DXF
+drawn at a scale, **Drawing scale** gives it when its dimensions do not.
 
 The part's lowest corner sits on the origin. The import report says what it did: the views it
 found and their sizes, the projection and where it came from, the part's size, and what it has not
@@ -399,6 +400,7 @@ are read as true ellipses (an elliptical arc as a polyline along it), and spline
 through points along them. A binary DXF is read as the same groups as an ASCII one.
 Details and pictorial views are not used; a front, top or side view drawn as a section is, and so is a section drawn apart (A-A) when it is labelled and its cutting plane is marked.
 A sheet drawn with both its edge and a frame inside it (as Creo and SolidWorks export one) has both set aside as borders. A curve exported as a run of short lines, or as a polyline of short straight segments (a laser-cutting file, a mesh export), is read as the arc or circle it follows, so the part has true round faces and rebuilds at once; a linear dimension across a circle from side to side is placed as its diameter.
+A DXF drawn at a scale (a detail at 5:1, a sketch at about ten times size) is read at full size: its dimensions' numbers against the lengths they measure give the scale, or **Drawing scale** does. When most agree but not all, the drawing is not to scale: it is read at the scale most agree on, so its shape is as drawn, and the ones that disagree by more than 8% are measured from it rather than typed, and the report says so. Line ends left a hair apart where they were meant to meet (a line stopping 0.04 mm short of an arc) are joined. When no two views line up exactly, views that line up to within 2% are used, and the report says by how much.
 
 ## Roadmap
 

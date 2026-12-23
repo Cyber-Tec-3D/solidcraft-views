@@ -1,0 +1,19 @@
+{
+  "entry": "drawing",
+  "description": "A bush whose sectioned front view has its hatching drawn as plain lines on the part's layer, with one centre line drawn through both views and dimensions that store 0 as their value.",
+  "file": "drawings/real/hatched-bush.dxf",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 7916.813487046281
+      }
+    },
+    "reply": {
+      "loss_report": {
+        "summary": "Made the part from its front and left views, cut 1 hole and placed 3 dimensions (first-angle, assumed)."
+      }
+    },
+    "tolerance": 1e-06
+  }
+}

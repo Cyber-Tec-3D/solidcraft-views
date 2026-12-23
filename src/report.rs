@@ -255,6 +255,9 @@ impl Report {
             let how = if layout.roles_given { " (as chosen)" } else { "" };
             item("info", "Views found", format!("view {}: {} view{how}", numbers[k], v.role.name()), format!("{}{extra}", self.size(&[geom::width(v.extent), geom::height(v.extent)])), "view");
         }
+        if layout.rough > 0.0 && layout.views.iter().filter(|v| v.role != Role::Other).count() > 1 {
+            item("degraded", "Views line up only roughly", file.into(), format!("No two views line up exactly; they were matched where they line up to within {}. Check the part against the drawing.", self.size(&[layout.rough])), "views-rough");
+        }
         let [x, y, z] = layout.part_size();
         if let (Some(x), Some(y), Some(z)) = (x, y, z) {
             item("info", "Part size", file.into(), format!("About {} (width x depth x height), as drawn.", self.size(&[x, y, z])), "part-size");
@@ -415,6 +418,33 @@ pub fn pdf_items(reply: &mut Value, file: &str, info: &crate::pdf::Read) {
 
 /// What the import form's choices changed: units chosen for a DXF (and what the file said), or
 /// units chosen for a drawing that has none to choose.
+/// A DXF drawn at a scale, read at full size (see `dxf::drawn_scale`).
+pub fn dxf_scale_items(reply: &mut Value, file: &str, found: &crate::dxf::DrawnScale, given: bool) {
+    let ratio = |k: f64| if k < 1.0 { format!("{}:1", round(1.0 / k)) } else { format!("1:{}", round(k)) };
+    let mut add = |severity: &str, title: &str, message: String, code: &str| {
+        if let Some(items) = reply["items"].as_array_mut() {
+            items.push(json!({"severity": severity, "title": title, "subject": file, "message": short(&message), "code": code}));
+        }
+    };
+    match found {
+        crate::dxf::DrawnScale::Exact(k) if given => add("info", "Scale", format!("Read at {}, as chosen when it was opened.", ratio(*k)), "dxf-scale"),
+        crate::dxf::DrawnScale::Exact(k) => add("info", "Scale", format!("Drawn at {}, as its dimensions say: read at full size.", ratio(*k)), "dxf-scale"),
+        crate::dxf::DrawnScale::Rough(k, off) => add(
+            "degraded",
+            "Not drawn to scale",
+            format!(
+                "Most of its dimensions say it is drawn at about {}, but not all: it was read at that scale, so its shape is as drawn and its sizes are only roughly right. {} that disagree{} with it by more than 8% {} set aside, measured from the drawing instead of typed. Check the part, and type the right sizes into Parameters.",
+                ratio(*k),
+                plural(off.len(), "dimension"),
+                if off.len() == 1 { "s" } else { "" },
+                if off.len() == 1 { "was" } else { "were" }
+            ),
+            "dxf-not-to-scale",
+        ),
+        crate::dxf::DrawnScale::Full => {}
+    }
+}
+
 pub fn choice_items(reply: &mut Value, file: &str, drawing: &Drawing, ignored: Option<Units>, replaced: Option<Units>) {
     let mut add = |severity: &str, title: &str, message: String, code: &str| {
         if let Some(items) = reply["items"].as_array_mut() {
