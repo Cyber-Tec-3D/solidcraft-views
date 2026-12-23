@@ -1,0 +1,19 @@
+{
+  "entry": "drawing",
+  "description": "A drilling template: a 200 x 200 plate outline with four holes and a target mark (a circle with a cross through it) at each corner outside it. The marks line up with each other as views would, but are marks, not views.",
+  "file": "drawings/real/drill-template.dxf",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 119764.38055098076
+      }
+    },
+    "reply": {
+      "loss_report": {
+        "summary": "Made the part from its one view as a plate 3 mm thick (from the note on the drawing) and cut 4 holes."
+      }
+    },
+    "tolerance": 1e-06
+  }
+}
