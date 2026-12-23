@@ -7,6 +7,7 @@ the repository root after building:  python tools/sweep_parameters.py [path/to/s
 """
 
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -41,7 +42,7 @@ def main():
         out = Path(tmp)
         subprocess.run([CLI, "plugin", "test", "dist/solidcraft-views", "--out", str(out / "designs")], capture_output=True)
         designs = sorted((out / "designs").glob("*.sc"))
-        with ThreadPoolExecutor(2) as pool:
+        with ThreadPoolExecutor(os.cpu_count() or 2) as pool:
             results = list(pool.map(lambda d: sweep(d, out), designs))
     bad = 0
     for name, count, failing in results:
