@@ -274,6 +274,10 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
         let slack = 3.0 * drawing.precision * scale;
         let mut why = "it measures to a point no sketch has, such as the middle of an edge";
         let mut done = false;
+        let mut tried = false;
+        // A CAD drawing's dimension can measure from points rounded off (every coordinate to 0.1,
+        // say, where the edge is at 39.74): it lands within half that rounding of the edge.
+        let rounded = rounding(&[*from, *to]).map_or(0.0, |r| r / 2.0 * scale);
         // First on the sketch of the view both its ends are on; then, for an across or up
         // dimension one end of which is off to the side of a view (its extension line drawn out
         // past the outline, from a centre line or an edge), on that view.
@@ -291,8 +295,10 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
                 }
             };
             let (a, b) = (step.placement.place(from), step.placement.place(to));
+            tried = true;
             let param = format!("d{}", next_param + 1);
             let before = step.sketch.dimensions.len();
+            let slack = slack.max(rounded);
             let result = step.sketch.dimension(*kind, a, b, *angle, value, &param, slack);
             if matches!(result, Ok(None)) && step.sketch.dimensions.len() > before && matches!(kind, DimensionKind::Diameter | DimensionKind::Radius) {
                 let d = |p: Point, q: Point| ((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2)).sqrt();
@@ -326,6 +332,9 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
                 Err(None) => {}
             }
         }
+        }
+        if !done && !tried {
+            why = "it is not on any of the views used (on a detail, a pictorial, a view not used or off to the side)";
         }
         if done { placed.push(i) } else { unplaced.push((i, why)) }
     }
@@ -674,6 +683,14 @@ pub fn dimension_value(measured: Option<f64>, text: Option<&str>) -> Option<f64>
         Ok(v) if v > 0.0 => Some(v),
         _ => measured.filter(|v| *v > 0.0),
     }
+}
+
+/// The rounding a dimension's points show: 0.1 or 0.01, where every coordinate is a whole
+/// multiple of it (to a millionth) and not all of ten times it. None for points not rounded so,
+/// and for whole numbers (a drawing laid out on whole numbers is exact).
+fn rounding(points: &[Point]) -> Option<f64> {
+    let multiple = |step: f64| points.iter().flatten().all(|v| ((v / step).round() * step - v).abs() < 1e-6);
+    [0.1, 0.01].into_iter().find(|&step| multiple(step) && !multiple(10.0 * step))
 }
 
 fn body_name(_file: &str) -> String {
@@ -2104,6 +2121,14 @@ mod tests {
         assert_eq!(pocket["profiles"]["loops"][0].as_array().unwrap().len(), 4);
         assert_eq!((pocket["extent"]["distance"].as_str(), pocket["extent"]["start_offset"].as_str()), (Some("d6"), Some("d2 - d6")));
         assert!(d.contains(&("Right view".into(), "distance_x".into(), 50.0)));
+    }
+
+    #[test]
+    fn a_dimension_rounded_to_a_tenth_shows_that_rounding_and_exact_ones_none() {
+        assert_eq!(rounding(&[[-39.7, -161.7], [-39.7, -61.7]]), Some(0.1));
+        assert_eq!(rounding(&[[12.35, 0.0], [20.0, 0.0]]), Some(0.01));
+        assert_eq!(rounding(&[[60.0, 0.0], [120.0, 40.0]]), None);
+        assert_eq!(rounding(&[[39.7413, 0.0], [0.0, 0.0]]), None);
     }
 
     #[test]

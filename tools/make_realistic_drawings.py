@@ -1080,6 +1080,19 @@ def drill_template():
     return doc
 
 
+def rounded_dims_plate():
+    """A 5 mm plate 80 x 100, its corners at odd places (-39.74, -61.72), dimensioned from points
+    rounded to 0.1 (-39.7, -61.7), as some programs export a dimension's points: each lands
+    0.04 off the corner it measures. "5 MM PLATE" under it. Volume: 80 x 100 x 5."""
+    doc, msp = setup()
+    box_lines(msp, -39.74, -61.72, 40.26, 38.28)
+    msp.add_circle((0.26, -11.72), 6)
+    dim(msp, (-39.7, -72.0), (-39.7, -61.7), (40.3, -61.7), text="80", layer="0")
+    dim(msp, (50.0, -61.7), (40.3, -61.7), (40.3, 38.3), angle=90, text="100", layer="0")
+    msp.add_text("5 MM PLATE", height=4).set_placement((-20, -90))
+    return doc
+
+
 DRAWINGS = {
     "mounting-bracket": mounting_bracket,
     "flange-plate-inch": flange_plate_inch,
@@ -1109,6 +1122,7 @@ DRAWINGS = {
     "drafted-hook": drafted_hook,
     "hatched-bush": hatched_bush,
     "drill-template": drill_template,
+    "rounded-dims-plate": rounded_dims_plate,
 }
 
 
