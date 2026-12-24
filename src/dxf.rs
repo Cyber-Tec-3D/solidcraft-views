@@ -491,7 +491,7 @@ pub fn read(bytes: &[u8]) -> Result<Drawing, ReadError> {
 /// eight lines or more, joined end to end on one layer and in one style, whose corners all lie on
 /// one circle (to a five-hundredth of its radius) and turn the same way by under 20° each; a chain
 /// of lines that only turns at corners (a part's straight edges) is left as it is.
-fn arcs_from_short_lines(entities: &mut Vec<Entity>) {
+pub(crate) fn arcs_from_short_lines(entities: &mut Vec<Entity>) {
     let dist = |a: Point, b: Point| (a[0] - b[0]).hypot(a[1] - b[1]);
     let lines: Vec<usize> = (0..entities.len()).filter(|&i| matches!(entities[i].shape, Shape::Line { .. })).collect();
     let ends = |e: &Entity| match e.shape {

@@ -19,6 +19,8 @@ the lines, filled arrowheads and text they are drawn with, and text as text. Var
                             inches at 1:2 from its dimensions
   stroked-dims-block.pdf    the block printed half size, no scale note, its numbers drawn as
                             lines with a stroke font (no text in the file)
+  staircase-plate.pdf       the plate, its circles printed as short lines on a 0.06 pt grid
+                            (a staircase, as LibreCAD prints curves)
   sectioned-block.pdf       the sectioned block (a full section with its hatching as lines),
                             printed for the scan of it on a busy sheet (make_test_scans.py)
 
@@ -80,9 +82,10 @@ STROKE_FONT = {
 
 
 class Printer:
-    def __init__(self, c, scale, origin, broken_dashes=False, one_weight=None, weights=(0.5, 0.25), dash=1.0, hidden=None, stroke_font=False):
+    def __init__(self, c, scale, origin, broken_dashes=False, one_weight=None, weights=(0.5, 0.25), dash=1.0, hidden=None, stroke_font=False, staircase=0.0):
         self.c, self.k, self.origin, self.broken = c, PT / scale, origin, broken_dashes
         self.stroke_font = stroke_font
+        self.staircase = staircase
         self.one_weight = one_weight
         self.weights = weights
         self.dash = dash
@@ -119,11 +122,30 @@ class Printer:
         self.style(kind)
         self.c.line(*self.p(*a), *self.p(*b))
 
+    def stairs(self, x, y, rr, start, sweep):
+        """A curve as LibreCAD prints it: short straight lines, their points rounded to a grid
+        `staircase` points across."""
+        g = self.staircase
+        n = max(16, int(abs(sweep) / 360 * 2 * math.pi * rr / (2 * g)))
+        pts = []
+        for i in range(n + 1):
+            a = math.radians(start + sweep * i / n)
+            q = (round((x + rr * math.cos(a)) / g) * g, round((y + rr * math.sin(a)) / g) * g)
+            if not pts or q != pts[-1]:
+                pts.append(q)
+        path = self.c.beginPath()
+        path.moveTo(*pts[0])
+        for q in pts[1:]:
+            path.lineTo(*q)
+        self.c.drawPath(path, stroke=1, fill=0)
+
     def arc(self, centre, r, start, end, kind):
         self.style(kind)
         x, y = self.p(*centre)
         rr = r * self.k
         sweep = (end - start) % 360 or 360
+        if self.staircase:
+            return self.stairs(x, y, rr, start, sweep)
         path = self.c.beginPath()
         path.arc(x - rr, y - rr, x + rr, y + rr, startAng=start, extent=sweep)
         self.c.drawPath(path, stroke=1, fill=0)
@@ -131,6 +153,8 @@ class Printer:
     def circle(self, centre, r, kind):
         self.style(kind)
         x, y = self.p(*centre)
+        if self.staircase:
+            return self.stairs(x, y, r * self.k, 0, 360)
         self.c.circle(x, y, r * self.k, stroke=1, fill=0)
 
     def fill(self, points):
@@ -206,7 +230,7 @@ class Printer:
                 self.entity(doc, v, None if t == "INSERT" else "THIN")
 
 
-def print_pdf(dxf, pdf, scale=1.0, notes=(), broken_dashes=False, rotate=False, one_weight=None, weights=(0.5, 0.25), dash=1.0, hidden=None, cover=False, stroked_notes=0, leaders=(), stroke_font=False):
+def print_pdf(dxf, pdf, scale=1.0, notes=(), broken_dashes=False, rotate=False, one_weight=None, weights=(0.5, 0.25), dash=1.0, hidden=None, cover=False, stroked_notes=0, leaders=(), stroke_font=False, staircase=0.0):
     """`dash`: the dash patterns' unit, in points (1: the patterns' numbers are points; PT: they
     are millimetres, as ISO 128 dashes on a printed page are). `hidden`: the hidden lines' own
     pattern (dash, gap), in the same unit, in place of the usual. `stroked_notes`: that many
@@ -215,7 +239,9 @@ def print_pdf(dxf, pdf, scale=1.0, notes=(), broken_dashes=False, rotate=False, 
     leaders, as Creo prints them: each (from, to, characters), points in drawing units, the
     leader a plain line from a point on the outline to the note, the note's characters drawn as
     strokes (closed letters among them: D, O, B) just past its end. `stroke_font`: all lettering
-    drawn with a stroke font, as lines, with no text in the PDF."""
+    drawn with a stroke font, as lines, with no text in the PDF. `staircase`: circles and arcs
+    drawn as short lines with their points rounded to a grid that many points across, as LibreCAD
+    prints them."""
     doc = ezdxf.readfile(dxf)
     msp = doc.modelspace()
     # The drawing's lower-left corner on the paper's.
@@ -233,7 +259,7 @@ def print_pdf(dxf, pdf, scale=1.0, notes=(), broken_dashes=False, rotate=False, 
         for i, line in enumerate(["GENERAL NOTES", "1. ALL DIMENSIONS IN MM", "2. REMOVE SHARP EDGES", "3. MATERIAL: 6082-T6", "SHEET 2: VIEWS"]):
             c.drawString(30 * PT, h - (60 + 8 * i) * PT, line)
         c.showPage()
-    printer = Printer(c, scale, origin, broken_dashes, one_weight, weights, dash, hidden, stroke_font)
+    printer = Printer(c, scale, origin, broken_dashes, one_weight, weights, dash, hidden, stroke_font, staircase)
     for e in msp:
         printer.entity(doc, e)
     for i, note in enumerate(notes):
@@ -312,6 +338,8 @@ def main():
     # The block printed half size, no scale note, every number drawn as strokes: the scale only
     # its dimensions say.
     print_pdf(d / "block-with-pocket.dxf", OUT / "stroked-dims-block.pdf", scale=2.0, stroke_font=True)
+    # The plate with its circles printed as LibreCAD prints them: short lines on a 0.06 pt grid.
+    print_pdf(d / "plate-with-holes.dxf", OUT / "staircase-plate.pdf", notes=["SCALE 1:1"], staircase=0.06)
     # The inch flange plate printed half size (an inch is 12.7 mm of paper), no scale note: its
     # dimensions say both the scale and that they are in inches.
     print_pdf(d / "real" / "flange-plate-inch.dxf", OUT / "flange-plate-inch.pdf", scale=2 / 25.4)
