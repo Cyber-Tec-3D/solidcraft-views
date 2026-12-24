@@ -398,6 +398,12 @@ fn sections<'a>(groups: &'a [Group<'a>]) -> HashMap<String, Vec<Record<'a>>> {
 }
 
 pub fn read(bytes: &[u8]) -> Result<Drawing, ReadError> {
+    // A DWG holds the same drawing in AutoCAD's own format: written out as a DXF's groups, it is
+    // read the same way.
+    if crate::dwg::is_dwg(bytes) {
+        let text = crate::dwg::to_dxf(bytes).map_err(ReadError::Malformed)?;
+        return read(text.as_bytes());
+    }
     // A binary DXF holds the same groups as an ASCII one: written out as text, it is read the
     // same way.
     let ascii;

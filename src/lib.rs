@@ -12,6 +12,7 @@ wit_bindgen::generate!({ path: "wit", world: "importer-plugin" });
 mod assembly;
 mod callouts;
 mod design;
+mod dwg;
 mod dxf;
 mod features;
 mod fillets;
@@ -482,7 +483,7 @@ mod print_reports {
             let mut names: Vec<String> = std::fs::read_dir(dir)
                 .unwrap()
                 .filter_map(|e| e.ok()?.file_name().into_string().ok())
-                .filter(|n| [".dxf", ".pdf", ".png", ".jpg"].iter().any(|x| n.ends_with(x)))
+                .filter(|n| [".dxf", ".dwg", ".pdf", ".png", ".jpg"].iter().any(|x| n.ends_with(x)))
                 .filter(|n| only.as_ref().is_none_or(|p| p.ends_with(&format!("/{n}"))))
                 .collect();
             names.sort();

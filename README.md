@@ -5,7 +5,7 @@ to-scale part from the views on a drawing: front, top and side.
 
 The plan is for it to read:
 
-- **DXF and PDF drawings** from other CAD programs;
+- **DXF, DWG and PDF drawings** from other CAD programs;
 - **scans and photos** of paper drawings;
 - **crude field sketches**, drawn by hand and not to scale, with the dimensions written on;
 - **photos of the object itself**, with a printed marker in the shot for scale.
@@ -19,7 +19,7 @@ for the whole idea.
 
 ## What it does now
 
-Version 0.32.0 opens a DXF, vector PDF or scanned drawing as a part, driven by the drawing's dimensions. Open it with **File › Open** or drag it onto
+Version 0.32.0 opens a DXF, DWG, vector PDF or scanned drawing as a part, driven by the drawing's dimensions. Open it with **File › Open** or drag it onto
 SolidCraft (or use **Plugins › Model from Views › Drawing views** if SolidCraft's own DXF reader
 takes File › Open), choose the projection if the drawing doesn't make it clear, and it opens as a
 new design with:
@@ -405,6 +405,11 @@ inserted (scaled, turned, mirrored, in arrays, nested), so a view or title block
 counts. Entities AutoCAD saves facing down after a mirror are read the right way round. Ellipses
 are read as true ellipses (an elliptical arc as a polyline along it), and splines as polylines
 through points along them. A binary DXF is read as the same groups as an ASCII one.
+
+A DWG file (AutoCAD 2000 to 2018, AC1015 to AC1032) is read too, with the pure-Rust `opendwg`
+crate: its layers, blocks and model-space entities are written out as a DXF's groups and read as
+above, so a DWG gives the same part as the same drawing saved as DXF. DWGs from before AutoCAD
+2000 (R14 and older) are not read: the report says to save them as DXF or as a newer DWG.
 Details and pictorial views are not used; a front, top or side view drawn as a section is, and so is a section drawn apart (A-A) when it is labelled and its cutting plane is marked.
 A sheet drawn with both its edge and a frame inside it (as Creo and SolidWorks export one) has both set aside as borders. A curve exported as a run of short lines, or as a polyline of short straight segments (a laser-cutting file, a mesh export), is read as the arc or circle it follows, so the part has true round faces and rebuilds at once; a linear dimension across a circle from side to side is placed as its diameter.
 A DXF drawn at a scale (a detail at 5:1, a sketch at about ten times size) is read at full size: its dimensions' numbers against the lengths they measure give the scale, or **Drawing scale** does. When most agree but not all, the drawing is not to scale: it is read at the scale most agree on, so its shape is as drawn, and the ones that disagree by more than 8% are measured from it rather than typed, and the report says so. Line ends left a hair apart where they were meant to meet (a line stopping 0.04 mm short of an arc) are joined. When no two views line up exactly, views that line up to within 2% are used, and the report says by how much. A dimension measuring from points rounded to 0.1 or 0.01 (39.7 where the corner is at 39.74, as some programs export them) lands on the edge it means. A hole's note ("6x Ø4 ↧6", "Ø3.4 THRU", "Ø4 DEPTH 6.7", "Ø8 12 DEEP", "M6 TAP THRU") is read, the hole found by the leader pointing into it or else by the diameter it gives: its depth is used where the other views show none (a blind hole is not cut through), and a thread (M3, 10-24 UNC, a tap) is reported, the hole cut at its drawn size. A drawing of several parts (an assembly with a parts list, parts named with their materials such as "BUSHING - BRASS", or a sheet giving how many to make of each part, "Q4 - [x2]") is read as one part, and the summary and the report say so. A target or registration mark (a circle with lines crossing at its centre, as a drilling template's corners have) is a mark, not a view, however it lines up.

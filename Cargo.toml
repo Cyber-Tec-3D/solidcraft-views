@@ -6,6 +6,8 @@ edition = "2024"
 publish = false
 
 [dependencies]
+# Reads DWG files (AutoCAD 2000 to 2018); pure Rust, no unsafe code.
+opendwg = "0.1.0"
 # Decompresses PDF streams; pure Rust, so it builds for the plugin.
 miniz_oxide = "0.8.9"
 # Decode scanned drawings; pure Rust.
@@ -22,3 +24,9 @@ crate-type = ["cdylib"]
 opt-level = "s"
 lto = true
 strip = true
+
+[[example]]
+# Writes the DWG test drawing: cargo run --release --example make_test_dwg
+name = "make_test_dwg"
+path = "tools/make_test_dwg.rs"
+crate-type = ["bin"]
