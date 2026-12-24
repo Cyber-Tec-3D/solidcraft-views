@@ -1,0 +1,19 @@
+{
+  "entry": "drawing",
+  "description": "A block drawn simply: its top view shows four 5 mm holes and a 6 mm one, its front view no hidden lines for them. The note \"4x Ø5 ↧8\" makes the four blind, 8 deep (cut through without it); \"M6 TAP THRU\" on a leader is reported as a thread not modelled.",
+  "file": "drawings/real/noted-holes-block.dxf",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 46806.194791635884
+      }
+    },
+    "reply": {
+      "loss_report": {
+        "summary": "Made the part from its front and top views, cut 5 holes and placed 3 dimensions (third-angle, as the drawing says)."
+      }
+    },
+    "tolerance": 1e-06
+  }
+}

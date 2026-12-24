@@ -827,7 +827,7 @@ fn sketch(drawing: &Drawing, entities: &[usize], placement: &Placement) -> Sketc
                     }
                 }
             }
-            Shape::Dimension { .. } | Shape::Text { .. } | Shape::Other(_) => {}
+            Shape::Dimension { .. } | Shape::Text { .. } | Shape::Leader { .. } | Shape::Other(_) => {}
         }
         if !ids.is_empty() {
             s.of_entity.insert(i, ids);
