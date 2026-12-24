@@ -5,8 +5,8 @@
 use crate::callouts::plain;
 use crate::dxf::{Drawing, Shape};
 
-const MATERIALS: [&str; 16] = [
-    "STEEL", "BRASS", "BRONZE", "CAST IRON", "IRON", "ALUMINIUM", "ALUMINUM", "COPPER", "NYLON", "ACETAL", "DELRIN", "PTFE", "RUBBER", "PLASTIC", "WOOD", "PLYWOOD",
+const MATERIALS: [&str; 17] = [
+    "STEEL", "BRASS", "BRONZE", "CAST IRON", "IRON", "ALUMINIUM", "ALUMINUM", "COPPER", "NYLON", "ACETAL", "DELRIN", "PTFE", "RUBBER", "PLASTIC", "WOOD", "PLYWOOD", "TITANIUM",
 ];
 
 /// What shows the drawing has several parts, in a few words, quoting it; None if nothing does.
@@ -35,6 +35,21 @@ pub fn several_parts(drawing: &Drawing) -> Option<String> {
     if named.len() >= 2 && materials.len() >= 2 {
         let quoted: Vec<String> = named.iter().take(3).map(|(k, _)| format!("\"{}\"", texts[*k])).collect();
         return Some(format!("it names parts of different materials ({})", quoted.join(", ")));
+    }
+    // Parts each named over their material in brackets: "MOTOR COUPLING" over "(MILD STEEL)",
+    // "FLEXIBLE COUPLING" over "(RUBBER TUBING 3/16" ID)": two or more different ones (one
+    // part's material can be written twice).
+    let mut bracketed: Vec<usize> = Vec::new();
+    for k in 0..upper.len() {
+        let t = upper[k].trim();
+        let material = t.starts_with('(') && MATERIALS.iter().any(|m| t.contains(m));
+        if material && !bracketed.iter().any(|&j| upper[j].trim() == t) {
+            bracketed.push(k);
+        }
+    }
+    if bracketed.len() >= 2 {
+        let quoted: Vec<String> = bracketed.iter().take(3).map(|k| format!("\"{}\"", texts[*k])).collect();
+        return Some(format!("it names several parts' materials ({})", quoted.join(", ")));
     }
     // A sheet of parts, each with how many to make: "Q4 - [x2]", "BRACKET (2 OFF)".
     let counted: Vec<usize> = (0..upper.len())
@@ -67,6 +82,8 @@ mod tests {
         assert!(several_parts(&drawing(&["BUSHING - BRASS", "BEARING - STEEL", "SUPPORT - CAST IRON"])).unwrap().contains("BUSHING - BRASS"));
         assert!(several_parts(&drawing(&["Q4 - [x2]", "Q9 - [x8]", "Q3"])).is_some());
         assert!(several_parts(&drawing(&["ITEM", "PART NO.", "QTY"])).is_some());
+        assert!(several_parts(&drawing(&["MOTOR COUPLING", "(MILD STEEL)", "FLEXIBLE COUPLING", "(RUBBER TUBING 3/16\" ID)"])).is_some());
+        assert!(several_parts(&drawing(&["BRACKET", "(MILD STEEL)", "SEE NOTE", "(MILD STEEL)"])).is_none());
         // One part's notes: a material, screws to fit.
         assert!(several_parts(&drawing(&["MATERIAL: STEEL", "6. Screws ISO 7045: M3x6 (2 pcs) at H2, H4", "PLATE - STEEL"])).is_none());
     }
