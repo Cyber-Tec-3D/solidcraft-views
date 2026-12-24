@@ -1,0 +1,19 @@
+{
+  "entry": "drawing",
+  "description": "The block printed half size with no scale note, every number drawn as lines with a stroke font and no text in the PDF: the numbers are read off the strokes, so the dimensions give the scale (1:2) and the part is full size.",
+  "file": "drawings/pdf/stroked-dims-block.pdf",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 112000
+      }
+    },
+    "reply": {
+      "loss_report": {
+        "summary": "Made the part from its front, top and right views, cut 1 pocket and placed 5 dimensions (third-angle, from the layout)."
+      }
+    },
+    "tolerance": 1e-06
+  }
+}

@@ -223,7 +223,11 @@ CAD sense, so the plugin works them out:
 - Sizes are snapped to the micrometre, so the PDF's rounding does not leave faces that should
   meet a hair apart.
 
-Not yet: encrypted PDFs, more than one page read together, and text drawn as lines read as text.
+- **Lettering drawn as strokes** (a CAD program's stroke font, no text in the PDF): numbers are
+  read off the strokes as a scan's are (with a point in front, ".53", and a degree sign after,
+  "15°"), become text, and their strokes are taken out of the drawing. Words are not read yet.
+
+Not yet: encrypted PDFs, more than one page read together, and words drawn as lines read as text.
 
 ### Scans
 
