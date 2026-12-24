@@ -167,10 +167,12 @@ class Printer:
                 self.entity(doc, v, None if t == "INSERT" else "THIN")
 
 
-def print_pdf(dxf, pdf, scale=1.0, notes=(), broken_dashes=False, rotate=False, one_weight=None, weights=(0.5, 0.25), dash=1.0, hidden=None, cover=False):
+def print_pdf(dxf, pdf, scale=1.0, notes=(), broken_dashes=False, rotate=False, one_weight=None, weights=(0.5, 0.25), dash=1.0, hidden=None, cover=False, stroked_notes=0):
     """`dash`: the dash patterns' unit, in points (1: the patterns' numbers are points; PT: they
     are millimetres, as ISO 128 dashes on a printed page are). `hidden`: the hidden lines' own
-    pattern (dash, gap), in the same unit, in place of the usual."""
+    pattern (dash, gap), in the same unit, in place of the usual. `stroked_notes`: that many
+    characters of notes drawn as strokes, not text, as Creo and some other programs print
+    lettering (thousands of short lines, many of them slanted alike)."""
     doc = ezdxf.readfile(dxf)
     msp = doc.modelspace()
     # The drawing's lower-left corner on the paper's.
@@ -193,6 +195,22 @@ def print_pdf(dxf, pdf, scale=1.0, notes=(), broken_dashes=False, rotate=False, 
         printer.entity(doc, e)
     for i, note in enumerate(notes):
         printer.text((origin[0] + 5 * scale, origin[1] - 10 * scale - i * 6 * scale), note, 3.5 * scale)
+    if stroked_notes:
+        # Characters 2.5 mm high, 2 mm apart, in lines of 120, across the top of the sheet,
+        # each drawn as its strokes: A, N, Z, V, K and M in an irregular order, as words are.
+        glyphs = [
+            [((0, 0), (0.8, 2.5)), ((0.8, 2.5), (1.6, 0)), ((0.3, 1.0), (1.3, 1.0))],
+            [((0, 0), (0, 2.5)), ((0, 2.5), (1.6, 0)), ((1.6, 0), (1.6, 2.5))],
+            [((0, 2.5), (1.6, 2.5)), ((1.6, 2.5), (0, 0)), ((0, 0), (1.6, 0))],
+            [((0, 2.5), (0.8, 0)), ((0.8, 0), (1.6, 2.5))],
+            [((0, 0), (0, 2.5)), ((0, 1.1), (1.5, 2.5)), ((0.5, 1.6), (1.6, 0))],
+            [((0, 0), (0, 2.5)), ((0, 2.5), (0.8, 1.2)), ((0.8, 1.2), (1.6, 2.5)), ((1.6, 2.5), (1.6, 0))],
+        ]
+        c.setLineWidth(0.25 * PT)
+        for k in range(stroked_notes):
+            x, y = (12 + (k % 120) * 2.0) * PT, (215 + (k // 120) * 3.5) * PT
+            for a, b in glyphs[(k * 7 + k // 5) % 6]:
+                c.line(x + a[0] * PT, y + a[1] * PT, x + b[0] * PT, y + b[1] * PT)
     c.showPage()
     c.save()
     if rotate:
@@ -233,6 +251,7 @@ def main():
     print_pdf(d / "real" / "field-sketch.dxf", OUT / "field-sketch.pdf")
     print_pdf(d / "plate-with-holes.dxf", OUT / "two-page-plate.pdf", notes=["SCALE 1:1"], cover=True)
     print_pdf(d / "real" / "sectioned-block.dxf", OUT / "sectioned-block.pdf", notes=["SCALE 1:1"])
+    print_pdf(d / "real" / "sectioned-block.dxf", OUT / "stroked-notes-block.pdf", notes=["SCALE 1:1"], stroked_notes=2400)
     for f in sorted(OUT.glob("*.pdf")):
         print(f"wrote tests/drawings/pdf/{f.name}")
 

@@ -975,8 +975,15 @@ fn mark_dimensions(entities: &mut [Entity], arrows: &[[Point; 2]], fuzz: f64, th
     let small = 3.0 / MM_PER_PT;
     let short_lines: Vec<(usize, Point, Point)> = lines.iter().copied().filter(|&(_, a, b)| dist(a, b) < small).collect();
     let mut marks = marks;
+    // (Their ends through a grid: which short line meets a point is asked of every one.)
+    let short_ends: Vec<Point> = short_lines.iter().flat_map(|&(_, a, b)| [a, b]).collect();
+    let near_short = crate::scan::Points::new(&short_ends, 0.05);
     for &(i, a, b) in &short_lines {
-        let joined = |p: Point, not: &[usize]| short_lines.iter().find(|&&(j, c, d)| !not.contains(&j) && (dist(c, p) < 0.05 || dist(d, p) < 0.05)).copied();
+        let joined = |p: Point, not: &[usize]| {
+            let mut found: Vec<usize> = near_short.within(p, 0.05).into_iter().map(|e| e / 2).collect();
+            found.dedup();
+            found.into_iter().map(|n| short_lines[n]).find(|&(j, c, d)| !not.contains(&j) && (dist(c, p) < 0.05 || dist(d, p) < 0.05))
+        };
         let Some((j, c, d)) = joined(b, &[i]) else { continue };
         let third = if dist(c, b) < 0.05 { d } else { c };
         let Some((k, e, f)) = joined(third, &[i, j]) else { continue };
@@ -1421,6 +1428,20 @@ fn mark_centre_lines(entities: &mut [Entity], fuzz: f64) {
         Shape::Line { a, b } => Some((a, b)),
         _ => None,
     }).collect();
+    // Only hidden lines all but parallel to a line can be its sides: by direction, in degree
+    // buckets. One long enough that a degree off would put its ends `tol` apart across the line
+    // is in its own bucket alone; a shorter one could be off by more and still count, so it is
+    // looked at for every line. (The same answers as looking at every pair, far fewer pairs.)
+    let angle = |p: Point, q: Point| (q[1] - p[1]).atan2(q[0] - p[0]).to_degrees().rem_euclid(180.0);
+    let mut buckets: Vec<Vec<usize>> = vec![Vec::new(); 180];
+    let mut always: Vec<usize> = Vec::new();
+    for (i, &(p, q)) in hidden.iter().enumerate() {
+        if dist(p, q) * 1f64.to_radians().sin() >= tol {
+            buckets[(angle(p, q) as usize).min(179)].push(i);
+        } else {
+            always.push(i);
+        }
+    }
     for e in entities.iter_mut() {
         let Shape::Line { a, b } = e.shape else { continue };
         if e.style != Style::Solid || e.layer == DIMENSION_LAYER {
@@ -1433,8 +1454,13 @@ fn mark_centre_lines(entities: &mut [Entity], fuzz: f64) {
         let mid = [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0];
         let dir = [(b[0] - a[0]) / len, (b[1] - a[1]) / len];
         let through_circle = circles.iter().any(|&(c, r)| dist(c, mid) < 1e-3 * r.max(1.0) + tol && len > 2.0 * r);
-        let between_hidden = hidden.iter().enumerate().any(|(i, &(p1, q1))| {
-            hidden.iter().skip(i + 1).any(|&(p2, q2)| {
+        let k = (angle(a, b) as usize).min(179);
+        let mut near: Vec<usize> = [(k + 179) % 180, k, (k + 1) % 180].iter().flat_map(|&j| buckets[j].iter().copied()).chain(always.iter().copied()).collect();
+        near.sort_unstable();
+        near.dedup();
+        let candidates: Vec<(Point, Point)> = near.iter().map(|&i| hidden[i]).collect();
+        let between_hidden = candidates.iter().enumerate().any(|(i, &(p1, q1))| {
+            candidates.iter().skip(i + 1).any(|&(p2, q2)| {
                 // Both parallel to this line, on opposite sides at the same distance, and this line
                 // running past both ends of both.
                 let side = |p: Point| (p[0] - a[0]) * dir[1] - (p[1] - a[1]) * dir[0];

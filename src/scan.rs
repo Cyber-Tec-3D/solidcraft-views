@@ -3485,6 +3485,52 @@ fn leader_corner(lines: &[(Point, Point)], corners: &[Point], centre: Point, hal
 /// outline line's free end within `reach` of a hatch line's end is carried on to meet another
 /// such line, where the two meet within `reach` of both ends. Returns how many lines it set
 /// aside. `tol`: how far apart ends that meet may be.
+/// Points looked up by where they are: which lie within a distance of a point, through a grid
+/// of cells `cell` across, so a question asked of every line is not answered by looking at
+/// every point. Exact: the same answers as checking each point's distance.
+pub(crate) struct Points<'a> {
+    pts: &'a [Point],
+    cell: f64,
+    grid: HashMap<(i64, i64), Vec<usize>>,
+}
+
+impl<'a> Points<'a> {
+    pub(crate) fn new(pts: &'a [Point], cell: f64) -> Self {
+        let cell = cell.max(1e-12);
+        let mut grid: HashMap<(i64, i64), Vec<usize>> = HashMap::default();
+        for (i, p) in pts.iter().enumerate() {
+            grid.entry(((p[0] / cell).floor() as i64, (p[1] / cell).floor() as i64)).or_default().push(i);
+        }
+        Points { pts, cell, grid }
+    }
+
+    /// The points within `r` of `p`, by index, in order.
+    pub(crate) fn within(&self, p: Point, r: f64) -> Vec<usize> {
+        let reach = (r / self.cell).ceil() as i64;
+        let (cx, cy) = ((p[0] / self.cell).floor() as i64, (p[1] / self.cell).floor() as i64);
+        let mut out = Vec::new();
+        for dx in -reach..=reach {
+            for dy in -reach..=reach {
+                for &i in self.grid.get(&(cx + dx, cy + dy)).into_iter().flatten() {
+                    if dist(self.pts[i], p) <= r {
+                        out.push(i);
+                    }
+                }
+            }
+        }
+        out.sort_unstable();
+        out
+    }
+
+    pub(crate) fn any_within(&self, p: Point, r: f64) -> bool {
+        !self.within(p, r).is_empty()
+    }
+
+    pub(crate) fn count_within(&self, p: Point, r: f64) -> usize {
+        self.within(p, r).len()
+    }
+}
+
 pub(crate) fn set_aside_hatching(entities: &mut [Entity], tol: f64, reach: f64) -> usize {
     // A hatch line is at least an arrowhead or so long (a side of a small hole drawn as a
     // polygon is not); its shorter pieces, where it meets an outline, go with it after.
@@ -3516,6 +3562,39 @@ pub(crate) fn set_aside_hatching(entities: &mut [Entity], tol: f64, reach: f64) 
         }
         let family: Vec<usize> = order[start..=end].iter().copied().filter(|&f| dist(slanted[f].2, slanted[f].3) >= least).collect();
         if family.len() < 6 || hatch[order[k]] || dist(slanted[order[k]].2, slanted[order[k]].3) < least {
+            continue;
+        }
+        // Only the lines near this one on the page: a section's hatching is judged by itself,
+        // not with lettering elsewhere drawn at the same slant (as Creo prints text, in strokes).
+        // Near: within a few hatch spacings, end to end or side by side (`reach` is a few).
+        let family = {
+            let mids: Vec<Point> = family.iter().map(|&f| [(slanted[f].2[0] + slanted[f].3[0]) / 2.0, (slanted[f].2[1] + slanted[f].3[1]) / 2.0]).collect();
+            let radius = |f: usize| dist(slanted[f].2, slanted[f].3) / 2.0;
+            let longest = family.iter().map(|&f| radius(f)).fold(0.0, f64::max);
+            let near = Points::new(&mids, (2.0 * reach).max(1e-9));
+            let mut group: Vec<usize> = (0..family.len()).collect();
+            fn top(g: &mut [usize], mut i: usize) -> usize {
+                while g[i] != i {
+                    g[i] = g[g[i]];
+                    i = g[i];
+                }
+                i
+            }
+            for x in 0..family.len() {
+                // Two lines are near when their midpoints are within their half-lengths and a
+                // gap of `2 reach` of each other.
+                for y in near.within(mids[x], radius(family[x]) + longest + 2.0 * reach) {
+                    if y > x && dist(mids[x], mids[y]) <= radius(family[x]) + radius(family[y]) + 2.0 * reach {
+                        let (a, b) = (top(&mut group, x), top(&mut group, y));
+                        group[a] = b;
+                    }
+                }
+            }
+            let me = family.iter().position(|&f| f == order[k]).unwrap();
+            let mine = top(&mut group, me);
+            (0..family.len()).filter(|&x| top(&mut group, x) == mine).map(|x| family[x]).collect::<Vec<usize>>()
+        };
+        if family.len() < 6 {
             continue;
         }
         // Evenly spaced: their offsets across the direction, the gaps between them mostly
@@ -3592,6 +3671,8 @@ pub(crate) fn set_aside_hatching(entities: &mut [Entity], tol: f64, reach: f64) 
     }
     // Short pieces in line with a hatch line, touching it end to end.
     let lines_of: Vec<(Point, Point)> = slanted.iter().zip(&hatch).filter(|(_, h)| **h).map(|((_, _, a, b), _)| (*a, *b)).collect();
+    let line_of_ends: Vec<Point> = lines_of.iter().flat_map(|&(p, q)| [p, q]).collect();
+    let near_lines_of = Points::new(&line_of_ends, tol.max(1e-9));
     for (k, &(_, _, a, b)) in slanted.iter().enumerate() {
         if hatch[k] || dist(a, b) >= least {
             continue;
@@ -3601,11 +3682,17 @@ pub(crate) fn set_aside_hatching(entities: &mut [Entity], tol: f64, reach: f64) 
             let off = |x: Point| ((x[0] - p[0]) * (q[1] - p[1]) - (x[1] - p[1]) * (q[0] - p[0])).abs() / l;
             off(a) <= tol && off(b) <= tol && [p, q].iter().any(|e| dist(*e, a) <= tol || dist(*e, b) <= tol)
         };
-        if lines_of.iter().any(|&(p, q)| in_line(p, q)) {
+        // (A line it touches end to end has an end within `tol` of one of its ends.)
+        let mut near: Vec<usize> = near_lines_of.within(a, tol).into_iter().chain(near_lines_of.within(b, tol)).map(|e| e / 2).collect();
+        near.sort_unstable();
+        near.dedup();
+        if near.into_iter().any(|l| in_line(lines_of[l].0, lines_of[l].1)) {
             hatch[k] = true;
         }
     }
     let hatch_ends: Vec<Point> = slanted.iter().zip(&hatch).filter(|(_, h)| **h).flat_map(|((_, _, a, b), _)| [*a, *b]).collect();
+    // (Asked of every line, again and again: found through a grid, not by looking at them all.)
+    let near_hatch = Points::new(&hatch_ends, 3.0 * reach);
     let mut count = 0usize;
     for ((i, ..), h) in slanted.iter().zip(&hatch) {
         if *h {
@@ -3616,7 +3703,7 @@ pub(crate) fn set_aside_hatching(entities: &mut [Entity], tol: f64, reach: f64) 
     if count == 0 {
         return 0;
     }
-    let by_hatch = |p: Point| hatch_ends.iter().any(|h| dist(*h, p) <= reach);
+    let by_hatch = |p: Point| near_hatch.any_within(p, reach);
     // A hatch line's hook where it met an outline (the stroke bending into it as it was thinned):
     // a scrap of outline-layer line at a hatch line's end, three ends' tolerance long, or
     // slanted and shorter than a hatch line, is hatching too.
@@ -3669,7 +3756,7 @@ pub(crate) fn set_aside_hatching(entities: &mut [Entity], tol: f64, reach: f64) 
         let mut joined = None;
         for (n, &(_, a, b)) in pieces.iter().enumerate() {
             for (end, far) in [(b, a), (a, b)] {
-                if !hatch_ends.iter().any(|h| dist(*h, end) <= 3.0 * reach) {
+                if !near_hatch.any_within(end, 3.0 * reach) {
                     continue;
                 }
                 let meet = at(end);
@@ -3703,11 +3790,12 @@ pub(crate) fn set_aside_hatching(entities: &mut [Entity], tol: f64, reach: f64) 
         _ => unreachable!(),
     };
     let all_ends: Vec<Point> = outline.iter().flat_map(|&i| ends(i)).collect();
-    let free = |p: Point| all_ends.iter().filter(|q| dist(**q, p) <= tol).count() == 1;
+    let near_ends = Points::new(&all_ends, tol.max(1e-9));
+    let free = |p: Point| near_ends.count_within(p, tol) == 1;
     let mut loose: Vec<(usize, usize)> = Vec::new(); // (entity, which end)
     for &i in &outline {
         for (k, p) in ends(i).into_iter().enumerate() {
-            if free(p) && hatch_ends.iter().any(|h| dist(*h, p) <= reach) {
+            if free(p) && near_hatch.any_within(p, reach) {
                 loose.push((i, k));
             }
         }
@@ -3762,12 +3850,19 @@ pub(crate) fn set_aside_hatching(entities: &mut [Entity], tol: f64, reach: f64) 
             })
             .collect();
         let short = |n: usize| dist(outline[n].1, outline[n].2) < least;
+        let line_ends: Vec<Point> = outline.iter().flat_map(|&(_, a, b)| [a, b]).collect();
+        let near_line_ends = Points::new(&line_ends, tol.max(1e-9));
         let touching = |p: Point, not: &[usize]| -> Vec<(usize, Point)> {
-            outline
-                .iter()
-                .enumerate()
-                .filter(|(n, _)| !not.contains(n))
-                .filter_map(|(n, &(_, a, b))| if dist(a, p) <= tol { Some((n, b)) } else if dist(b, p) <= tol { Some((n, a)) } else { None })
+            let mut lines: Vec<usize> = near_line_ends.within(p, tol).into_iter().map(|e| e / 2).collect();
+            lines.sort_unstable();
+            lines.dedup();
+            lines
+                .into_iter()
+                .filter(|n| !not.contains(n))
+                .filter_map(|n| {
+                    let (_, a, b) = outline[n];
+                    if dist(a, p) <= tol { Some((n, b)) } else if dist(b, p) <= tol { Some((n, a)) } else { None }
+                })
                 .collect()
         };
         let mut fix: Option<(usize, usize, usize, usize, Point, Vec<usize>)> = None;
@@ -3779,7 +3874,7 @@ pub(crate) fn set_aside_hatching(entities: &mut [Entity], tol: f64, reach: f64) 
                 // (Where hatching is: the last, short hatch line in a corner is not found as
                 // one, so the corner's hatch end may be missing; one a little further shows the
                 // hatching is there.)
-                let hatched = hatch_ends.iter().any(|h| dist(*h, p) <= 3.0 * reach);
+                let hatched = near_hatch.any_within(p, 3.0 * reach);
                 // Through one or two short pieces to another long line's end.
                 let mut paths: Vec<(Vec<usize>, Point)> = touching(p, &[n]).into_iter().filter(|(m, _)| short(*m)).map(|(m, e)| (vec![m], e)).collect();
                 let mut more = Vec::new();
@@ -3855,11 +3950,12 @@ pub(crate) fn set_aside_hatching(entities: &mut [Entity], tol: f64, reach: f64) 
         })
         .collect();
     let long_ends: Vec<Point> = outline.iter().filter(|(_, a, b)| dist(*a, *b) >= least).flat_map(|&(_, a, b)| [a, b]).collect();
+    let near_long = Points::new(&long_ends, tol.max(1e-9));
     for &(i, a, b) in &outline {
-        if dist(a, b) >= least || !hatch_ends.iter().any(|h| dist(*h, a) <= 3.0 * reach) {
+        if dist(a, b) >= least || !near_hatch.any_within(a, 3.0 * reach) {
             continue;
         }
-        if !long_ends.iter().any(|p| dist(*p, a) <= tol || dist(*p, b) <= tol) {
+        if !near_long.any_within(a, tol) && !near_long.any_within(b, tol) {
             entities[i].layer = HATCH_LAYER.into();
             count += 1;
         }
