@@ -17,6 +17,8 @@ the lines, filled arrowheads and text they are drawn with, and text as text. Var
   two-page-plate.pdf        the plate on page 2, after a cover sheet of notes in a frame (page 1)
   flange-plate-inch.pdf     the inch flange plate printed half size, no scale note: read in
                             inches at 1:2 from its dimensions
+  stroked-dims-block.pdf    the block printed half size, no scale note, its numbers drawn as
+                            lines with a stroke font (no text in the file)
   sectioned-block.pdf       the sectioned block (a full section with its hatching as lines),
                             printed for the scan of it on a busy sheet (make_test_scans.py)
 
@@ -56,9 +58,31 @@ def linetype(doc, e):
     return "CONTINUOUS"
 
 
+# A narrow single-stroke font, as CAD programs' stroke fonts print lettering: each character on
+# a 4 x 6 grid (6 the digits' height), its curves printed as many short straight lines.
+def _arc(cx, cy, rx, ry, a0, a1, n=12):
+    return [(cx + rx * math.cos(math.radians(a0 + (a1 - a0) * i / n)), cy + ry * math.sin(math.radians(a0 + (a1 - a0) * i / n))) for i in range(n + 1)]
+
+
+STROKE_FONT = {
+    "0": [_arc(2, 3, 2, 3, 0, 360, 28)],
+    "1": [[(1, 5), (2, 6), (2, 0)]],
+    "2": [_arc(2, 4.2, 2, 1.8, 165, -30, 10) + [(0, 0), (4, 0)]],
+    "3": [_arc(2, 4.6, 1.8, 1.4, 160, -90, 12), _arc(2, 1.6, 2, 1.6, 90, -160, 12)],
+    "4": [[(3, 0), (3, 6), (0, 1.8), (4, 1.8)]],
+    "5": [[(3.8, 6), (0.3, 6), (0.1, 3.4)] + _arc(2, 2, 2, 2, 125, -150, 14)],
+    "6": [_arc(2, 3, 2, 3, 70, 180, 8) + _arc(2, 2, 2, 2, 180, 540, 20)],
+    "7": [[(0, 6), (4, 6), (1.2, 0)]],
+    "8": [_arc(2, 4.6, 1.7, 1.4, 0, 360, 20), _arc(2, 1.6, 2, 1.6, 0, 360, 20)],
+    "9": [_arc(2, 4, 2, 2, 0, 360, 20) + _arc(2, 3, 2, 3, 0, -110, 8)],
+    ".": [_arc(0.3, 0.3, 0.3, 0.3, 0, 360, 6)],
+}
+
+
 class Printer:
-    def __init__(self, c, scale, origin, broken_dashes=False, one_weight=None, weights=(0.5, 0.25), dash=1.0, hidden=None):
+    def __init__(self, c, scale, origin, broken_dashes=False, one_weight=None, weights=(0.5, 0.25), dash=1.0, hidden=None, stroke_font=False):
         self.c, self.k, self.origin, self.broken = c, PT / scale, origin, broken_dashes
+        self.stroke_font = stroke_font
         self.one_weight = one_weight
         self.weights = weights
         self.dash = dash
@@ -132,8 +156,21 @@ class Printer:
         self.c.saveState()
         self.c.translate(*self.p(*at))
         self.c.rotate(rotation)
-        self.c.setFont("Helvetica", size)
-        self.c.drawString(dx, dy, s)
+        if self.stroke_font:
+            # Drawn with the stroke font, every short line a path of its own: no text at all.
+            u = cap / 6
+            width = sum(5.4 * u if ch != "." else 1.6 * u for ch in s) - 1.4 * u
+            dx = -width * {1: 0, 2: 0.5, 3: 1}[(attach - 1) % 3 + 1]
+            self.c.setLineWidth(0.25 * PT)
+            x = dx
+            for ch in s:
+                for stroke in STROKE_FONT.get(ch, []):
+                    for a, b in zip(stroke, stroke[1:]):
+                        self.c.line(x + a[0] * u, dy + a[1] * u, x + b[0] * u, dy + b[1] * u)
+                x += 5.4 * u if ch != "." else 1.6 * u
+        else:
+            self.c.setFont("Helvetica", size)
+            self.c.drawString(dx, dy, s)
         self.c.restoreState()
 
     def entity(self, doc, e, kind=None):
@@ -169,7 +206,7 @@ class Printer:
                 self.entity(doc, v, None if t == "INSERT" else "THIN")
 
 
-def print_pdf(dxf, pdf, scale=1.0, notes=(), broken_dashes=False, rotate=False, one_weight=None, weights=(0.5, 0.25), dash=1.0, hidden=None, cover=False, stroked_notes=0, leaders=()):
+def print_pdf(dxf, pdf, scale=1.0, notes=(), broken_dashes=False, rotate=False, one_weight=None, weights=(0.5, 0.25), dash=1.0, hidden=None, cover=False, stroked_notes=0, leaders=(), stroke_font=False):
     """`dash`: the dash patterns' unit, in points (1: the patterns' numbers are points; PT: they
     are millimetres, as ISO 128 dashes on a printed page are). `hidden`: the hidden lines' own
     pattern (dash, gap), in the same unit, in place of the usual. `stroked_notes`: that many
@@ -177,7 +214,8 @@ def print_pdf(dxf, pdf, scale=1.0, notes=(), broken_dashes=False, rotate=False, 
     lettering (thousands of short lines, many of them slanted alike). `leaders`: notes on
     leaders, as Creo prints them: each (from, to, characters), points in drawing units, the
     leader a plain line from a point on the outline to the note, the note's characters drawn as
-    strokes (closed letters among them: D, O, B) just past its end."""
+    strokes (closed letters among them: D, O, B) just past its end. `stroke_font`: all lettering
+    drawn with a stroke font, as lines, with no text in the PDF."""
     doc = ezdxf.readfile(dxf)
     msp = doc.modelspace()
     # The drawing's lower-left corner on the paper's.
@@ -195,7 +233,7 @@ def print_pdf(dxf, pdf, scale=1.0, notes=(), broken_dashes=False, rotate=False, 
         for i, line in enumerate(["GENERAL NOTES", "1. ALL DIMENSIONS IN MM", "2. REMOVE SHARP EDGES", "3. MATERIAL: 6082-T6", "SHEET 2: VIEWS"]):
             c.drawString(30 * PT, h - (60 + 8 * i) * PT, line)
         c.showPage()
-    printer = Printer(c, scale, origin, broken_dashes, one_weight, weights, dash, hidden)
+    printer = Printer(c, scale, origin, broken_dashes, one_weight, weights, dash, hidden, stroke_font)
     for e in msp:
         printer.entity(doc, e)
     for i, note in enumerate(notes):
@@ -271,6 +309,9 @@ def main():
     print_pdf(d / "real" / "sectioned-block.dxf", OUT / "sectioned-block.pdf", notes=["SCALE 1:1"])
     print_pdf(d / "real" / "sectioned-block.dxf", OUT / "stroked-notes-block.pdf", notes=["SCALE 1:1"], stroked_notes=2400)
     print_pdf(d / "block-with-pocket.dxf", OUT / "leader-notes-block.pdf", notes=["SCALE 1:1"], leaders=[((80, 75), (95, 112), 12), ((0, 15), (-25, 42), 9), ((40, 0), (55, -14), 10)])
+    # The block printed half size, no scale note, every number drawn as strokes: the scale only
+    # its dimensions say.
+    print_pdf(d / "block-with-pocket.dxf", OUT / "stroked-dims-block.pdf", scale=2.0, stroke_font=True)
     # The inch flange plate printed half size (an inch is 12.7 mm of paper), no scale note: its
     # dimensions say both the scale and that they are in inches.
     print_pdf(d / "real" / "flange-plate-inch.dxf", OUT / "flange-plate-inch.pdf", scale=2 / 25.4)

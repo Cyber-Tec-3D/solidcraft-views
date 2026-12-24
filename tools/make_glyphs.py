@@ -9,7 +9,8 @@ a zero and a degree sign from a dot.
 
 Fonts: DejaVu Sans (a Verdana-like sans, as many textbooks print), FreeSans (a Helvetica clone,
 as many CAD programs print), their bold, condensed and oblique faces; and a single-stroke font
-like the ISO 3098 lettering CAD programs draw, upright and slanted 15 degrees. All free to use:
+like the ISO 3098 lettering CAD programs draw, upright and slanted 15 degrees, and its narrow
+face upright (digits and signs). All free to use:
 DejaVu (Bitstream Vera licence), FreeSans (GPL with font exception); the stroke font is drawn
 here.
 
@@ -90,15 +91,17 @@ STROKES = {
 }
 
 
-def stroked(ch, slant):
-    """The stroke font's glyph drawn big, black on white, with the digits' foot and height."""
+def stroked(ch, slant, narrow=1.0):
+    """The stroke font's glyph drawn big, black on white, with the digits' foot and height;
+    `narrow` scales its width (0.7: the narrow lettering of ISO 3098 type B that CAD programs
+    draw)."""
     img = Image.new("L", (BIG * 2, BIG * 2), 255)
     d = ImageDraw.Draw(img)
     k = BIG / 6.0
     ox, oy = BIG / 2, BIG * 1.5
     width = max(2, int(k * 0.55))
     for stroke in STROKES[ch]:
-        pts = [(ox + (x + y * math.tan(math.radians(slant))) * k, oy - y * k) for x, y in stroke]
+        pts = [(ox + (x * narrow + y * math.tan(math.radians(slant))) * k, oy - y * k) for x, y in stroke]
         if len(pts) == 1:
             pts = pts * 2
         d.line(pts, fill=0, width=width, joint="curve")
@@ -153,6 +156,12 @@ def main():
             g = picture(*stroked(ch, slant))
             if g:
                 rows.append((CHARS.get(ch, ch), f"stroke-{slant}", g))
+    # The narrow face, upright, digits and the signs that go with them.
+    for ch in STROKES:
+        if ch in "0123456789RØx.°":
+            g = picture(*stroked(ch, 0, 0.7))
+            if g:
+                rows.append((CHARS.get(ch, ch), "stroke-narrow", g))
     out = [
         "//! The characters a dimension and its notes are written with, as pictures of their ink to",
         "//! match a scan's printed numbers and words against. Made by tools/make_glyphs.py: do not edit.",

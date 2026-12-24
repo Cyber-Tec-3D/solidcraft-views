@@ -10,6 +10,7 @@
 //! Sizes: PDF measures in points (1/72 inch). A "SCALE 1:2" note on the drawing gives the scale;
 //! without one it is read as drawn full size, and the report says so.
 
+mod lettering;
 mod objects;
 
 use crate::map::HashMap;
@@ -122,6 +123,8 @@ pub fn read(bytes: &[u8], pick: Option<usize>) -> Result<(Drawing, Read), ReadEr
     // Hatching drawn as lines (as most programs print it): set aside from the outlines, and read
     // as hatching where a view is a section.
     let mut out = run.out;
+    // Numbers drawn as strokes (a stroke font, no text in the file): read as a scan's are.
+    lettering::read(&mut out);
     crate::scan::set_aside_hatching(&mut out, 0.05, 2.5 / MM_PER_PT);
     let (entities, scale, source, disagree, inches) = assemble(out, &run.arrows, run.fills, 0.0, None, None);
     let mut layers: HashMap<String, Layer> = HashMap::default();
@@ -243,7 +246,7 @@ fn scale_note(entities: &[Entity]) -> Option<f64> {
 /// Whether a text reads as a dimension's: its number first, after any count ("2X") and symbol
 /// (Ø, R, M), as "100", "Ø8 THRU", "2X Ø8", "R5", ".375" do and "1ST ANGLE PROJECTION" does
 /// not (its 1 runs into letters).
-fn dimension_text(text: &str) -> bool {
+pub(crate) fn dimension_text(text: &str) -> bool {
     let t = text.trim().to_uppercase();
     let mut rest: &str = &t;
     // A count: digits, then X or ×.
