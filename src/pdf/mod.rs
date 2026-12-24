@@ -138,18 +138,19 @@ pub fn read(bytes: &[u8], pick: Option<usize>) -> Result<(Drawing, Read), ReadEr
     Ok((Drawing { units: Units::Millimetres, precision: 0.0, layers, entities, printed: Some(1.0 / scale) }, Read { scale, inches, source, note_disagrees: disagree, pages: pages.len(), page: index + 1, page_source: chosen }))
 }
 
-/// Circles printed as closed runs of short lines whose points are rounded to a coarse grid (as
-/// LibreCAD prints them, in steps of 0.02 mm): a staircase that no three points of lies on one
-/// circle, so they are not found as arcs. A closed run of 16 lines or more, all of them short,
-/// whose points all lie within 0.05 mm (on the paper) of the circle that fits them best, and
-/// that goes round once, is that circle.
+/// Curves printed as runs of short lines whose points are rounded to a coarse grid (as LibreCAD
+/// prints them, in steps of 0.02 mm): a staircase that no three points of lies on one circle, so
+/// they are not found as arcs. A run of short lines (each point joining two of them) whose
+/// points all lie within 0.05 mm (on the paper) of the circle that fits them best, turning one
+/// way about its centre, is that circle (16 lines or more, closed, going round once) or that arc
+/// (6 lines or more, turning 20° or more). The lines an arc's ends met are moved to its ends.
 fn rough_circles(out: &mut Vec<Entity>) {
+    use std::f64::consts::PI;
     let near = 0.05 / MM_PER_PT;
     let short = 2.0 / MM_PER_PT;
     let key = |p: Point| ((p[0] * 1000.0).round() as i64, (p[1] * 1000.0).round() as i64);
-    let lines: Vec<usize> = (0..out.len())
-        .filter(|&i| matches!(out[i].shape, Shape::Line { a, b } if dist(a, b) < short && dist(a, b) > 0.0))
-        .collect();
+    let is_short = |e: &Entity| matches!(e.shape, Shape::Line { a, b } if dist(a, b) < short && dist(a, b) > 0.0);
+    let lines: Vec<usize> = (0..out.len()).filter(|&i| is_short(&out[i])).collect();
     let mut at: HashMap<(i64, i64), Vec<usize>> = HashMap::default();
     for &i in &lines {
         if let Shape::Line { a, b } = out[i].shape {
@@ -161,40 +162,63 @@ fn rough_circles(out: &mut Vec<Entity>) {
         Shape::Line { a, b } => (a, b),
         _ => unreachable!(),
     };
+    // Every other line's ends, on a grid, for an arc to end where the lines it joins do.
+    let cell = 1.0 / MM_PER_PT;
+    let mut line_ends: HashMap<(i64, i64), Vec<(usize, Point)>> = HashMap::default();
+    for (i, e) in out.iter().enumerate() {
+        if let Shape::Line { a, b } = e.shape {
+            for p in [a, b] {
+                line_ends.entry(((p[0] / cell).floor() as i64, (p[1] / cell).floor() as i64)).or_default().push((i, p));
+            }
+        }
+    }
     let mut used = vec![false; out.len()];
-    let mut circles: Vec<(Vec<usize>, Point, f64, String, Style)> = Vec::new();
+    // Each found: the lines it replaces, the shape, and (for an arc) its ends as they were and
+    // as they are on the arc.
+    let mut found: Vec<(Vec<usize>, Shape, String, Style, Vec<(Point, Point)>)> = Vec::new();
     for &start in &lines {
         if used[start] {
             continue;
         }
-        // Follow the run from its first end while every point joins exactly two lines.
-        let (first, mut p) = ends(start);
+        used[start] = true;
+        // Follow the run each way while every point joins exactly two lines.
+        let (a0, b0) = ends(start);
+        let mut pts = std::collections::VecDeque::from([a0, b0]);
         let mut run = vec![start];
-        let mut pts = vec![first, p];
-        let mut cur = start;
         let mut closed = false;
-        loop {
-            let Some(next) = at.get(&key(p)).filter(|v| v.len() == 2).map(|v| if v[0] == cur { v[1] } else { v[0] }) else { break };
-            if next == start {
-                closed = true;
+        for forward in [true, false] {
+            let (mut cur, mut p) = (start, if forward { b0 } else { a0 });
+            loop {
+                let Some(next) = at.get(&key(p)).filter(|v| v.len() == 2).map(|v| if v[0] == cur { v[1] } else { v[0] }) else { break };
+                if next == start {
+                    closed = true;
+                    break;
+                }
+                if used[next] || run.len() > 100_000 || out[next].layer != out[start].layer || out[next].style != out[start].style {
+                    break;
+                }
+                used[next] = true;
+                let (a, b) = ends(next);
+                p = if key(a) == key(p) { b } else { a };
+                run.push(next);
+                if forward {
+                    pts.push_back(p);
+                } else {
+                    pts.push_front(p);
+                }
+                cur = next;
+            }
+            if closed {
                 break;
             }
-            if used[next] || run.len() > 100_000 || out[next].layer != out[start].layer || out[next].style != out[start].style {
-                break;
-            }
-            let (a, b) = ends(next);
-            p = if key(a) == key(p) { b } else { a };
-            run.push(next);
-            pts.push(p);
-            cur = next;
         }
-        for &i in &run {
-            used[i] = true;
+        let mut pts: Vec<Point> = pts.into();
+        if closed {
+            pts.pop();
         }
-        if !closed || run.len() < 16 {
+        if run.len() < if closed { 16 } else { 6 } {
             continue;
         }
-        pts.pop();
         // The circle that fits best (least squares on x² + y² + Dx + Ey + F = 0), about the
         // points' middle for accuracy.
         let n = pts.len() as f64;
@@ -222,25 +246,101 @@ fn rough_circles(out: &mut Vec<Entity>) {
         if r < 0.5 / MM_PER_PT || pts.iter().any(|&q| (dist(q, centre) - r).abs() > near) {
             continue;
         }
-        // Round once: the angle about the centre turns a full turn, one way.
+        // It turns one way about the centre (never back by more than a grid step's worth).
+        let angle = |q: Point| (q[1] - centre[1]).atan2(q[0] - centre[0]);
+        let steps = if closed { pts.len() } else { pts.len() - 1 };
         let mut turned = 0.0;
-        for k in 0..pts.len() {
-            let (a, b) = (pts[k], pts[(k + 1) % pts.len()]);
-            let d = (b[1] - centre[1]).atan2(b[0] - centre[0]) - (a[1] - centre[1]).atan2(a[0] - centre[0]);
-            turned += (d + std::f64::consts::PI).rem_euclid(2.0 * std::f64::consts::PI) - std::f64::consts::PI;
+        let (mut ahead, mut back) = (0.0f64, 0.0f64);
+        for k in 0..steps {
+            let d = angle(pts[(k + 1) % pts.len()]) - angle(pts[k]);
+            let d = (d + PI).rem_euclid(2.0 * PI) - PI;
+            turned += d;
+            ahead = ahead.max(d);
+            back = back.min(d);
         }
-        if (turned.abs() - 2.0 * std::f64::consts::PI).abs() > 0.1 {
+        let wobble = 2.0 * near / r;
+        if ahead > wobble && back < -wobble {
             continue;
         }
-        circles.push((run, centre, r, out[start].layer.clone(), out[start].style.clone()));
+        let (layer, style) = (out[start].layer.clone(), out[start].style.clone());
+        if closed {
+            if (turned.abs() - 2.0 * PI).abs() <= 0.1 {
+                found.push((run, Shape::Circle { centre, radius: r }, layer, style, Vec::new()));
+            }
+            continue;
+        }
+        if turned.abs() < 20f64.to_radians() || turned.abs() > 2.0 * PI - 0.1 {
+            continue;
+        }
+        let (first, last) = (pts[0], pts[pts.len() - 1]);
+        // Where the lines it joins end exactly (they are drawn true; only the curve is on the
+        // grid), the arc runs through their ends: the circle of the fitted radius through both,
+        // its centre on the fitted centre's side. Else its ends are on the fitted circle.
+        let exact = |q: Point| -> Option<Point> {
+            let (cx, cy) = (((q[0] / cell).floor()) as i64, ((q[1] / cell).floor()) as i64);
+            (cx - 1..=cx + 1)
+                .flat_map(|x| (cy - 1..=cy + 1).map(move |y| (x, y)))
+                .filter_map(|c| line_ends.get(&c))
+                .flatten()
+                .filter(|&&(i, _)| !run.contains(&i))
+                .map(|&(_, p)| p)
+                .filter(|&p| dist(p, q) <= near)
+                .min_by(|a, b| dist(*a, q).total_cmp(&dist(*b, q)))
+        };
+        let (centre, r, ends_now) = match (exact(first), exact(last)) {
+            (Some(p), Some(q)) if dist(p, q) > 1e-9 && dist(p, q) < 2.0 * r => {
+                let mid = [(p[0] + q[0]) / 2.0, (p[1] + q[1]) / 2.0];
+                let half = dist(p, q) / 2.0;
+                let h = (r * r - half * half).max(0.0).sqrt();
+                let nrm = [-(q[1] - p[1]) / (2.0 * half), (q[0] - p[0]) / (2.0 * half)];
+                let c1 = [mid[0] + nrm[0] * h, mid[1] + nrm[1] * h];
+                let c2 = [mid[0] - nrm[0] * h, mid[1] - nrm[1] * h];
+                let c = if dist(c1, centre) <= dist(c2, centre) { c1 } else { c2 };
+                (c, r, [p, q])
+            }
+            _ => {
+                let on = |q: Point| {
+                    let a = (q[1] - centre[1]).atan2(q[0] - centre[0]);
+                    [centre[0] + r * a.cos(), centre[1] + r * a.sin()]
+                };
+                (centre, r, [on(first), on(last)])
+            }
+        };
+        let angle = |q: Point| (q[1] - centre[1]).atan2(q[0] - centre[0]);
+        let (from, to) = if turned > 0.0 { (ends_now[0], ends_now[1]) } else { (ends_now[1], ends_now[0]) };
+        let shape = Shape::Arc { centre, radius: r, start: angle(from).to_degrees().rem_euclid(360.0), end: angle(to).to_degrees().rem_euclid(360.0) };
+        found.push((run, shape, layer, style, vec![(first, ends_now[0]), (last, ends_now[1])]));
     }
-    if circles.is_empty() {
+    if found.is_empty() {
         return;
     }
     let mut gone = vec![false; out.len()];
-    for (run, ..) in &circles {
+    for (run, ..) in &found {
         for &i in run {
             gone[i] = true;
+        }
+    }
+    // The other lines that met an arc's ends (to a grid step) end where it does.
+    let moves: Vec<(Point, Point)> = found.iter().flat_map(|f| f.4.iter().copied()).collect();
+    if !moves.is_empty() {
+        let ck = |p: Point| ((p[0] / cell).floor() as i64, (p[1] / cell).floor() as i64);
+        let mut by_cell: HashMap<(i64, i64), Vec<usize>> = HashMap::default();
+        for (k, (from, _)) in moves.iter().enumerate() {
+            by_cell.entry(ck(*from)).or_default().push(k);
+        }
+        for (i, e) in out.iter_mut().enumerate() {
+            if gone[i] {
+                continue;
+            }
+            if let Shape::Line { a, b } = &mut e.shape {
+                for p in [a, b] {
+                    let (cx, cy) = ck(*p);
+                    let hit = (cx - 1..=cx + 1).flat_map(|x| (cy - 1..=cy + 1).map(move |y| (x, y))).filter_map(|c| by_cell.get(&c)).flatten().find(|&&k| dist(moves[k].0, *p) <= near);
+                    if let Some(&k) = hit {
+                        *p = moves[k].1;
+                    }
+                }
+            }
         }
     }
     let mut k = 0;
@@ -248,8 +348,8 @@ fn rough_circles(out: &mut Vec<Entity>) {
         k += 1;
         !gone[k - 1]
     });
-    for (_, centre, radius, layer, style) in circles {
-        out.push(Entity { shape: Shape::Circle { centre, radius }, layer, style });
+    for (_, shape, layer, style, _) in found {
+        out.push(Entity { shape, layer, style });
     }
 }
 

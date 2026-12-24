@@ -532,6 +532,7 @@ mod debug {
         for e in &d.entities {
             match &e.shape {
                 crate::dxf::Shape::Text { at, text } => println!("text {text:?} at {at:?}"),
+                crate::dxf::Shape::Arc { centre, radius, start, end } if std::env::var("ARCS").is_ok() => println!("arc {centre:?} r {radius} {start} {end} {}", e.layer),
                 crate::dxf::Shape::Dimension { kind, value, text, from, to, .. } => println!("dimension {kind:?} {value:?} {text:?} {from:?} {to:?}"),
                 _ => {}
             }

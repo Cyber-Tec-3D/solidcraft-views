@@ -1,0 +1,14 @@
+{
+  "entry": "drawing",
+  "description": "The mounting bracket printed with its curves as short lines on a 0.06 pt grid, as LibreCAD prints them: its R3 corner, a staircase between exactly drawn lines, is read as an arc ending on them, and its holes as circles. Fitted to a staircase, a circle is good to about a hundredth of a millimetre, so the volume is checked to 5 parts in 10,000.",
+  "file": "drawings/pdf/staircase-bracket.pdf",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 28762.832
+      }
+    },
+    "tolerance": 0.0005
+  }
+}
