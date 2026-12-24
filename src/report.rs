@@ -186,10 +186,19 @@ impl Report {
             "No views found: the drawing has no lines, circles, arcs or polylines.".to_string()
         };
 
+        // A drawing of several parts: the solid is them merged, or one of them.
+        let several = crate::assembly::several_parts(drawing);
+        let summary = match &several {
+            Some(_) if built.solid => format!("{summary} The drawing looks like several parts, read as one: see the report."),
+            _ => summary,
+        };
         let mut items = Vec::new();
         let mut item = |severity: &str, title: &str, subject: String, message: String, code: &str| {
             items.push(json!({"severity": severity, "title": title, "subject": subject, "message": short(&message), "code": code}));
         };
+        if let Some(why) = &several {
+            item("degraded", "Several parts", file.into(), format!("Read as one part, but {why}. Open each part's own drawing, or name one part's views in Views."), "several-parts");
+        }
         if let Some(why) = problem {
             item("degraded", "No solid made", file.into(), format!("Extruding and intersecting the views failed: {why}"), "no-solid");
         }
