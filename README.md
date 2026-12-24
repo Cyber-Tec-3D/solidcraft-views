@@ -196,7 +196,10 @@ CAD sense, so the plugin works them out:
   empty, the page with the most drawing on it (stroked lines and curves), so a cover sheet or
   a page of notes before the views is passed over. The report says which page was read.
 - **Lines and curves**: the page is read with its transforms, forms and rotation. Circles
-  and arcs, which PDF draws as Bézier curves, become circles and arcs again. Dash patterns give
+  and arcs, which PDF draws as Bézier curves, become circles and arcs again.
+- **Lettering drawn as strokes** (as Creo prints text: thousands of short lines) is read within
+  the plugin's fuel, and a section's hatching is judged by the lines near it, not with letters
+  elsewhere on the sheet drawn at the same slant. Dash patterns give
   hidden and centre lines; dashes printed as separate strokes (as AutoCAD prints linetypes) are
   joined, and short centre lines printed as one dash are recognised by running through a
   circle's centre or between a hole's hidden sides. CAD layers exported as optional content are

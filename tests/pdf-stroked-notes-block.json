@@ -1,0 +1,19 @@
+{
+  "entry": "drawing",
+  "description": "The sectioned block printed to PDF with a block of notes across the top of the sheet drawn as strokes, as Creo prints lettering: 2400 characters, over 7000 short lines, many slanted like the hatching. It is read within the plugin's fuel, its hatching judged apart from the lettering, and the bore cut 18 deep.",
+  "file": "drawings/pdf/stroked-notes-block.pdf",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 66345.133
+      }
+    },
+    "reply": {
+      "loss_report": {
+        "summary": "Made the part from its front, top and right views and cut 1 hole (third-angle, from the layout)."
+      }
+    },
+    "tolerance": 1e-06
+  }
+}
