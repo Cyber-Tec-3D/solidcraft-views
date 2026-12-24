@@ -44,7 +44,7 @@ pub fn segments(shape: &Shape) -> Vec<Segment> {
             }
             out
         }
-        Shape::Dimension { .. } | Shape::Text { .. } | Shape::Other(_) => Vec::new(),
+        Shape::Dimension { .. } | Shape::Text { .. } | Shape::Leader { .. } | Shape::Other(_) => Vec::new(),
     }
 }
 

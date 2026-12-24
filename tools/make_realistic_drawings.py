@@ -1093,6 +1093,27 @@ def rounded_dims_plate():
     return doc
 
 
+def noted_holes_block():
+    """A block 60 x 40 x 20, third-angle, drawn simply: its top view shows four 5 mm holes and a
+    6 mm one, its front view no hidden lines for them. The notes say what the views do not:
+    "4x Ø5 ↧8" (blind, 8 deep: cut through without the note) and "M6 TAP THRU" on a leader to
+    the 6 mm hole. Volume: the block less four 5 mm holes 8 deep and the 6 mm hole through."""
+    doc, msp = setup()
+    box_lines(msp, 0, 0, 60, 20)                      # front
+    box_lines(msp, 0, 40, 60, 80)                     # top, above it
+    for x, y in [(10, 50), (50, 50), (10, 70), (50, 70)]:
+        msp.add_circle((x, y), 2.5)
+    msp.add_circle((30, 60), 3)
+    msp.add_mtext("4x %%c5 \\U+21A78", dxfattribs={"char_height": 2.5, "insert": (65, 75)})
+    msp.add_mtext("M6 TAP THRU", dxfattribs={"char_height": 2.5, "insert": (40, 92)})
+    msp.add_leader([(31.5, 62.6), (38, 91), (40, 91)])
+    dim(msp, (0, -8), (0, 0), (60, 0), layer="0")
+    dim(msp, (-8, 0), (0, 0), (0, 20), angle=90, layer="0")
+    dim(msp, (-8, 40), (0, 40), (0, 80), angle=90, layer="0")
+    msp.add_text("THIRD ANGLE PROJECTION", height=2.5).set_placement((0, -20))
+    return doc
+
+
 DRAWINGS = {
     "mounting-bracket": mounting_bracket,
     "flange-plate-inch": flange_plate_inch,
@@ -1123,6 +1144,7 @@ DRAWINGS = {
     "hatched-bush": hatched_bush,
     "drill-template": drill_template,
     "rounded-dims-plate": rounded_dims_plate,
+    "noted-holes-block": noted_holes_block,
 }
 
 

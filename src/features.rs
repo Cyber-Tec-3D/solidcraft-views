@@ -67,6 +67,9 @@ pub struct Cut {
 
 pub struct Found {
     pub cuts: Vec<Cut>,
+    /// Hole notes read: the note, how many holes it was used for, and whether its depth was
+    /// (where the other views show none).
+    pub notes: Vec<(String, usize, bool)>,
     /// Hidden lines, in the views used, that no cut accounts for.
     pub unused_hidden: usize,
     /// Loops inside a view that were left alone because nothing showed how deep they go.
@@ -103,6 +106,8 @@ pub fn find(drawing: &Drawing, layout: &Layout) -> Found {
     let mut cuts = Vec::new();
     let mut explained: Vec<usize> = Vec::new();
     let mut unsure = 0;
+    let callouts = crate::callouts::find(drawing);
+    let mut notes: Vec<(String, usize, bool)> = Vec::new();
     let mut bosses: Vec<Boss> = Vec::new();
     // The box each cut takes, on the part's three axes.
     let mut boxes: Vec<[[f64; 2]; 3]> = Vec::new();
@@ -170,7 +175,27 @@ pub fn find(drawing: &Drawing, layout: &Layout) -> Found {
             }
 
             let depth_size = size[along.index()].unwrap_or(0.0);
-            let depth = if let Some(first) = spans.first() {
+            // A hole's note: its depth, where the other views show none (a blind hole they do
+            // not show is otherwise cut through), from the face the view looks at.
+            let note = match kind {
+                Kind::Hole { diameter } => crate::callouts::for_hole(&callouts, [(extent[0][0] + extent[1][0]) / 2.0, (extent[0][1] + extent[1][1]) / 2.0], diameter),
+                _ => None,
+            };
+            let note_depth = note.and_then(|c| c.depth).filter(|&d| spans.is_empty() && !standing && d > tol && d < depth_size - tol);
+            if let Some(c) = note {
+                match notes.iter_mut().find(|n| n.0 == c.text) {
+                    Some(n) => n.1 += 1,
+                    None => notes.push((c.text.clone(), 1, note_depth.is_some())),
+                }
+            }
+            let depth = if let Some(d) = note_depth {
+                // The face nearest the viewer: the front (Y = 0), the top (Z = height), the
+                // right (X = width); the bottom, the left at 0.
+                Some(match view.role {
+                    Role::Top | Role::Right => [depth_size - d, depth_size],
+                    _ => [0.0, d],
+                })
+            } else if let Some(first) = spans.first() {
                 // Where two views both show it, keep what they agree on.
                 let mut d = *first;
                 for s in &spans[1..] {
@@ -251,7 +276,7 @@ pub fn find(drawing: &Drawing, layout: &Layout) -> Found {
         .flat_map(|v| v.entities.iter())
         .filter(|&&i| drawing.entities[i].style == Style::Hidden)
         .count();
-    Found { cuts, unused_hidden: hidden_total.saturating_sub(explained.len()), unsure }
+    Found { cuts, notes, unused_hidden: hidden_total.saturating_sub(explained.len()), unsure }
 }
 
 /// A round boss: a circle in `role`'s view standing over `span` along its line of sight.

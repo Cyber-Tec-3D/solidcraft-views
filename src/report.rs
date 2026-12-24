@@ -68,6 +68,11 @@ pub fn report(drawing: &Drawing) -> Report {
                 "dimension"
             }
             Shape::Text { .. } => "text",
+            // Set aside as annotation (a hole's note may be read through it).
+            Shape::Leader { .. } => {
+                *skipped.entry("LEADER".to_string()).or_insert(0) += 1;
+                "other"
+            }
             Shape::Other(name) => {
                 *skipped.entry(name.clone()).or_insert(0) += 1;
                 "other"
@@ -325,6 +330,18 @@ impl Report {
                 let depth = if c.through { "through".to_string() } else { format!("{} deep", self.size(&[c.depth[1] - c.depth[0]])) };
                 item("info", "Holes and pockets cut", format!("{what} {n}"), format!("{shape}, {depth}, from the {} view.", c.role.name()), "cut");
             }
+        }
+        for (text, holes, deep) in &found.notes {
+            let thread = crate::callouts::parse(text).and_then(|c| c.thread);
+            let mut message = format!("Read for {}", plural(*holes, "hole"));
+            if *deep {
+                message.push_str(": cut as deep as it says, which the other views do not show");
+            }
+            if let Some(t) = thread {
+                message.push_str(&format!(". The thread ({t}) is not modelled: the hole is cut at its drawn size"));
+            }
+            message.push('.');
+            item("info", "Hole notes", text.clone(), message, "hole-note");
         }
         if found.unsure > 0 {
             item("info", "Shapes not cut", file.into(), format!("{} inside the views have nothing in the other views showing how deep they go, so they were not cut.", plural(found.unsure, "closed shape")), "cut-unsure");

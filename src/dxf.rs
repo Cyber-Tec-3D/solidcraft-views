@@ -174,6 +174,8 @@ pub enum Shape {
         lines: Option<[[Point; 2]; 2]>,
     },
     Text { at: Point, text: String },
+    /// A leader: its points, the arrow's tip first. Annotation, not part of any outline.
+    Leader { points: Vec<Point> },
     /// Any entity the plugin does not read yet, by its DXF name.
     Other(String),
 }
@@ -334,6 +336,22 @@ impl Record<'_> {
 
     fn point(&self, x: i32) -> Option<Point> {
         Some([self.number(x)?, self.number(x + 10)?])
+    }
+
+    /// Every point given by code `x` and the `x + 10` after it, in order (a leader's vertices).
+    fn points(&self, x: i32) -> Vec<Point> {
+        let mut out = Vec::new();
+        let mut pending: Option<f64> = None;
+        for g in &self.fields {
+            if g.code == x {
+                pending = g.value.trim().parse().ok();
+            } else if g.code == x + 10 {
+                if let (Some(px), Ok(py)) = (pending.take(), g.value.trim().parse::<f64>()) {
+                    out.push([px, py]);
+                }
+            }
+        }
+        out
     }
 }
 
@@ -1091,7 +1109,15 @@ impl Reader<'_, '_> {
                 "SPLINE" => spline(record),
                 "ELLIPSE" => ellipse(record),
                 "DIMENSION" => dimension(record),
-                "TEXT" | "MTEXT" => Shape::Text { at: record.point(10).unwrap_or([0.0, 0.0]), text: record.text(1).unwrap_or("").to_string() },
+                "LEADER" => {
+                    let points: Vec<Point> = record.points(10);
+                    if points.len() >= 2 { Shape::Leader { points } } else { Shape::Other("LEADER".into()) }
+                }
+                // (An MTEXT's text over 250 characters comes in pieces, code 3, before the last.)
+                "TEXT" | "MTEXT" => Shape::Text {
+                    at: record.point(10).unwrap_or([0.0, 0.0]),
+                    text: record.fields.iter().filter(|g| g.code == 3).map(|g| g.value).chain(record.text(1)).collect::<String>(),
+                },
                 // These belong to a POLYLINE; one on its own is stray.
                 "VERTEX" | "SEQEND" => continue,
                 other => Shape::Other(other.to_string()),
