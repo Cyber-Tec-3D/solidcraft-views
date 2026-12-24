@@ -1,7 +1,7 @@
 {
   "id": "solidcraft-views",
   "name": "Model from Views",
-  "version": "0.70.0",
+  "version": "0.71.0",
   "description": "Opens a DXF, vector PDF or scanned drawing, or a photo of a flat part on a printed marker sheet, as a part driven by its dimensions.",
   "min_host_version": "0.52.0",
   "updates": {
@@ -20,6 +20,7 @@
         "kind": "importer",
         "extensions": [
           "dxf",
+          "dwg",
           "pdf",
           "png",
           "jpg",
@@ -90,7 +91,7 @@
                 "ft"
               ],
               "default": "auto",
-              "description": "For a DXF: the units it is drawn in. Auto uses what the file says (millimetres if it says nothing). PDFs and scans are measured on the paper."
+              "description": "For a DXF or DWG: the units it is drawn in. Auto uses what the file says (millimetres if it says nothing). PDFs and scans are measured on the paper."
             },
             "views": {
               "type": "string",

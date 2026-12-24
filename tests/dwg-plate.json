@@ -1,0 +1,19 @@
+{
+  "entry": "drawing",
+  "description": "A DWG (written by tools/make_test_dwg.rs): a plate 60 x 40 x 10 mm with a 12 mm hole through it, drawn third-angle with the hole hidden in the front and right views and four dimensions. Read as the same drawing saved as DXF would be.",
+  "file": "drawings/dwg-plate.dwg",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 22869.026644707676
+      }
+    },
+    "reply": {
+      "loss_report": {
+        "summary": "Made the part from its front, top and right views, cut 1 hole and placed 4 dimensions (third-angle, from the layout)."
+      }
+    },
+    "tolerance": 1e-06
+  }
+}
