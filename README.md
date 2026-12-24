@@ -197,6 +197,9 @@ CAD sense, so the plugin works them out:
   a page of notes before the views is passed over. The report says which page was read.
 - **Lines and curves**: the page is read with its transforms, forms and rotation. Circles
   and arcs, which PDF draws as Bézier curves, become circles and arcs again.
+- **Curves printed as short lines** on a coarse grid (as LibreCAD prints them, a staircase no
+  three points of which lie on one circle): a closed loop of them that keeps within 0.05 mm of
+  one circle is that circle.
 - **Lettering drawn as strokes** (as Creo prints text: thousands of short lines) is read within
   the plugin's fuel, and a section's hatching is judged by the lines near it, not with letters
   elsewhere on the sheet drawn at the same slant.

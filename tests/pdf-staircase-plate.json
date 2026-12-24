@@ -1,0 +1,18 @@
+{
+  "entry": "drawing",
+  "description": "The plate printed with its circles as short lines whose points are rounded to a 0.06 pt grid, as LibreCAD prints curves: each staircase loop is read as the circle it follows, so its four holes are cut, as from the plate drawn with Bézier curves.",
+  "file": "drawings/pdf/staircase-plate.pdf",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 34793.628
+      }
+    },
+    "reply": {
+      "loss_report": {
+        "summary": "Made the part from its front and top views, cut 4 holes and placed 5 dimensions (third-angle, as the drawing says)."
+      }
+    }
+  }
+}

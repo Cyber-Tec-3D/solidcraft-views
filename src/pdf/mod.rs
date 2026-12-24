@@ -125,6 +125,10 @@ pub fn read(bytes: &[u8], pick: Option<usize>) -> Result<(Drawing, Read), ReadEr
     let mut out = run.out;
     // Numbers drawn as strokes (a stroke font, no text in the file): read as a scan's are.
     lettering::read(&mut out);
+    // Curves printed as runs of short lines (as LibreCAD prints circles): the arcs and circles
+    // they follow, as a DXF's are.
+    crate::dxf::arcs_from_short_lines(&mut out);
+    rough_circles(&mut out);
     crate::scan::set_aside_hatching(&mut out, 0.05, 2.5 / MM_PER_PT);
     let (entities, scale, source, disagree, inches) = assemble(out, &run.arrows, run.fills, 0.0, None, None);
     let mut layers: HashMap<String, Layer> = HashMap::default();
@@ -132,6 +136,121 @@ pub fn read(bytes: &[u8], pick: Option<usize>) -> Result<(Drawing, Read), ReadEr
         layers.entry(e.layer.clone()).or_insert(Layer { linetype: "CONTINUOUS".into(), shown: true });
     }
     Ok((Drawing { units: Units::Millimetres, precision: 0.0, layers, entities, printed: Some(1.0 / scale) }, Read { scale, inches, source, note_disagrees: disagree, pages: pages.len(), page: index + 1, page_source: chosen }))
+}
+
+/// Circles printed as closed runs of short lines whose points are rounded to a coarse grid (as
+/// LibreCAD prints them, in steps of 0.02 mm): a staircase that no three points of lies on one
+/// circle, so they are not found as arcs. A closed run of 16 lines or more, all of them short,
+/// whose points all lie within 0.05 mm (on the paper) of the circle that fits them best, and
+/// that goes round once, is that circle.
+fn rough_circles(out: &mut Vec<Entity>) {
+    let near = 0.05 / MM_PER_PT;
+    let short = 2.0 / MM_PER_PT;
+    let key = |p: Point| ((p[0] * 1000.0).round() as i64, (p[1] * 1000.0).round() as i64);
+    let lines: Vec<usize> = (0..out.len())
+        .filter(|&i| matches!(out[i].shape, Shape::Line { a, b } if dist(a, b) < short && dist(a, b) > 0.0))
+        .collect();
+    let mut at: HashMap<(i64, i64), Vec<usize>> = HashMap::default();
+    for &i in &lines {
+        if let Shape::Line { a, b } = out[i].shape {
+            at.entry(key(a)).or_default().push(i);
+            at.entry(key(b)).or_default().push(i);
+        }
+    }
+    let ends = |i: usize| match out[i].shape {
+        Shape::Line { a, b } => (a, b),
+        _ => unreachable!(),
+    };
+    let mut used = vec![false; out.len()];
+    let mut circles: Vec<(Vec<usize>, Point, f64, String, Style)> = Vec::new();
+    for &start in &lines {
+        if used[start] {
+            continue;
+        }
+        // Follow the run from its first end while every point joins exactly two lines.
+        let (first, mut p) = ends(start);
+        let mut run = vec![start];
+        let mut pts = vec![first, p];
+        let mut cur = start;
+        let mut closed = false;
+        loop {
+            let Some(next) = at.get(&key(p)).filter(|v| v.len() == 2).map(|v| if v[0] == cur { v[1] } else { v[0] }) else { break };
+            if next == start {
+                closed = true;
+                break;
+            }
+            if used[next] || run.len() > 100_000 || out[next].layer != out[start].layer || out[next].style != out[start].style {
+                break;
+            }
+            let (a, b) = ends(next);
+            p = if key(a) == key(p) { b } else { a };
+            run.push(next);
+            pts.push(p);
+            cur = next;
+        }
+        for &i in &run {
+            used[i] = true;
+        }
+        if !closed || run.len() < 16 {
+            continue;
+        }
+        pts.pop();
+        // The circle that fits best (least squares on x² + y² + Dx + Ey + F = 0), about the
+        // points' middle for accuracy.
+        let n = pts.len() as f64;
+        let m = [pts.iter().map(|p| p[0]).sum::<f64>() / n, pts.iter().map(|p| p[1]).sum::<f64>() / n];
+        let (mut suu, mut svv, mut suv, mut suuu, mut svvv, mut suvv, mut svuu) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+        for q in &pts {
+            let (u, v) = (q[0] - m[0], q[1] - m[1]);
+            suu += u * u;
+            svv += v * v;
+            suv += u * v;
+            suuu += u * u * u;
+            svvv += v * v * v;
+            suvv += u * v * v;
+            svuu += v * u * u;
+        }
+        let det = suu * svv - suv * suv;
+        if det.abs() < 1e-12 {
+            continue;
+        }
+        let (bu, bv) = (0.5 * (suuu + suvv), 0.5 * (svvv + svuu));
+        let uc = (bu * svv - bv * suv) / det;
+        let vc = (suu * bv - suv * bu) / det;
+        let centre = [m[0] + uc, m[1] + vc];
+        let r = (uc * uc + vc * vc + (suu + svv) / n).sqrt();
+        if r < 0.5 / MM_PER_PT || pts.iter().any(|&q| (dist(q, centre) - r).abs() > near) {
+            continue;
+        }
+        // Round once: the angle about the centre turns a full turn, one way.
+        let mut turned = 0.0;
+        for k in 0..pts.len() {
+            let (a, b) = (pts[k], pts[(k + 1) % pts.len()]);
+            let d = (b[1] - centre[1]).atan2(b[0] - centre[0]) - (a[1] - centre[1]).atan2(a[0] - centre[0]);
+            turned += (d + std::f64::consts::PI).rem_euclid(2.0 * std::f64::consts::PI) - std::f64::consts::PI;
+        }
+        if (turned.abs() - 2.0 * std::f64::consts::PI).abs() > 0.1 {
+            continue;
+        }
+        circles.push((run, centre, r, out[start].layer.clone(), out[start].style.clone()));
+    }
+    if circles.is_empty() {
+        return;
+    }
+    let mut gone = vec![false; out.len()];
+    for (run, ..) in &circles {
+        for &i in run {
+            gone[i] = true;
+        }
+    }
+    let mut k = 0;
+    out.retain(|_| {
+        k += 1;
+        !gone[k - 1]
+    });
+    for (_, centre, radius, layer, style) in circles {
+        out.push(Entity { shape: Shape::Circle { centre, radius }, layer, style });
+    }
 }
 
 /// From a page's entities, in points on the paper, to the drawing's, in millimetres at full size:
