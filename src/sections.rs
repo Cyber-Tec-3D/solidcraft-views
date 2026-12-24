@@ -395,7 +395,7 @@ mod tests {
         }
         let mut layers = HashMap::default();
         layers.insert("0".to_string(), Layer { linetype: "CONTINUOUS".into(), shown: true });
-        let mut d = Drawing { units: Units::Millimetres, precision: 0.0, layers, entities: es };
+        let mut d = Drawing { units: Units::Millimetres, precision: 0.0, layers, entities: es, printed: false };
         let layout = crate::views::find(&d, None);
         let found = half_sections(&mut d, &layout);
         assert_eq!(found.len(), 1, "{found:?}");
@@ -427,7 +427,7 @@ mod tests {
         }
         let mut layers = HashMap::default();
         layers.insert("0".to_string(), Layer { linetype: "CONTINUOUS".into(), shown: true });
-        let mut d = Drawing { units: Units::Millimetres, precision: 0.1, layers, entities: es };
+        let mut d = Drawing { units: Units::Millimetres, precision: 0.1, layers, entities: es, printed: false };
         let layout = crate::views::find(&d, None);
         let found = half_sections(&mut d, &layout);
         assert_eq!(found.len(), 1, "{found:?}");

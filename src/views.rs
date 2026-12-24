@@ -153,8 +153,14 @@ pub fn find(drawing: &Drawing, setting: Option<Projection>) -> Layout {
     // A hidden edge lies within the part's visible outline, always: a view's size is its visible
     // lines' box. (A dash of a centre line past the part, read as a hidden line on a coarse scan,
     // would make the view wider and keep it from lining up with the others.)
+    // And, on a printed page, not a line dangling from it: a leader to a hole, an extension line
+    // from an edge, a stroke of a note's lettering where the leader runs into it. Lines with a free end are
+    // left out of the box, again and again, until every end meets another (what is left is
+    // the outline and the lines across it); where nothing would be left, all count.
     for g in groups.iter_mut().filter(|g| g.outline.is_some()) {
-        let visible = g.entities.iter().map(|&i| &drawing.entities[i]).filter(|e| e.style == Style::Solid).filter_map(|e| geom::extent_of(&geom::segments(&e.shape))).reduce(geom::union);
+        let solid: Vec<usize> = g.entities.iter().copied().filter(|&i| drawing.entities[i].style == Style::Solid).collect();
+        let kept = if drawing.printed { without_dangling(drawing, &solid, tol) } else { solid.clone() };
+        let visible = kept.iter().map(|&i| &drawing.entities[i]).filter_map(|e| geom::extent_of(&geom::segments(&e.shape))).reduce(geom::union);
         if visible.is_some() {
             g.outline = visible;
         }
@@ -234,6 +240,17 @@ pub fn find(drawing: &Drawing, setting: Option<Projection>) -> Layout {
     }
     for view in &mut views {
         view.entities.sort_unstable();
+    }
+    // On a printed page, what only touches a view is not of it: a leader or an extension line
+    // dangling from the outline, and the lettering of a note its leader runs into (as a PDF
+    // prints lettering, in strokes). Set aside as annotation, so it is neither sketched nor cut.
+    // (In a DXF these are dimensions, leaders and texts of their own; a line is the part's.)
+    for view in &mut views {
+        let decoration = if drawing.printed { decoration(drawing, &view.entities, tol) } else { Vec::new() };
+        if !decoration.is_empty() {
+            annotation += decoration.len();
+            view.entities.retain(|i| decoration.binary_search(i).is_err());
+        }
     }
     // A view has a closed outline; a group without one is annotation drawn as plain lines.
     views.retain(|v| {
@@ -562,6 +579,117 @@ fn touching_groups(pieces: &[(usize, Vec<Segment>, bool)], all: Extent, tol: f64
 
 /// Whether the group that surrounds everything is a border, not a view of a part with features
 /// inside it.
+/// A view's entities (sorted) that are not of the part: its solid lines dangling from the rest
+/// (see `without_dangling`), and, of what is left, the small pieces apart from its outline made
+/// of nothing but straight lines (the closed loops of letters drawn in strokes: an O, a 6),
+/// under a fortieth of the outline's size. Circles and arcs, a hole's, stay. Sorted.
+fn decoration(drawing: &Drawing, entities: &[usize], tol: f64) -> Vec<usize> {
+    let solid: Vec<usize> = entities.iter().copied().filter(|&i| drawing.entities[i].style == Style::Solid && !geom::segments(&drawing.entities[i].shape).is_empty()).collect();
+    if solid.len() < 2 {
+        return Vec::new();
+    }
+    let kept = without_dangling(drawing, &solid, tol);
+    // Only what reaches out past the outline's box: a leader, an extension line, a note. A line
+    // ending inside it (an edge stopping where a boss's side runs on) is the part's.
+    let Some(boxed) = kept.iter().filter_map(|&i| geom::extent_of(&geom::segments(&drawing.entities[i].shape))).reduce(geom::union) else { return Vec::new() };
+    let outside = |e: Extent| e[0][0] < boxed[0][0] - tol || e[0][1] < boxed[0][1] - tol || e[1][0] > boxed[1][0] + tol || e[1][1] > boxed[1][1] + tol;
+    let mut out: Vec<usize> = solid
+        .iter()
+        .copied()
+        .filter(|i| !kept.contains(i))
+        .filter(|&i| geom::extent_of(&geom::segments(&drawing.entities[i].shape)).is_some_and(outside))
+        .collect();
+    // The pieces of what is left, by what touches what.
+    let pieces: Vec<(usize, Vec<Segment>, bool)> = kept.iter().map(|&i| (i, geom::segments(&drawing.entities[i].shape), false)).collect();
+    if let Some(all) = pieces.iter().filter_map(|(_, s, _)| geom::extent_of(s)).reduce(geom::union) {
+        let groups = touching_groups(&pieces, all, tol);
+        if let Some(main) = groups.iter().max_by(|a, b| area(a.all).total_cmp(&area(b.all))) {
+            let big = geom::width(main.all).max(geom::height(main.all));
+            for g in groups.iter().filter(|g| !std::ptr::eq(*g, main)) {
+                let lines_only = g.entities.iter().all(|&i| matches!(drawing.entities[i].shape, Shape::Line { .. }));
+                let beyond = !geom::contains(boxed, g.all, tol);
+                if lines_only && beyond && geom::width(g.all).max(geom::height(g.all)) < big / 40.0 {
+                    out.extend(&g.entities);
+                }
+            }
+        }
+    }
+    out.sort_unstable();
+    out
+}
+
+/// `entities` less those dangling from the rest: a line, arc or open polyline with an end that
+/// meets no other's end or side is taken away, and again, until none is left. All of them if
+/// that would leave nothing.
+fn without_dangling(drawing: &Drawing, entities: &[usize], tol: f64) -> Vec<usize> {
+    let ends = |i: usize| -> Option<[Point; 2]> {
+        match &drawing.entities[i].shape {
+            Shape::Line { a, b } => Some([*a, *b]),
+            Shape::Arc { .. } | Shape::Polyline { closed: false, .. } => {
+                let segs = geom::segments(&drawing.entities[i].shape);
+                Some([segs.first()?[0], segs.last()?[1]])
+            }
+            _ => None,
+        }
+    };
+    let segs: Vec<(usize, Vec<Segment>)> = entities.iter().map(|&i| (i, geom::segments(&drawing.entities[i].shape))).collect();
+    // A grid of the segments, to find what an end meets.
+    // (Cells wide enough that an end on an arc is in a cell its chords reach.)
+    let sag = entities.iter().map(|&i| match &drawing.entities[i].shape {
+        Shape::Circle { radius, .. } | Shape::Arc { radius, .. } => radius * (1.0 - (11.25f64 / 2.0).to_radians().cos()),
+        _ => 0.0,
+    }).fold(0.0, f64::max);
+    let cell = (tol * 50.0).max(2.0 * sag).max(1e-9);
+    let key = |p: Point| ((p[0] / cell).floor() as i64, (p[1] / cell).floor() as i64);
+    let mut grid: HashMap<(i64, i64), Vec<(usize, usize)>> = HashMap::default();
+    for (k, (_, ss)) in segs.iter().enumerate() {
+        for (n, sg) in ss.iter().enumerate() {
+            let e = geom::extent_of(&[*sg]).unwrap();
+            let (lo, hi) = (key([e[0][0] - tol - sag, e[0][1] - tol - sag]), key([e[1][0] + tol + sag, e[1][1] + tol + sag]));
+            for x in lo.0..=hi.0 {
+                for y in lo.1..=hi.1 {
+                    grid.entry((x, y)).or_default().push((k, n));
+                }
+            }
+        }
+    }
+    let mut alive = vec![true; segs.len()];
+    loop {
+        let mut removed = false;
+        for k in 0..segs.len() {
+            if !alive[k] {
+                continue;
+            }
+            let Some(pe) = ends(segs[k].0) else { continue };
+            // (Against a true arc or circle, not the chords it is drawn with: an end on a large
+            // arc can be further than `tol` from its chords.)
+            let meets = |j: usize, n: usize, p: Point| match &drawing.entities[segs[j].0].shape {
+                Shape::Circle { centre, radius } => (dist(*centre, p) - radius).abs() <= tol,
+                Shape::Arc { centre, radius, start, end } => {
+                    let a = (p[1] - centre[1]).atan2(p[0] - centre[0]).to_degrees().rem_euclid(360.0);
+                    let (s0, sweep) = (start.rem_euclid(360.0), (end - start).rem_euclid(360.0));
+                    // Within its span, or past either end by no more than `tol` along it.
+                    let past = |from: f64, to: f64| (to - from).rem_euclid(360.0).min((from - to).rem_euclid(360.0));
+                    let off = past(a, s0).min(past(a, s0 + sweep));
+                    let on = (a - s0).rem_euclid(360.0) <= sweep || dist(*centre, p) * off.to_radians() <= tol;
+                    (dist(*centre, p) - radius).abs() <= tol && on
+                }
+                _ => geom::distance(segs[j].1[n], [p, p]) <= tol,
+            };
+            let free = pe.iter().any(|&p| !grid.get(&key(p)).into_iter().flatten().any(|&(j, n)| j != k && alive[j] && meets(j, n, p)));
+            if free {
+                alive[k] = false;
+                removed = true;
+            }
+        }
+        if !removed {
+            break;
+        }
+    }
+    let kept: Vec<usize> = (0..segs.len()).filter(|&k| alive[k]).map(|k| segs[k].0).collect();
+    if kept.is_empty() { entities.to_vec() } else { kept }
+}
+
 /// A target mark: circles about one centre and straight lines through that centre reaching
 /// past the largest of them (at least two, not all parallel), and nothing else drawn solid.
 fn is_mark(drawing: &Drawing, entities: &[usize]) -> bool {
@@ -1239,7 +1367,7 @@ mod tests {
         es.extend(rect(20.0, 50.0, 60.0, 75.0));
         let mut layers = HashMap::default();
         layers.insert("0".to_string(), Layer { linetype: "CONTINUOUS".into(), shown: true });
-        let d = Drawing { units: Units::Millimetres, precision: 0.0, layers, entities: es };
+        let d = Drawing { units: Units::Millimetres, precision: 0.0, layers, entities: es, printed: false };
         let l = find(&d, None);
         assert_eq!(l.border.len(), 6, "{:?}", l.border);
         assert_eq!(l.views.len(), 2);
@@ -1268,7 +1396,7 @@ mod tests {
             }
             let mut layers = HashMap::default();
             layers.insert("0".to_string(), Layer { linetype: "CONTINUOUS".into(), shown: true });
-            Drawing { units: Units::Millimetres, precision: 0.0, layers, entities: es }
+            Drawing { units: Units::Millimetres, precision: 0.0, layers, entities: es, printed: false }
         };
         let third = projection_symbol(&symbol(10.0, 22.0, true)).unwrap();
         assert_eq!(third.0, Projection::Third);
