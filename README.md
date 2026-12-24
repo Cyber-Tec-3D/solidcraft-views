@@ -217,7 +217,9 @@ CAD sense, so the plugin works them out:
   drawn or hidden, else its extension lines), placed as the angle between them.
 - **Scale**: each dimension's number against the length it sits by on the paper gives the scale,
   when they agree; else a "SCALE 1:2" note; else full size, which the report flags. A note the
-  dimensions disagree with is reported, and the dimensions are used.
+  dimensions disagree with is reported, and the dimensions are used. Dimensions that agree on a
+  usual scale only as inches (4.000 over 50.8 mm of paper is 1:2 in inches) are read as inches:
+  the part is made in inches, at its true size, and the report says so.
 - Sizes are snapped to the micrometre, so the PDF's rounding does not leave faces that should
   meet a hair apart.
 

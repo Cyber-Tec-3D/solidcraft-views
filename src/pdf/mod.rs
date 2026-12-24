@@ -38,6 +38,9 @@ pub enum ScaleSource {
 pub struct Read {
     /// The scale the drawing is drawn at (2 for 1:2), and where that came from.
     pub scale: f64,
+    /// Its dimensions are in inches (they agree on a usual scale only as inches): the drawing is
+    /// read in inches, and `scale` is in inches to a millimetre of paper.
+    pub inches: bool,
     pub source: ScaleSource,
     /// A scale note the dimensions do not agree with.
     pub note_disagrees: Option<f64>,
@@ -120,19 +123,21 @@ pub fn read(bytes: &[u8], pick: Option<usize>) -> Result<(Drawing, Read), ReadEr
     // as hatching where a view is a section.
     let mut out = run.out;
     crate::scan::set_aside_hatching(&mut out, 0.05, 2.5 / MM_PER_PT);
-    let (entities, scale, source, disagree) = assemble(out, &run.arrows, run.fills, 0.0, None, None);
+    let (entities, scale, source, disagree, inches) = assemble(out, &run.arrows, run.fills, 0.0, None, None);
     let mut layers: HashMap<String, Layer> = HashMap::default();
     for e in &entities {
         layers.entry(e.layer.clone()).or_insert(Layer { linetype: "CONTINUOUS".into(), shown: true });
     }
-    Ok((Drawing { units: Units::Millimetres, precision: 0.0, layers, entities, printed: true }, Read { scale, source, note_disagrees: disagree, pages: pages.len(), page: index + 1, page_source: chosen }))
+    let units = if inches { Units::Inches } else { Units::Millimetres };
+    Ok((Drawing { units, precision: 0.0, layers, entities, printed: true }, Read { scale, inches, source, note_disagrees: disagree, pages: pages.len(), page: index + 1, page_source: chosen }))
 }
 
 /// From a page's entities, in points on the paper, to the drawing's, in millimetres at full size:
 /// dimension graphics marked and dimensions rebuilt, the scale found (or `given`), sizes scaled,
-/// dashes joined and centre lines found. `fuzz` is how far apart, in points, things that meet
+/// dashes joined and centre lines found. Last: whether the sizes are in inches (the dimensions
+/// say so; the drawing is then in inches, not millimetres). `fuzz` is how far apart, in points, things that meet
 /// may be drawn: 0 for a PDF's exact geometry, about a pixel and a half for a scan's.
-pub(crate) fn assemble(mut out: Vec<Entity>, arrows: &[[Point; 2]], fills: usize, fuzz: f64, given: Option<f64>, dash_layer: Option<&str>) -> (Vec<Entity>, f64, ScaleSource, Option<f64>) {
+pub(crate) fn assemble(mut out: Vec<Entity>, arrows: &[[Point; 2]], fills: usize, fuzz: f64, given: Option<f64>, dash_layer: Option<&str>) -> (Vec<Entity>, f64, ScaleSource, Option<f64>, bool) {
     let marked = mark_dimensions(&mut out, arrows, fuzz, dash_layer);
     let found = dimensions(&out, &marked);
 
@@ -144,7 +149,7 @@ pub(crate) fn assemble(mut out: Vec<Entity>, arrows: &[[Point; 2]], fills: usize
     let measured = scale_from(&[found.clone(), own].concat(), fuzz > 0.0);
     let (scale, source) = match (given, measured, noted) {
         (Some(g), _, _) => (g, ScaleSource::Given),
-        (None, Some(m), _) => (m, ScaleSource::Dimensions),
+        (None, Some((m, _)), _) => (m, ScaleSource::Dimensions),
         (None, None, Some(n)) => (n, ScaleSource::Note),
         (None, None, None) => (1.0, ScaleSource::Assumed),
     };
@@ -166,13 +171,16 @@ pub(crate) fn assemble(mut out: Vec<Entity>, arrows: &[[Point; 2]], fills: usize
         }
         out = kept;
     }
-    let disagree = match (measured, noted) {
+    let inches = given.is_none() && measured.is_some_and(|(_, i)| i);
+    let disagree = match (measured.map(|(m, _)| if inches { m * 25.4 } else { m }), noted) {
         (Some(m), Some(n)) if given.is_none() && (m / n - 1.0).abs() > 0.02 => Some(n),
         _ => None,
     };
     out.extend(found);
     let k = MM_PER_PT * scale;
-    let mut entities: Vec<Entity> = out.into_iter().map(|e| Entity { shape: scaled(e.shape, k), layer: e.layer, style: e.style }).collect();
+    // (A micrometre in the drawing's units: a 25400th of an inch when it is in inches.)
+    let per_unit = if inches { 25_400.0 } else { 1000.0 };
+    let mut entities: Vec<Entity> = out.into_iter().map(|e| Entity { shape: scaled(e.shape, k, per_unit), layer: e.layer, style: e.style }).collect();
     for _ in 0..fills {
         entities.push(Entity { shape: Shape::Other("FILL".into()), layer: "0".into(), style: Style::Solid });
     }
@@ -182,7 +190,7 @@ pub(crate) fn assemble(mut out: Vec<Entity>, arrows: &[[Point; 2]], fills: usize
     // to a dash and gap (5 mm on the paper) further.
     reach_edges(&mut entities, joined, 5.0 * scale);
     mark_centre_lines(&mut entities, fuzz_mm);
-    (entities, scale, source, disagree)
+    (entities, scale, source, disagree, inches)
 }
 
 /// A page's content streams, decoded and joined.
@@ -260,7 +268,7 @@ fn ratio(e: &Entity) -> Option<f64> {
 /// drawn true to scale: at least three dimensions agreeing within 6%, a third of them all and
 /// more than any other group, the others left out (a number misread or paired with the wrong
 /// line, or a size drawn out of scale); within 3% of a usual scale is that scale.
-fn scale_from(dims: &[Entity], loose: bool) -> Option<f64> {
+fn scale_from(dims: &[Entity], loose: bool) -> Option<(f64, bool)> {
     let mut ratios: Vec<f64> = dims.iter().filter_map(ratio).collect();
     if ratios.len() < if loose { 3 } else { 2 } {
         return None;
@@ -283,15 +291,25 @@ fn scale_from(dims: &[Entity], loose: bool) -> Option<f64> {
     }
     const USUAL: [f64; 15] = [1.0, 2.0, 2.5, 4.0, 5.0, 10.0, 20.0, 25.0, 50.0, 100.0, 0.5, 0.4, 0.25, 0.2, 0.1];
     let close = if loose { 0.03 } else { 0.01 };
-    Some(USUAL.iter().copied().find(|u| (median / u - 1.0).abs() < close).unwrap_or(median))
+    if let Some(u) = USUAL.iter().copied().find(|u| (median / u - 1.0).abs() < close) {
+        return Some((u, false));
+    }
+    // Numbers in inches on a drawing at a usual scale: 7.625 over 96.8 mm of paper is 1:2 in
+    // inches. (Only for a PDF's exact lines: a scan's sizes are rounded in millimetres.)
+    if !loose {
+        if let Some(u) = USUAL.iter().copied().find(|u| (median * 25.4 / u - 1.0).abs() < close) {
+            return Some((u / 25.4, true));
+        }
+    }
+    Some((median, false))
 }
 
-/// A shape in page points, in millimetres at full size (`k` mm to the point), snapped to the
-/// nearest micrometre. PDF writers round coordinates to a small fraction of a point; snapping
+/// A shape in page points, in the drawing's units at full size (`k` units to the point), snapped
+/// to the nearest micrometre (`per_unit`: micrometres in a unit). PDF writers round coordinates to a small fraction of a point; snapping
 /// makes sizes the drawing meant exact (60.000035 is 60), so faces meant to meet do meet, which
 /// the solid modeller needs. A micrometre is far finer than any drawing is dimensioned.
-fn scaled(shape: Shape, k: f64) -> Shape {
-    let snap = |v: f64| (v * 1000.0).round() / 1000.0;
+fn scaled(shape: Shape, k: f64, per_unit: f64) -> Shape {
+    let snap = |v: f64| (v * per_unit).round() / per_unit;
     let p = |q: Point| [snap(q[0] * k), snap(q[1] * k)];
     let r = |v: f64| snap(v * k);
     match shape {
@@ -1615,9 +1633,11 @@ mod tests {
     #[test]
     fn the_scale_from_the_dimensions() {
         // 100 drawn 50 long and 30 drawn 15 long: 1:2.
-        assert_eq!(scale_from(&[linear("100", 50.0), linear("30", 15.0)], false), Some(2.0));
+        assert_eq!(scale_from(&[linear("100", 50.0), linear("30", 15.0)], false), Some((2.0, false)));
         // Close to a usual scale is that scale.
-        assert_eq!(scale_from(&[linear("100", 50.2), linear("30", 15.05)], false), Some(2.0));
+        assert_eq!(scale_from(&[linear("100", 50.2), linear("30", 15.05)], false), Some((2.0, false)));
+        // Inches at 1:2: 7.625 over 96.84 mm of paper, 2.005 over 25.46 mm.
+        assert_eq!(scale_from(&[linear("7.625", 96.84), linear("2.005", 25.46)], false), Some((2.0 / 25.4, true)));
         // Dimensions that disagree, or only one, give none.
         assert_eq!(scale_from(&[linear("100", 50.0), linear("30", 30.0)], false), None);
         assert_eq!(scale_from(&[linear("100", 50.0)], false), None);
@@ -1628,9 +1648,9 @@ mod tests {
         // Read off a scan at 1:2, a pixel or two out, and two numbers paired with the wrong line:
         // the most that agree give the scale, rounded to the usual 1:2.
         let dims = [linear("100", 50.4), linear("60", 29.6), linear("40", 20.1), linear("25", 12.3), linear("10", 30.0), linear("90", 15.0)];
-        assert_eq!(scale_from(&dims, true), Some(2.0));
+        assert_eq!(scale_from(&dims, true), Some((2.0, false)));
         // A figure drawn out of scale (each about 1:2.8, none usual): their middle.
-        let r = scale_from(&[linear("90", 31.9), linear("110", 37.7), linear("75", 26.7)], true).unwrap();
+        let r = scale_from(&[linear("90", 31.9), linear("110", 37.7), linear("75", 26.7)], true).unwrap().0;
         assert!((r - 2.82).abs() < 0.03, "{r}");
         // Two agreeing are not enough on a scan, nor a group no bigger than another.
         assert_eq!(scale_from(&[linear("100", 50.0), linear("30", 15.0)], true), None);
@@ -1640,7 +1660,7 @@ mod tests {
     #[test]
     fn sizes_snap_to_the_micrometre() {
         let k = MM_PER_PT;
-        let Shape::Line { a, b } = scaled(Shape::Line { a: [0.0, 0.0], b: [60.000035 / k, 9.5249996 / k] }, k) else { panic!() };
+        let Shape::Line { a, b } = scaled(Shape::Line { a: [0.0, 0.0], b: [60.000035 / k, 9.5249996 / k] }, k, 1000.0) else { panic!() };
         assert_eq!((a, b), ([0.0, 0.0], [60.0, 9.525]));
     }
 

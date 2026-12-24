@@ -301,7 +301,7 @@ pub fn read(bytes: &[u8], scale: Option<f64>, dpi: Option<f64>) -> Result<(Drawi
     loose_scraps(&mut out, 3.0 / pdf::MM_PER_PT, 2.0 * fuzz);
     // With two weights, hidden lines are thin (ISO 128): only thin pieces can be dashes, so a
     // thick letter stroke is never one.
-    let (mut entities, scale, scale_source, _) = pdf::assemble(out, &[], 0, fuzz, scale, weights.map(|_| THIN));
+    let (mut entities, scale, scale_source, _, _) = pdf::assemble(out, &[], 0, fuzz, scale, weights.map(|_| THIN));
     // In one weight, lettering is thick too: after dashes are joined (a dash is a short open
     // stroke as well).
     if weights.is_none() {

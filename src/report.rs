@@ -426,12 +426,14 @@ pub fn pdf_items(reply: &mut Value, file: &str, info: &crate::pdf::Read) {
     let ratio = |s: f64| if s >= 1.0 { format!("1:{}", round(s)) } else { format!("{}:1", round(1.0 / s)) };
     match info.source {
         crate::pdf::ScaleSource::Given => add("info", "Scale", format!("Read at {}, as chosen when it was opened.", ratio(info.scale)), "pdf-scale"),
+        crate::pdf::ScaleSource::Dimensions if info.inches => add("info", "Scale", format!("Read at {}, worked out from its dimensions, which are in inches: the part is in inches.", ratio(info.scale * 25.4)), "pdf-scale"),
         crate::pdf::ScaleSource::Dimensions => add("info", "Scale", format!("Read at {}, worked out from its dimensions.", ratio(info.scale)), "pdf-scale"),
         crate::pdf::ScaleSource::Note => add("info", "Scale", format!("Read at {}, as the drawing says.", ratio(info.scale)), "pdf-scale"),
         crate::pdf::ScaleSource::Assumed => add("degraded", "Scale assumed", "Nothing on the drawing gives its scale, so it was read as drawn full size (1:1). If it is not, the part is the wrong size.".into(), "pdf-scale-assumed"),
     }
     if let Some(note) = info.note_disagrees {
-        add("degraded", "Scale note does not match", format!("The note says {}, but the dimensions say {}; the dimensions were used.", ratio(note), ratio(info.scale)), "pdf-scale-mismatch");
+        let said = if info.inches { info.scale * 25.4 } else { info.scale };
+        add("degraded", "Scale note does not match", format!("The note says {}, but the dimensions say {}; the dimensions were used.", ratio(note), ratio(said)), "pdf-scale-mismatch");
     }
     if info.pages > 1 {
         let why = match info.page_source {

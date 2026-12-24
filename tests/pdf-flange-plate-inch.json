@@ -1,0 +1,14 @@
+{
+  "entry": "drawing",
+  "description": "The inch flange plate printed half size with no scale note: its dimensions (4.000, .500) agree on 1:2 only as inches, so it is read in inches, the same part as its DXF. Some of its holes are as printed, to a micrometre or so, so the volume is checked to 1 part in 100,000.",
+  "file": "drawings/pdf/flange-plate-inch.pdf",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 112997.554
+      }
+    },
+    "tolerance": 1e-05
+  }
+}
