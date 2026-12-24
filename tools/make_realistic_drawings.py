@@ -1114,6 +1114,28 @@ def noted_holes_block():
     return doc
 
 
+def bushed_block():
+    """An assembly drawing, as a textbook's is: a steel block 50 x 30 x 20 with a brass bushing
+    pressed into it, in front and top views, the parts named with their materials beside them
+    ("BLOCK - STEEL", "BUSHING - BRASS"). Read as one part, the solid is the block with the
+    bushing's outside (16) cut through it; the report says the drawing is of several parts.
+    Volume: 50 x 30 x 20 less a 16 mm hole 20 long."""
+    doc, msp = setup()
+    box_lines(msp, 0, 0, 50, 20)                      # front
+    for x in (19, 31):
+        line(msp, (x, 0), (x, 20), linetype="HIDDEN")
+    for x in (17, 33):
+        line(msp, (x, 0), (x, 20), linetype="HIDDEN")
+    box_lines(msp, 0, 40, 50, 70)                     # top
+    msp.add_circle((25, 55), 6)
+    msp.add_circle((25, 55), 8)
+    msp.add_text("BLOCK - STEEL", height=3).set_placement((60, 60))
+    msp.add_text("BUSHING - BRASS", height=3).set_placement((60, 54))
+    msp.add_text("THIRD ANGLE PROJECTION", height=2.5).set_placement((0, -12))
+    dim(msp, (0, -6), (0, 0), (50, 0), layer="0")
+    return doc
+
+
 DRAWINGS = {
     "mounting-bracket": mounting_bracket,
     "flange-plate-inch": flange_plate_inch,
@@ -1145,6 +1167,7 @@ DRAWINGS = {
     "drill-template": drill_template,
     "rounded-dims-plate": rounded_dims_plate,
     "noted-holes-block": noted_holes_block,
+    "bushed-block": bushed_block,
 }
 
 

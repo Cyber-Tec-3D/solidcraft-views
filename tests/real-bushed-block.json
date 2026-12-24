@@ -1,0 +1,19 @@
+{
+  "entry": "drawing",
+  "description": "An assembly drawing: a steel block with a brass bushing in it, the parts named with their materials beside the views. It is read as one part, and the summary and report say the drawing looks like several parts.",
+  "file": "drawings/real/bushed-block.dxf",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 25978.761403405064
+      }
+    },
+    "reply": {
+      "loss_report": {
+        "summary": "Made the part from its front and top views, cut 2 holes and placed 1 dimension (third-angle, as the drawing says). The drawing looks like several parts, read as one: see the report."
+      }
+    },
+    "tolerance": 1e-06
+  }
+}

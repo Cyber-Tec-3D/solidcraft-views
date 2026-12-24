@@ -9,6 +9,7 @@
 
 wit_bindgen::generate!({ path: "wit", world: "importer-plugin" });
 
+mod assembly;
 mod callouts;
 mod design;
 mod dxf;
