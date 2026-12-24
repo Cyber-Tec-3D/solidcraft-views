@@ -128,7 +128,7 @@ pub fn read(bytes: &[u8], pick: Option<usize>) -> Result<(Drawing, Read), ReadEr
     for e in &entities {
         layers.entry(e.layer.clone()).or_insert(Layer { linetype: "CONTINUOUS".into(), shown: true });
     }
-    Ok((Drawing { units: Units::Millimetres, precision: 0.0, layers, entities, printed: true }, Read { scale, inches, source, note_disagrees: disagree, pages: pages.len(), page: index + 1, page_source: chosen }))
+    Ok((Drawing { units: Units::Millimetres, precision: 0.0, layers, entities, printed: Some(1.0 / scale) }, Read { scale, inches, source, note_disagrees: disagree, pages: pages.len(), page: index + 1, page_source: chosen }))
 }
 
 /// From a page's entities, in points on the paper, to the drawing's, in millimetres at full size:

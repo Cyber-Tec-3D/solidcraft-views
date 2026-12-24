@@ -911,7 +911,7 @@ mod tests {
         entities.extend([line([90.0, right_from], [90.0, 25.0]), line([110.0, right_from], [110.0, 25.0]), line([90.0, 25.0], [110.0, 25.0])]);
         let mut layers = HashMap::default();
         layers.insert("0".to_string(), dxf::Layer { linetype: "CONTINUOUS".into(), shown: true });
-        let d = Drawing { units: dxf::Units::Millimetres, precision: 0.0, layers, entities, printed: false };
+        let d = Drawing { units: dxf::Units::Millimetres, precision: 0.0, layers, entities, printed: None };
         find(&d, &views::find(&d, None))
     }
 
