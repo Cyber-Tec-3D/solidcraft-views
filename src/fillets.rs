@@ -428,7 +428,7 @@ mod tests {
         ];
         let mut layers = HashMap::default();
         layers.insert("0".to_string(), Layer { linetype: "CONTINUOUS".into(), shown: true });
-        let d = Drawing { units: Units::Millimetres, precision: 0.0, layers, entities: std::mem::take(&mut entities), printed: false };
+        let d = Drawing { units: Units::Millimetres, precision: 0.0, layers, entities: std::mem::take(&mut entities), printed: None };
         let layout = crate::views::find(&d, None);
         let (sharp, _, corners) = sharpen(&d, &layout, &[], 1.0);
         assert_eq!(corners.len(), 1);
@@ -459,7 +459,7 @@ mod tests {
         ];
         let mut layers = HashMap::default();
         layers.insert("0".to_string(), Layer { linetype: "CONTINUOUS".into(), shown: true });
-        let d = Drawing { units: Units::Millimetres, precision: 0.0, layers, entities, printed: false };
+        let d = Drawing { units: Units::Millimetres, precision: 0.0, layers, entities, printed: None };
         let layout = crate::views::find(&d, None);
         let (_, _, corners) = sharpen(&d, &layout, &[], 2.0);
         assert_eq!(corners.len(), 1);
@@ -483,7 +483,7 @@ mod tests {
         ];
         let mut layers = HashMap::default();
         layers.insert("0".to_string(), Layer { linetype: "CONTINUOUS".into(), shown: true });
-        let d = Drawing { units: Units::Millimetres, precision: 0.0, layers, entities, printed: false };
+        let d = Drawing { units: Units::Millimetres, precision: 0.0, layers, entities, printed: None };
         let layout = crate::views::find(&d, None);
         let (sharp, _, corners) = sharpen(&d, &layout, &[], 1.0);
         assert_eq!(corners.len(), 1);
@@ -504,7 +504,7 @@ mod tests {
         let mut layers = HashMap::default();
         layers.insert("0".to_string(), Layer { linetype: "CONTINUOUS".into(), shown: true });
         let entities = vec![Entity { shape: Shape::Polyline { vertices, closed: true }, layer: "0".into(), style: Style::Solid }];
-        let d = Drawing { units: Units::Millimetres, precision: 0.0, layers, entities, printed: false };
+        let d = Drawing { units: Units::Millimetres, precision: 0.0, layers, entities, printed: None };
         let layout = crate::views::find(&d, None);
         let (sharp, sharp_layout, corners) = sharpen(&d, &layout, &[], 1.0);
         assert_eq!(sharp.entities.len(), 6);

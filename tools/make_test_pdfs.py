@@ -15,6 +15,8 @@ the lines, filled arrowheads and text they are drawn with, and text as text. Var
                             "SCALE 1:1"
   cover-plate.pdf           saved with compressed object streams (PDF 1.5)
   two-page-plate.pdf        the plate on page 2, after a cover sheet of notes in a frame (page 1)
+  flange-plate-inch.pdf     the inch flange plate printed half size, no scale note: read in
+                            inches at 1:2 from its dimensions
   sectioned-block.pdf       the sectioned block (a full section with its hatching as lines),
                             printed for the scan of it on a busy sheet (make_test_scans.py)
 
@@ -269,6 +271,9 @@ def main():
     print_pdf(d / "real" / "sectioned-block.dxf", OUT / "sectioned-block.pdf", notes=["SCALE 1:1"])
     print_pdf(d / "real" / "sectioned-block.dxf", OUT / "stroked-notes-block.pdf", notes=["SCALE 1:1"], stroked_notes=2400)
     print_pdf(d / "block-with-pocket.dxf", OUT / "leader-notes-block.pdf", notes=["SCALE 1:1"], leaders=[((80, 75), (95, 112), 12), ((0, 15), (-25, 42), 9), ((40, 0), (55, -14), 10)])
+    # The inch flange plate printed half size (an inch is 12.7 mm of paper), no scale note: its
+    # dimensions say both the scale and that they are in inches.
+    print_pdf(d / "real" / "flange-plate-inch.dxf", OUT / "flange-plate-inch.pdf", scale=2 / 25.4)
     for f in sorted(OUT.glob("*.pdf")):
         print(f"wrote tests/drawings/pdf/{f.name}")
 

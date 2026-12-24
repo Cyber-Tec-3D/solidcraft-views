@@ -159,7 +159,7 @@ pub fn find(drawing: &Drawing, setting: Option<Projection>) -> Layout {
     // the outline and the lines across it); where nothing would be left, all count.
     for g in groups.iter_mut().filter(|g| g.outline.is_some()) {
         let solid: Vec<usize> = g.entities.iter().copied().filter(|&i| drawing.entities[i].style == Style::Solid).collect();
-        let kept = if drawing.printed { without_dangling(drawing, &solid, tol) } else { solid.clone() };
+        let kept = if drawing.printed.is_some() { without_dangling(drawing, &solid, tol) } else { solid.clone() };
         let visible = kept.iter().map(|&i| &drawing.entities[i]).filter_map(|e| geom::extent_of(&geom::segments(&e.shape))).reduce(geom::union);
         if visible.is_some() {
             g.outline = visible;
@@ -246,7 +246,7 @@ pub fn find(drawing: &Drawing, setting: Option<Projection>) -> Layout {
     // prints lettering, in strokes). Set aside as annotation, so it is neither sketched nor cut.
     // (In a DXF these are dimensions, leaders and texts of their own; a line is the part's.)
     for view in &mut views {
-        let decoration = if drawing.printed { decoration(drawing, &view.entities, tol) } else { Vec::new() };
+        let decoration = if drawing.printed.is_some() { decoration(drawing, &view.entities, tol) } else { Vec::new() };
         if !decoration.is_empty() {
             annotation += decoration.len();
             view.entities.retain(|i| decoration.binary_search(i).is_err());
@@ -760,7 +760,8 @@ fn is_border(drawing: &Drawing, group: &Group) -> bool {
             dimensioned |= at.is_some_and(|p| geom::contains_point(outline, p));
         }
     }
-    let scale = drawing.units.to_mm().unwrap_or(1.0);
+    // (The paper's size, for a printed page read at another scale than 1:1.)
+    let scale = drawing.printed.unwrap_or(drawing.units.to_mm().unwrap_or(1.0));
     let sheet = sheet_size(geom::width(outline) * scale, geom::height(outline) * scale);
     named || dimensioned || sheet
 }
@@ -1367,7 +1368,7 @@ mod tests {
         es.extend(rect(20.0, 50.0, 60.0, 75.0));
         let mut layers = HashMap::default();
         layers.insert("0".to_string(), Layer { linetype: "CONTINUOUS".into(), shown: true });
-        let d = Drawing { units: Units::Millimetres, precision: 0.0, layers, entities: es, printed: false };
+        let d = Drawing { units: Units::Millimetres, precision: 0.0, layers, entities: es, printed: None };
         let l = find(&d, None);
         assert_eq!(l.border.len(), 6, "{:?}", l.border);
         assert_eq!(l.views.len(), 2);
@@ -1379,6 +1380,27 @@ mod tests {
         let l = find(&d, None);
         assert!(l.border.is_empty());
         assert_eq!(l.views.len(), 1);
+    }
+
+    #[test]
+    fn a_printed_sheet_read_at_another_scale_is_a_border() {
+        use crate::dxf::{Entity, Layer, Units};
+        let line = |a: Point, b: Point| Entity { shape: Shape::Line { a, b }, layer: "0".into(), style: Style::Solid };
+        let rect = |x0: f64, y0: f64, x1: f64, y1: f64| vec![line([x0, y0], [x1, y0]), line([x1, y0], [x1, y1]), line([x1, y1], [x0, y1]), line([x0, y1], [x0, y0])];
+        // A Letter sheet's frame printed to fit the page, read at 1.369 times its size: 372 x 288,
+        // no standard sheet but the paper's Letter. One view inside it, no title block.
+        let k = 1.369;
+        let mut es = rect(0.0, 0.0, 271.9 * k, 210.2 * k);
+        es.extend(rect(40.0, 60.0, 180.0, 110.0));
+        let mut layers = HashMap::default();
+        layers.insert("0".to_string(), Layer { linetype: "CONTINUOUS".into(), shown: true });
+        let d = Drawing { units: Units::Millimetres, precision: 0.0, layers, entities: es, printed: Some(1.0 / k) };
+        let l = find(&d, None);
+        assert_eq!(l.border.len(), 4, "{:?}", l.border);
+        assert_eq!(l.views.len(), 1);
+        // Not printed (a DXF), the same frame is a part with a window.
+        let d = Drawing { printed: None, ..d };
+        assert!(find(&d, None).border.is_empty());
     }
 
     #[test]
@@ -1396,7 +1418,7 @@ mod tests {
             }
             let mut layers = HashMap::default();
             layers.insert("0".to_string(), Layer { linetype: "CONTINUOUS".into(), shown: true });
-            Drawing { units: Units::Millimetres, precision: 0.0, layers, entities: es, printed: false }
+            Drawing { units: Units::Millimetres, precision: 0.0, layers, entities: es, printed: None }
         };
         let third = projection_symbol(&symbol(10.0, 22.0, true)).unwrap();
         assert_eq!(third.0, Projection::Third);

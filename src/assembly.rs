@@ -74,7 +74,7 @@ mod tests {
 
     fn drawing(texts: &[&str]) -> Drawing {
         let entities = texts.iter().map(|t| Entity { shape: Shape::Text { at: [0.0, 0.0], text: t.to_string() }, layer: "0".into(), style: Style::Solid }).collect();
-        Drawing { units: crate::dxf::Units::Millimetres, precision: 0.0, layers: Default::default(), entities, printed: false }
+        Drawing { units: crate::dxf::Units::Millimetres, precision: 0.0, layers: Default::default(), entities, printed: None }
     }
 
     #[test]

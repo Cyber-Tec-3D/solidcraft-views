@@ -196,8 +196,9 @@ pub struct Drawing {
     pub layers: HashMap<String, Layer>,
     pub entities: Vec<Entity>,
     /// Read from a printed page (a PDF), where leaders, extension lines and lettering are plain
-    /// lines like the part's, not entities of their own as in a DXF.
-    pub printed: bool,
+    /// lines like the part's, not entities of their own as in a DXF: the paper's millimetres to
+    /// the drawing's (0.5 for a drawing printed at 1:2), so the sheet's size is known.
+    pub printed: Option<f64>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -481,7 +482,7 @@ pub fn read(bytes: &[u8]) -> Result<Drawing, ReadError> {
     close_small_gaps(&mut entities);
     hatching_drawn_as_lines(&mut entities);
 
-    Ok(Drawing { units, precision: 0.0, layers, entities, printed: false })
+    Ok(Drawing { units, precision: 0.0, layers, entities, printed: None })
 }
 
 /// Curves exported as runs of short lines (a laser-cutting file, a mesh or STL outline, an old
