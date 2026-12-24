@@ -321,7 +321,7 @@ pub fn read(bytes: &[u8], scale: Option<f64>, dpi: Option<f64>) -> Result<(Drawi
         layers.entry(e.layer.clone()).or_insert(Layer { linetype: "CONTINUOUS".into(), shown: true });
     }
     let precision = fuzz * pdf::MM_PER_PT * scale;
-    Ok((Drawing { units: Units::Millimetres, precision, layers, entities }, Read { width: w, height: h, dpi: dpi_value, dpi_from_file, screen_dpi, page, fills, tilt, scale, scale_source, numbers, halved, rounded: 0.0, flattened, hatching, unsure, unmatched }))
+    Ok((Drawing { units: Units::Millimetres, precision, layers, entities, printed: false }, Read { width: w, height: h, dpi: dpi_value, dpi_from_file, screen_dpi, page, fills, tilt, scale, scale_source, numbers, halved, rounded: 0.0, flattened, hatching, unsure, unmatched }))
 }
 
 /// The step to round a scan's sizes to: the one asked for, but at least twice the scan's precision
@@ -6068,7 +6068,7 @@ mod tests {
         let outline = |pts: &[Point]| -> Vec<Entity> { (0..pts.len()).map(|i| solid(Shape::Line { a: pts[i], b: pts[(i + 1) % pts.len()] })).collect() };
         let mut entities = outline(&[[0.0, 0.0], [60.0, 0.0], [60.0, 20.0], [40.0, 20.0], [40.0, 10.0], [0.0, 10.0]]);
         entities.extend(outline(&[[0.0, 40.0], [60.0, 40.0], [60.0, 70.0], [41.0, 70.0], [40.0, 50.0], [0.0, 50.0]]));
-        let mut drawing = Drawing { units: Units::Millimetres, precision: 0.4, layers: HashMap::default(), entities };
+        let mut drawing = Drawing { units: Units::Millimetres, precision: 0.4, layers: HashMap::default(), entities, printed: false };
         let layout = crate::views::find(&drawing, None);
         round_views(&mut drawing, &layout, 1.0);
         let lines: Vec<[Point; 2]> = drawing.entities.iter().filter_map(|e| match e.shape { Shape::Line { a, b } => Some([a, b]), _ => None }).collect();
@@ -6098,6 +6098,7 @@ mod tests {
                 e(Shape::Line { a: [c[0], h], b: [x0, h] }),
                 e(Shape::Line { a: [x0, h], b: [x0, y0] }),
             ],
+            printed: false,
         };
         let layout = crate::views::find(&drawing, None);
         round_views(&mut drawing, &layout, 1.0);

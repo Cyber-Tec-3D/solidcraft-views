@@ -899,6 +899,12 @@ impl Sketch {
         if let Some(&i) = self.at.get(&k).filter(|&&i| i != 0) {
             return i;
         }
+        // Ends meant to meet that round to neighbouring micrometres (a line's end and the arc a
+        // PDF's curve became, 0.8 µm apart) are one point too.
+        let near = (-1..=1).flat_map(|dx| (-1..=1).map(move |dy| (k.0 + dx, k.1 + dy))).filter_map(|c| self.at.get(&c).copied()).filter(|&i| i != 0).map(|i| (i, (self.pos[i][0] - p[0]).hypot(self.pos[i][1] - p[1]))).filter(|&(_, d)| d <= 1.5e-3).min_by(|a, b| a.1.total_cmp(&b.1));
+        if let Some((i, _)) = near {
+            return i;
+        }
         let i = self.points.len();
         self.points.push(json!({"fixed": false, "id": id, "pos": [p[0], p[1]]}));
         self.pos.push(p);
@@ -2121,6 +2127,16 @@ mod tests {
         assert_eq!(pocket["profiles"]["loops"][0].as_array().unwrap().len(), 4);
         assert_eq!((pocket["extent"]["distance"].as_str(), pocket["extent"]["start_offset"].as_str()), (Some("d6"), Some("d2 - d6")));
         assert!(d.contains(&("Right view".into(), "distance_x".into(), 50.0)));
+    }
+
+    #[test]
+    fn ends_a_micrometre_apart_across_a_rounding_boundary_are_one_point() {
+        let mut s = Sketch::new();
+        let a = s.point([10.0004, 5.0], "a".into());
+        let b = s.point([10.0012, 5.0], "b".into());
+        let c = s.point([10.0040, 5.0], "c".into());
+        assert_eq!(a, b);
+        assert_ne!(a, c);
     }
 
     #[test]

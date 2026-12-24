@@ -1,0 +1,19 @@
+{
+  "entry": "drawing",
+  "description": "The block with a pocket printed to PDF with three notes on leaders, as Creo prints them: each leader a plain line from the outline to the note, the note's letters (closed ones among them) drawn as strokes. The leaders and lettering are set aside, so the views keep their size and the solid is made.",
+  "file": "drawings/pdf/leader-notes-block.pdf",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 112000
+      }
+    },
+    "reply": {
+      "loss_report": {
+        "summary": "Made the part from its front, top and right views, cut 1 pocket and placed 6 dimensions (third-angle, from the layout)."
+      }
+    },
+    "tolerance": 1e-06
+  }
+}

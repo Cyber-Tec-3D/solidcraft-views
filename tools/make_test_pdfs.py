@@ -167,12 +167,15 @@ class Printer:
                 self.entity(doc, v, None if t == "INSERT" else "THIN")
 
 
-def print_pdf(dxf, pdf, scale=1.0, notes=(), broken_dashes=False, rotate=False, one_weight=None, weights=(0.5, 0.25), dash=1.0, hidden=None, cover=False, stroked_notes=0):
+def print_pdf(dxf, pdf, scale=1.0, notes=(), broken_dashes=False, rotate=False, one_weight=None, weights=(0.5, 0.25), dash=1.0, hidden=None, cover=False, stroked_notes=0, leaders=()):
     """`dash`: the dash patterns' unit, in points (1: the patterns' numbers are points; PT: they
     are millimetres, as ISO 128 dashes on a printed page are). `hidden`: the hidden lines' own
     pattern (dash, gap), in the same unit, in place of the usual. `stroked_notes`: that many
     characters of notes drawn as strokes, not text, as Creo and some other programs print
-    lettering (thousands of short lines, many of them slanted alike)."""
+    lettering (thousands of short lines, many of them slanted alike). `leaders`: notes on
+    leaders, as Creo prints them: each (from, to, characters), points in drawing units, the
+    leader a plain line from a point on the outline to the note, the note's characters drawn as
+    strokes (closed letters among them: D, O, B) just past its end."""
     doc = ezdxf.readfile(dxf)
     msp = doc.modelspace()
     # The drawing's lower-left corner on the paper's.
@@ -195,6 +198,19 @@ def print_pdf(dxf, pdf, scale=1.0, notes=(), broken_dashes=False, rotate=False, 
         printer.entity(doc, e)
     for i, note in enumerate(notes):
         printer.text((origin[0] + 5 * scale, origin[1] - 10 * scale - i * 6 * scale), note, 3.5 * scale)
+    for start, end, count in leaders:
+        printer.line(start, end, "CONTINUOUS")
+        # D, O and B in turn, 3.5 mm high on the paper, starting where the leader ends.
+        k = 1.0 / printer.k * PT  # drawing units per paper millimetre
+        shapes = [
+            [((0, 0), (0, 3.5)), ((0, 3.5), (1.5, 3.0)), ((1.5, 3.0), (2.0, 1.75)), ((2.0, 1.75), (1.5, 0.5)), ((1.5, 0.5), (0, 0))],
+            [((0.5, 0), (1.5, 0)), ((1.5, 0), (2.0, 1.75)), ((2.0, 1.75), (1.5, 3.5)), ((1.5, 3.5), (0.5, 3.5)), ((0.5, 3.5), (0, 1.75)), ((0, 1.75), (0.5, 0))],
+            [((0, 0), (0, 3.5)), ((0, 3.5), (1.6, 3.5)), ((1.6, 3.5), (1.6, 1.75)), ((1.6, 1.75), (0, 1.75)), ((0, 1.75), (2.0, 1.75)), ((2.0, 1.75), (2.0, 0)), ((2.0, 0), (0, 0))],
+        ]
+        for n in range(count):
+            x0 = end[0] + (1.0 + n * 2.6) * k
+            for a, b in shapes[n % 3]:
+                printer.line((x0 + a[0] * k, end[1] + a[1] * k), (x0 + b[0] * k, end[1] + b[1] * k), "CONTINUOUS")
     if stroked_notes:
         # Characters 2.5 mm high, 2 mm apart, in lines of 120, across the top of the sheet,
         # each drawn as its strokes: A, N, Z, V, K and M in an irregular order, as words are.
@@ -252,6 +268,7 @@ def main():
     print_pdf(d / "plate-with-holes.dxf", OUT / "two-page-plate.pdf", notes=["SCALE 1:1"], cover=True)
     print_pdf(d / "real" / "sectioned-block.dxf", OUT / "sectioned-block.pdf", notes=["SCALE 1:1"])
     print_pdf(d / "real" / "sectioned-block.dxf", OUT / "stroked-notes-block.pdf", notes=["SCALE 1:1"], stroked_notes=2400)
+    print_pdf(d / "block-with-pocket.dxf", OUT / "leader-notes-block.pdf", notes=["SCALE 1:1"], leaders=[((80, 75), (95, 112), 12), ((0, 15), (-25, 42), 9), ((40, 0), (55, -14), 10)])
     for f in sorted(OUT.glob("*.pdf")):
         print(f"wrote tests/drawings/pdf/{f.name}")
 

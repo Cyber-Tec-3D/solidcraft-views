@@ -199,7 +199,11 @@ CAD sense, so the plugin works them out:
   and arcs, which PDF draws as Bézier curves, become circles and arcs again.
 - **Lettering drawn as strokes** (as Creo prints text: thousands of short lines) is read within
   the plugin's fuel, and a section's hatching is judged by the lines near it, not with letters
-  elsewhere on the sheet drawn at the same slant. Dash patterns give
+  elsewhere on the sheet drawn at the same slant.
+- **Leaders and notes drawn as plain lines**: a line dangling from a view's outline and reaching
+  out past it (a leader, an extension line), and the small closed loops of lettering beyond it,
+  are set aside, so the view keeps its true size and its sketch only the part's lines. Line ends
+  a micrometre apart (a line meeting an arc the PDF drew as a curve) are one point. Dash patterns give
   hidden and centre lines; dashes printed as separate strokes (as AutoCAD prints linetypes) are
   joined, and short centre lines printed as one dash are recognised by running through a
   circle's centre or between a hole's hidden sides. CAD layers exported as optional content are

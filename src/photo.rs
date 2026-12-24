@@ -254,7 +254,7 @@ pub fn read(bytes: &[u8], thickness: f64, spacing: Option<f64>) -> Result<Option
     }
     let mut layers = HashMap::default();
     layers.insert("0".to_string(), Layer { linetype: "CONTINUOUS".into(), shown: true });
-    let drawing = Drawing { units: Units::Millimetres, precision: STEP, layers, entities: out };
+    let drawing = Drawing { units: Units::Millimetres, precision: STEP, layers, entities: out, printed: false };
     let lean = cam.lean;
     Ok(Some((
         drawing,
