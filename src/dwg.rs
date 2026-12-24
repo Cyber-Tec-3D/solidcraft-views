@@ -46,7 +46,18 @@ impl<'a> Writer<'a> {
     fn new(d: &'a Drawing) -> Self {
         let layers = d.layers().map(|(h, l)| (h, l.entry.name.clone())).collect();
         let linetypes = d.linetypes().map(|(h, l)| (h, l.entry.name.clone())).collect();
-        let blocks = d.block_records().map(|(h, b)| (h, b.entry.name.clone())).collect();
+        // Anonymous blocks can share a name in the file ("*U" for each): each is told apart by
+        // its handle, so an insert places its own block and not another, or itself.
+        let mut blocks: HashMap<Handle, String> = HashMap::default();
+        let mut seen: HashMap<String, usize> = HashMap::default();
+        for (_, b) in d.block_records() {
+            *seen.entry(b.entry.name.clone()).or_default() += 1;
+        }
+        for (h, b) in d.block_records() {
+            let name = &b.entry.name;
+            let unique = if seen.get(name).copied().unwrap_or(0) > 1 { format!("{name}#{:X}", h.0) } else { name.clone() };
+            blocks.insert(h, unique);
+        }
         Writer { d, out: String::new(), layers, linetypes, blocks }
     }
 
@@ -105,7 +116,8 @@ impl<'a> Writer<'a> {
                 continue;
             }
             self.g(0, "BLOCK");
-            self.text(2, &b.entry.name);
+            let name = self.blocks.get(&h).cloned().unwrap_or_else(|| b.entry.name.clone());
+            self.text(2, &name);
             self.point(10, [b.base_point[0], b.base_point[1]]);
             for e in d.entities_in(h).collect::<Vec<_>>() {
                 self.entity(e);
@@ -516,6 +528,36 @@ mod tests {
         assert!(shapes.contains(&crate::dxf::Shape::Line { a: [0.0, 0.0], b: [40.0, 0.0] }), "{shapes:?}");
         assert!(shapes.contains(&crate::dxf::Shape::Circle { centre: [20.0, 10.0], radius: 5.0 }), "{shapes:?}");
         assert!(shapes.iter().any(|s| matches!(s, crate::dxf::Shape::Arc { radius, end, .. } if *radius == 8.0 && (*end - 90.0).abs() < 1e-9)), "{shapes:?}");
+    }
+
+    /// Two anonymous blocks both named "*U", one inserting the other, as AutoCAD's files have
+    /// them: each insert places its own block once, not itself over and over.
+    #[test]
+    fn anonymous_blocks_with_one_name_stay_apart() {
+        use opendwg::object::{Insert, Line};
+        let mut d = Drawing::new();
+        let layer = d.layer_by_name("0").unwrap();
+        let (inner, outer) = (d.add_block("A").unwrap(), d.add_block("B").unwrap());
+        for h in [inner, outer] {
+            d.block_record_mut(h).unwrap().entry.name = "*U".into();
+        }
+        let line = Line { start: [0.0, 0.0, 0.0], end: [10.0, 0.0, 0.0], thickness: 0.0, extrusion: [0.0, 0.0, 1.0] };
+        d.add_entity(inner, EntityCommon::new(layer), Entity::Line(line)).unwrap();
+        let insert = |block| Insert {
+            insertion: [0.0, 0.0, 0.0],
+            scale: [1.0, 1.0, 1.0],
+            rotation: 0.0,
+            extrusion: [0.0, 0.0, 1.0],
+            block,
+            attribs: EntityList::Owned(Vec::new()),
+            seqend: None,
+        };
+        d.add_entity(outer, EntityCommon::new(layer), Entity::Insert(insert(inner))).unwrap();
+        let model = d.model_space();
+        d.add_entity(model, EntityCommon::new(layer), Entity::Insert(insert(outer))).unwrap();
+        let drawing = crate::dxf::read(&d.to_bytes().unwrap()).unwrap();
+        let shapes: Vec<_> = drawing.entities.iter().map(|e| e.shape.clone()).collect();
+        assert_eq!(shapes, vec![crate::dxf::Shape::Line { a: [0.0, 0.0], b: [10.0, 0.0] }]);
     }
 }
 
