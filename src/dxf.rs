@@ -474,7 +474,7 @@ pub fn read(bytes: &[u8]) -> Result<Drawing, ReadError> {
     let mut entities = Vec::new();
     if let Some(records) = sections.get("ENTITIES") {
         let place = Place { m: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], layer: None, linetype: None };
-        let mut reader = Reader { layers: &layers, blocks: &blocks, out: &mut entities, budget: 1_000_000 };
+        let mut reader = Reader { layers: &layers, blocks: &blocks, out: &mut entities, budget: 1_000_000, placing: Vec::new() };
         reader.read(records, &place, 0, true);
     }
     arcs_from_short_lines(&mut entities);
@@ -1044,6 +1044,9 @@ struct Reader<'a, 'b> {
     out: &'a mut Vec<Entity>,
     /// Entities left to read: a block inserted in a big array, or inside itself, stops here.
     budget: usize,
+    /// The blocks being placed, outermost first: a block inserted inside itself is not placed
+    /// again.
+    placing: Vec<String>,
 }
 
 impl Reader<'_, '_> {
@@ -1154,6 +1157,10 @@ impl Reader<'_, '_> {
             self.out.push(Entity { shape: Shape::Other("INSERT nested too deep".into()), layer: layer.to_string(), style: Style::Solid });
             return;
         }
+        if self.placing.iter().any(|b| b == name) {
+            self.out.push(Entity { shape: Shape::Other("INSERT of a block inside itself".into()), layer: layer.to_string(), style: Style::Solid });
+            return;
+        }
         let at = record.point(10).unwrap_or([0.0, 0.0]);
         let (sx, sy) = (record.number(41).unwrap_or(1.0), record.number(42).unwrap_or(1.0));
         let turn = record.number(50).unwrap_or(0.0).to_radians();
@@ -1161,6 +1168,7 @@ impl Reader<'_, '_> {
         let (dx, dy) = (record.number(44).unwrap_or(0.0), record.number(45).unwrap_or(0.0));
         let linetype = record.text(6).filter(|t| !t.eq_ignore_ascii_case("BYLAYER")).map(str::to_string).or_else(|| self.layers.get(layer).map(|l| l.linetype.clone()));
         let (c, s) = (turn.cos(), turn.sin());
+        self.placing.push(name.to_string());
         for row in 0..rows {
             for col in 0..cols {
                 // The array's step is along the insert's own turned axes.
@@ -1175,6 +1183,7 @@ impl Reader<'_, '_> {
                 self.read(block, &child, depth + 1, false);
             }
         }
+        self.placing.pop();
     }
 }
 
@@ -1818,6 +1827,18 @@ mod tests {
         assert_eq!(d.entities[0].layer, "PART"); // layer 0 in a block takes the insert's
         let Shape::Circle { centre, radius } = d.entities[1].shape.clone() else { panic!() };
         assert!(close(centre, [10.0, 10.0]) && (radius - 2.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_block_inserted_inside_itself_is_placed_once() {
+        // Block A: a line, and six inserts of A itself (as a file with anonymous blocks of one
+        // name can have it). Placed once, not six to the eighth times.
+        let inner: String = (0..6).map(|_| "0\nINSERT\n8\n0\n2\nA\n10\n0\n20\n0\n").collect();
+        let block = format!("0\nBLOCK\n2\nA\n10\n0\n20\n0\n0\nLINE\n8\n0\n10\n0\n20\n0\n11\n5\n21\n0\n{inner}0\nENDBLK\n");
+        let d = blocks(&block, "0\nINSERT\n8\n0\n2\nA\n10\n0\n20\n0\n");
+        let lines = d.entities.iter().filter(|e| matches!(e.shape, Shape::Line { .. })).count();
+        assert_eq!((lines, d.entities.len()), (1, 7));
+        assert!(d.entities.iter().any(|e| e.shape == Shape::Other("INSERT of a block inside itself".into())));
     }
 
     #[test]
