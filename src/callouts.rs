@@ -265,19 +265,30 @@ pub fn find(drawing: &Drawing) -> Vec<Callout> {
 pub enum Part {
     Hole,
     Counterbore,
+    Countersink,
 }
 
 /// The note for a hole of `diameter` centred at `centre` (drawing units), and which part of it
 /// the circle is: the one whose leader points into it, else the one note giving that diameter
 /// (where two notes give it, neither, as which is meant cannot be told). A circle the size of a
-/// note's counterbore is its counterbore.
+/// note's counterbore is its counterbore, the size of its countersink its countersink.
 pub fn for_hole(callouts: &[Callout], centre: Point, diameter: f64) -> Option<(&Callout, Part)> {
     let r = diameter / 2.0;
     let close = |a: f64, b: f64| (a - b).abs() <= (0.005 * b).max(0.01);
-    let part = |c: &Callout| if c.counterbore.is_some_and(|(d, _)| close(diameter, d)) && !c.diameter.is_some_and(|d| close(diameter, d)) { Part::Counterbore } else { Part::Hole };
+    let part = |c: &Callout| {
+        if c.diameter.is_some_and(|d| close(diameter, d)) {
+            Part::Hole
+        } else if c.counterbore.is_some_and(|(d, _)| close(diameter, d)) {
+            Part::Counterbore
+        } else if c.countersink.is_some_and(|(d, _)| close(diameter, d)) {
+            Part::Countersink
+        } else {
+            Part::Hole
+        }
+    };
     // (A leader to a counterbored hole points inside its counterbore: up to 1.5 of its radius
     // from the centre, the counterbore's where the circle is the hole.)
-    let reach = |c: &Callout| c.counterbore.map_or(r, |(d, _)| (d / 2.0).max(r)) * 1.5 + 1e-6;
+    let reach = |c: &Callout| c.counterbore.or(c.countersink).map_or(r, |(d, _)| (d / 2.0).max(r)) * 1.5 + 1e-6;
     let by_tip = callouts.iter().filter(|c| c.tip.is_some_and(|t| (t[0] - centre[0]).hypot(t[1] - centre[1]) <= reach(c))).min_by(|a, b| {
         let d = |c: &Callout| c.tip.map_or(f64::MAX, |t| (t[0] - centre[0]).hypot(t[1] - centre[1]));
         d(a).total_cmp(&d(b))
@@ -285,7 +296,7 @@ pub fn for_hole(callouts: &[Callout], centre: Point, diameter: f64) -> Option<(&
     if let Some(c) = by_tip {
         return Some((c, part(c)));
     }
-    let same = |c: &&Callout| c.diameter.is_some_and(|d| close(diameter, d)) || c.counterbore.is_some_and(|(d, _)| close(diameter, d));
+    let same = |c: &&Callout| c.diameter.is_some_and(|d| close(diameter, d)) || c.counterbore.or(c.countersink).is_some_and(|(d, _)| close(diameter, d));
     let mut matching = callouts.iter().filter(same);
     let first = matching.next()?;
     // Two notes of that size saying different things: which is meant cannot be told.
@@ -337,5 +348,7 @@ mod tests {
         let notes = [c];
         assert_eq!(for_hole(&notes, [15.0, 60.0], 6.6).map(|(_, p)| p), Some(Part::Hole));
         assert_eq!(for_hole(&notes, [15.0, 60.0], 11.0).map(|(_, p)| p), Some(Part::Counterbore));
+        let notes = [parse("2x Ø6.6 THRU ⌵Ø12 X 90°").unwrap()];
+        assert_eq!(for_hole(&notes, [0.0, 0.0], 12.0).map(|(_, p)| p), Some(Part::Countersink));
     }
 }

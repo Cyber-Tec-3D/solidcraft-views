@@ -186,8 +186,26 @@ pub fn find(drawing: &Drawing, layout: &Layout) -> Found {
                 .and_then(|(c, part)| match part {
                     crate::callouts::Part::Hole => c.depth,
                     crate::callouts::Part::Counterbore => c.counterbore.and_then(|(_, d)| d),
+                    crate::callouts::Part::Countersink => None,
                 })
                 .filter(|&d| spans.is_empty() && !standing && d > tol && d < depth_size - tol);
+            // A circle that is a note's countersink, its cone not drawn in the other views: the
+            // cone, from the face the view looks at down to the hole inside it.
+            if let (Some((c, crate::callouts::Part::Countersink)), Kind::Hole { diameter: outer }) = (note, &kind) {
+                if spans.is_empty() && !standing {
+                    if let Some(cut) = noted_countersink(view, &found, &entities, *outer, c, extent, depth_size, tol) {
+                        match notes.iter_mut().find(|n| n.0 == c.text) {
+                            Some(n) => {
+                                n.1 += 1;
+                                n.2 = true;
+                            }
+                            None => notes.push((c.text.clone(), 1, true)),
+                        }
+                        cuts.push(cut);
+                        continue;
+                    }
+                }
+            }
             let note = note.map(|(c, _)| c);
             if let Some(c) = note {
                 match notes.iter_mut().find(|n| n.0 == c.text) {
@@ -555,6 +573,35 @@ fn countersink(
         return Some((cut, ids));
     }
     None
+}
+
+/// A countersink a note gives ("⌵Ø12 X 90°", 90° if it says no angle) on the circle of its size,
+/// around the hole inside it: a cone from that circle on the face the view looks at (the top
+/// face for a top view) narrowing to the hole.
+#[allow(clippy::too_many_arguments)]
+fn noted_countersink(view: &View, found: &[(Vec<usize>, Kind, Extent)], entities: &[usize], outer: f64, note: &crate::callouts::Callout, extent: Extent, depth_size: f64, tol: f64) -> Option<Cut> {
+    let (_, angle) = note.countersink?;
+    let angle = angle.filter(|a| *a > 10.0 && *a < 170.0).unwrap_or(90.0);
+    let centre = [(extent[0][0] + extent[1][0]) / 2.0, (extent[0][1] + extent[1][1]) / 2.0];
+    let (inner_entities, inner) = found.iter().find_map(|(e, k, x)| match k {
+        Kind::Hole { diameter } if *diameter < outer - tol && {
+            let c = [(x[0][0] + x[1][0]) / 2.0, (x[0][1] + x[1][1]) / 2.0];
+            (c[0] - centre[0]).abs() < tol && (c[1] - centre[1]).abs() < tol
+        } => Some((e.clone(), *diameter)),
+        _ => None,
+    })?;
+    let half = angle / 2.0;
+    let h = (outer - inner) / 2.0 / half.to_radians().tan();
+    if h <= tol || h >= depth_size - tol {
+        return None;
+    }
+    // The face nearest the viewer: the top (Z = height) and the right (X = width) are at the far
+    // end of their axis, so the cone widens along it from the inner circle; the front, the left
+    // and the bottom at 0, so it narrows along it from the outer circle.
+    let far = matches!(view.role, Role::Top | Role::Right);
+    let (entities, taper, start, depth) = if far { (inner_entities, half, inner, [depth_size - h, depth_size]) } else { (entities.to_vec(), -half, outer, [0.0, h]) };
+    let start_extent = [[centre[0] - start / 2.0, centre[1] - start / 2.0], [centre[0] + start / 2.0, centre[1] + start / 2.0]];
+    Some(Cut { inner: inside(found, start_extent, tol), role: view.role, entities, kind: Kind::Countersink { diameter: outer, angle }, depth, through: false, taper })
 }
 
 /// The loops among `found` lying inside the box `extent`, not touching it.

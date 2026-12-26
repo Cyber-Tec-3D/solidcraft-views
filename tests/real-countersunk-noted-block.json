@@ -1,0 +1,19 @@
+{
+  "entry": "drawing",
+  "description": "A block whose top view shows two countersunk holes as pairs of circles and whose front view shows nothing of them; a note on a leader says \"2x Ø6.6 THRU ⌵Ø12 X 90°\". Each hole is cut through and its countersink cut from the note: a 90° cone from 12 at the top face to the hole (before, the 12 mm circles were cut through).",
+  "file": "drawings/real/countersunk-noted-block.dxf",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 46439.14367236106
+      }
+    },
+    "reply": {
+      "loss_report": {
+        "summary": "Made the part from its front and top views, cut 2 holes and 2 countersinks and placed 3 dimensions (third-angle, as the drawing says)."
+      }
+    },
+    "tolerance": 1e-06
+  }
+}
