@@ -1155,6 +1155,29 @@ def countersunk_noted_block():
     return doc
 
 
+def multileader_block():
+    """The counterbored block with its note as AutoCAD now writes notes: a MULTILEADER, its text
+    "2x Ø6.6 THRU ⌴Ø11 ↧6.8" and its leader line in one entity. Volume: as the counterbored
+    block's."""
+    from ezdxf.math import Vec2
+    from ezdxf.render import mleader
+    doc, msp = setup()
+    box_lines(msp, 0, 0, 60, 20)                      # front
+    box_lines(msp, 0, 40, 60, 80)                     # top, above it
+    for x in (15, 45):
+        msp.add_circle((x, 60), 3.3)
+        msp.add_circle((x, 60), 5.5)
+    ml = msp.add_multileader_mtext("Standard")
+    ml.set_content("2x %%c6.6 THRU\\P\\U+2334%%c11 \\U+21A76.8", char_height=2.5)
+    ml.add_leader_line(mleader.ConnectionSide.left, [Vec2(48.9, 63.9)])
+    ml.build(insert=Vec2(52, 95))
+    dim(msp, (0, -8), (0, 0), (60, 0), layer="0")
+    dim(msp, (-8, 0), (0, 0), (0, 20), angle=90, layer="0")
+    dim(msp, (-8, 40), (0, 40), (0, 80), angle=90, layer="0")
+    msp.add_text("THIRD ANGLE PROJECTION", height=2.5).set_placement((0, -20))
+    return doc
+
+
 def bushed_block():
     """An assembly drawing, as a textbook's is: a steel block 50 x 30 x 20 with a brass bushing
     pressed into it, in front and top views, the parts named with their materials beside them
@@ -1179,6 +1202,7 @@ def bushed_block():
 
 DRAWINGS = {
     "counterbored-block": counterbored_block,
+    "multileader-block": multileader_block,
     "countersunk-noted-block": countersunk_noted_block,
     "mounting-bracket": mounting_bracket,
     "flange-plate-inch": flange_plate_inch,
