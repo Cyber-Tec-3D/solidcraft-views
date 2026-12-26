@@ -271,8 +271,10 @@ pub enum Part {
 /// The note for a hole of `diameter` centred at `centre` (drawing units), and which part of it
 /// the circle is: the one whose leader points into it, else the one note giving that diameter
 /// (where two notes give it, neither, as which is meant cannot be told). A circle the size of a
-/// note's counterbore is its counterbore, the size of its countersink its countersink.
-pub fn for_hole(callouts: &[Callout], centre: Point, diameter: f64) -> Option<(&Callout, Part)> {
+/// note's counterbore is its counterbore, the size of its countersink its countersink. Where
+/// notes of that size say different things, the one whose leader points at a hole of the size in
+/// a row with this one (`holes`: the view's holes, centres and diameters).
+pub fn for_hole<'a>(callouts: &'a [Callout], centre: Point, diameter: f64, holes: &[(Point, f64)]) -> Option<(&'a Callout, Part)> {
     let r = diameter / 2.0;
     let close = |a: f64, b: f64| (a - b).abs() <= (0.005 * b).max(0.01);
     let part = |c: &Callout| {
@@ -297,10 +299,27 @@ pub fn for_hole(callouts: &[Callout], centre: Point, diameter: f64) -> Option<(&
         return Some((c, part(c)));
     }
     let same = |c: &&Callout| c.diameter.is_some_and(|d| close(diameter, d)) || c.counterbore.or(c.countersink).is_some_and(|(d, _)| close(diameter, d));
-    let mut matching = callouts.iter().filter(same);
-    let first = matching.next()?;
-    // Two notes of that size saying different things: which is meant cannot be told.
-    matching.all(|c| c.depth == first.depth && c.through == first.through && c.counterbore == first.counterbore).then_some((first, part(first)))
+    let matching: Vec<&Callout> = callouts.iter().filter(same).collect();
+    let first = *matching.first()?;
+    if matching.iter().all(|c| c.depth == first.depth && c.through == first.through && c.counterbore == first.counterbore && c.countersink == first.countersink) {
+        return Some((first, part(first)));
+    }
+    // Notes of that size saying different things: the one whose leader points at a hole of this
+    // size in a row with this one (level with it, or above it), where only one does, as holes
+    // made alike are set out in rows ("2x" pointing at the first of a pair).
+    let line = (0.02 * diameter).max(0.05);
+    let in_row = |c: &&Callout| {
+        c.tip.is_some_and(|t| {
+            holes.iter().any(|&(h, d)| {
+                close(d, diameter) && (t[0] - h[0]).hypot(t[1] - h[1]) <= reach(c) && (h[0] - centre[0]).hypot(h[1] - centre[1]) > line && ((h[0] - centre[0]).abs() < line || (h[1] - centre[1]).abs() < line)
+            })
+        })
+    };
+    let rows: Vec<&Callout> = matching.iter().copied().filter(in_row).collect();
+    match rows.as_slice() {
+        [only] => Some((*only, part(only))),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -346,9 +365,9 @@ mod tests {
         let mut c = parse("2x %%c6.6 THRU \\U+2334%%c11 \\U+21A76.8").unwrap();
         c.at = [50.0, 95.0];
         let notes = [c];
-        assert_eq!(for_hole(&notes, [15.0, 60.0], 6.6).map(|(_, p)| p), Some(Part::Hole));
-        assert_eq!(for_hole(&notes, [15.0, 60.0], 11.0).map(|(_, p)| p), Some(Part::Counterbore));
+        assert_eq!(for_hole(&notes, [15.0, 60.0], 6.6, &[]).map(|(_, p)| p), Some(Part::Hole));
+        assert_eq!(for_hole(&notes, [15.0, 60.0], 11.0, &[]).map(|(_, p)| p), Some(Part::Counterbore));
         let notes = [parse("2x Ø6.6 THRU ⌵Ø12 X 90°").unwrap()];
-        assert_eq!(for_hole(&notes, [0.0, 0.0], 12.0).map(|(_, p)| p), Some(Part::Countersink));
+        assert_eq!(for_hole(&notes, [0.0, 0.0], 12.0, &[]).map(|(_, p)| p), Some(Part::Countersink));
     }
 }

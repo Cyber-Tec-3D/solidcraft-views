@@ -181,7 +181,17 @@ pub fn find(drawing: &Drawing, layout: &Layout) -> Found {
             // A hole's note: its depth, where the other views show none (a blind hole they do
             // not show is otherwise cut through), from the face the view looks at.
             let note = match kind {
-                Kind::Hole { diameter } => crate::callouts::for_hole(&callouts, [(extent[0][0] + extent[1][0]) / 2.0, (extent[0][1] + extent[1][1]) / 2.0], diameter),
+                Kind::Hole { diameter } => {
+                    // (The view's holes, for a note's to be told by the row it points along.)
+                    let holes: Vec<(Point, f64)> = found
+                        .iter()
+                        .filter_map(|(_, k, x)| match k {
+                            Kind::Hole { diameter } => Some(([(x[0][0] + x[1][0]) / 2.0, (x[0][1] + x[1][1]) / 2.0], *diameter)),
+                            _ => None,
+                        })
+                        .collect();
+                    crate::callouts::for_hole(&callouts, [(extent[0][0] + extent[1][0]) / 2.0, (extent[0][1] + extent[1][1]) / 2.0], diameter, &holes)
+                }
                 _ => None,
             };
             // (A circle that is a note's counterbore takes its depth, not the hole's.)
