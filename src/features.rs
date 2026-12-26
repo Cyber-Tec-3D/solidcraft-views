@@ -181,10 +181,20 @@ pub fn find(drawing: &Drawing, layout: &Layout) -> Found {
                 Kind::Hole { diameter } => crate::callouts::for_hole(&callouts, [(extent[0][0] + extent[1][0]) / 2.0, (extent[0][1] + extent[1][1]) / 2.0], diameter),
                 _ => None,
             };
-            let note_depth = note.and_then(|c| c.depth).filter(|&d| spans.is_empty() && !standing && d > tol && d < depth_size - tol);
+            // (A circle that is a note's counterbore takes its depth, not the hole's.)
+            let note_depth = note
+                .and_then(|(c, part)| match part {
+                    crate::callouts::Part::Hole => c.depth,
+                    crate::callouts::Part::Counterbore => c.counterbore.and_then(|(_, d)| d),
+                })
+                .filter(|&d| spans.is_empty() && !standing && d > tol && d < depth_size - tol);
+            let note = note.map(|(c, _)| c);
             if let Some(c) = note {
                 match notes.iter_mut().find(|n| n.0 == c.text) {
-                    Some(n) => n.1 += 1,
+                    Some(n) => {
+                        n.1 += 1;
+                        n.2 |= note_depth.is_some();
+                    }
                     None => notes.push((c.text.clone(), 1, note_depth.is_some())),
                 }
             }

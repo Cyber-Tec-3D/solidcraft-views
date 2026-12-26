@@ -1114,6 +1114,27 @@ def noted_holes_block():
     return doc
 
 
+def counterbored_block():
+    """A block 60 x 40 x 20, third-angle, drawn simply: its top view shows two counterbored holes
+    as pairs of circles (6.6 and 11), its front view no hidden lines for them. The note on a
+    leader says what the views do not: "2x Ø6.6 THRU ⌴Ø11 ↧6.8", the hole through and the
+    counterbore 6.8 deep. Volume: the block less, for each, an 11 mm counterbore 6.8 deep and
+    the 6.6 mm hole through the rest."""
+    doc, msp = setup()
+    box_lines(msp, 0, 0, 60, 20)                      # front
+    box_lines(msp, 0, 40, 60, 80)                     # top, above it
+    for x in (15, 45):
+        msp.add_circle((x, 60), 3.3)
+        msp.add_circle((x, 60), 5.5)
+    msp.add_mtext("2x %%c6.6 THRU\\P\\U+2334%%c11 \\U+21A76.8", dxfattribs={"char_height": 2.5, "insert": (50, 95)})
+    msp.add_leader([(48.9, 63.9), (48, 93), (50, 93)])
+    dim(msp, (0, -8), (0, 0), (60, 0), layer="0")
+    dim(msp, (-8, 0), (0, 0), (0, 20), angle=90, layer="0")
+    dim(msp, (-8, 40), (0, 40), (0, 80), angle=90, layer="0")
+    msp.add_text("THIRD ANGLE PROJECTION", height=2.5).set_placement((0, -20))
+    return doc
+
+
 def bushed_block():
     """An assembly drawing, as a textbook's is: a steel block 50 x 30 x 20 with a brass bushing
     pressed into it, in front and top views, the parts named with their materials beside them
@@ -1137,6 +1158,7 @@ def bushed_block():
 
 
 DRAWINGS = {
+    "counterbored-block": counterbored_block,
     "mounting-bracket": mounting_bracket,
     "flange-plate-inch": flange_plate_inch,
     "spacer-r12": spacer_r12,

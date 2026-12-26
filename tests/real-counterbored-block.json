@@ -1,0 +1,14 @@
+{
+  "entry": "drawing",
+  "description": "A block whose top view shows two counterbored holes as pairs of circles and whose front view shows nothing of them; a note on a leader says \"2x Ø6.6 THRU ⌴Ø11 ↧6.8\". The counterbore's depth is its own: each hole is cut through, each counterbore 6.8 deep (before, the counterbore went through and the hole 6.8 deep).",
+  "file": "drawings/real/counterbored-block.dxf",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 45804.353460776714
+      }
+    },
+    "tolerance": 1e-06
+  }
+}
