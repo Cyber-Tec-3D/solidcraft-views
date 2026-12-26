@@ -63,6 +63,9 @@ pub struct Cut {
     /// The loops drawn inside this one (a counterbore's hole inside it): the cut takes the
     /// regions inside them too, so it is the whole shape, not a ring.
     pub inner: Vec<Vec<usize>>,
+    /// A circle no line of the drawing draws, its centre (on the view) and diameter: a
+    /// counterbore or countersink only a note gives. The cut's loop is this circle.
+    pub circle: Option<(Point, f64)>,
 }
 
 pub struct Found {
@@ -273,7 +276,14 @@ pub fn find(drawing: &Drawing, layout: &Layout) -> Found {
                     boxes.push(cube);
                     let through = depth[0] <= tol && depth[1] >= depth_size - tol;
                     let inner = inside(&found, extent, tol);
-                    cuts.push(Cut { role: view.role, entities, kind, depth, through, taper: 0.0, inner });
+                    // A counterbore or countersink only the note gives, no circle of its size
+                    // drawn round the hole: cut on a circle of its own.
+                    let extra = match (&kind, note) {
+                        (Kind::Hole { diameter }, Some(c)) => noted_only(view, &found, &entities, *diameter, c, extent, depth_size, tol),
+                        _ => None,
+                    };
+                    cuts.push(Cut { role: view.role, entities, kind, depth, through, taper: 0.0, inner, circle: None });
+                    cuts.extend(extra);
                 }
                 _ if !standing => unsure += 1,
                 _ => {
@@ -468,6 +478,7 @@ fn around_bosses(drawing: &Drawing, used: &[&View], bosses: &[Boss], cuts: &[Cut
             taper: 0.0,
             // The bosses' circles.
             inner: group.iter().map(|&j| bosses[j].entities.clone()).collect(),
+            circle: None,
         });
     }
     out
@@ -569,6 +580,7 @@ fn countersink(
             depth: [wide.min(narrow), wide.max(narrow)],
             through: false,
             taper,
+            circle: None,
         };
         return Some((cut, ids));
     }
@@ -601,7 +613,49 @@ fn noted_countersink(view: &View, found: &[(Vec<usize>, Kind, Extent)], entities
     let far = matches!(view.role, Role::Top | Role::Right);
     let (entities, taper, start, depth) = if far { (inner_entities, half, inner, [depth_size - h, depth_size]) } else { (entities.to_vec(), -half, outer, [0.0, h]) };
     let start_extent = [[centre[0] - start / 2.0, centre[1] - start / 2.0], [centre[0] + start / 2.0, centre[1] + start / 2.0]];
-    Some(Cut { inner: inside(found, start_extent, tol), role: view.role, entities, kind: Kind::Countersink { diameter: outer, angle }, depth, through: false, taper })
+    Some(Cut { inner: inside(found, start_extent, tol), role: view.role, entities, kind: Kind::Countersink { diameter: outer, angle }, depth, through: false, taper, circle: None })
+}
+
+/// The counterbore or countersink a hole's note gives ("Ø6.6 THRU ⌴Ø11 ↧6.8", "⌵Ø12 X 90°")
+/// when no circle of its size is drawn round the hole: a cut on a circle of its own, from the face
+/// the view looks at. None when the circle is drawn (it is cut as itself), the hole is not the
+/// note's hole, or the note gives no counterbore depth.
+#[allow(clippy::too_many_arguments)]
+fn noted_only(view: &View, found: &[(Vec<usize>, Kind, Extent)], entities: &[usize], hole: f64, note: &crate::callouts::Callout, extent: Extent, depth_size: f64, tol: f64) -> Option<Cut> {
+    let close = |a: f64, b: f64| (a - b).abs() <= (0.005 * b).max(0.01);
+    if !note.diameter.is_some_and(|d| close(hole, d)) {
+        return None;
+    }
+    let centre = [(extent[0][0] + extent[1][0]) / 2.0, (extent[0][1] + extent[1][1]) / 2.0];
+    let drawn = |d: f64| {
+        found.iter().any(|(_, k, x)| {
+            let c = [(x[0][0] + x[1][0]) / 2.0, (x[0][1] + x[1][1]) / 2.0];
+            matches!(k, Kind::Hole { diameter } if close(*diameter, d)) && (c[0] - centre[0]).abs() < tol && (c[1] - centre[1]).abs() < tol
+        })
+    };
+    let far = matches!(view.role, Role::Top | Role::Right);
+    if let Some((d, Some(deep))) = note.counterbore {
+        if d > hole + tol && !drawn(d) && deep > tol && deep < depth_size - tol {
+            let depth = if far { [depth_size - deep, depth_size] } else { [0.0, deep] };
+            return Some(Cut { role: view.role, entities: Vec::new(), kind: Kind::Hole { diameter: d }, depth, through: false, taper: 0.0, inner: vec![entities.to_vec()], circle: Some((centre, d)) });
+        }
+    }
+    if let Some((d, angle)) = note.countersink {
+        let angle = angle.filter(|a| *a > 10.0 && *a < 170.0).unwrap_or(90.0);
+        let half = angle / 2.0;
+        let h = (d - hole) / 2.0 / half.to_radians().tan();
+        if d > hole + tol && !drawn(d) && h > tol && h < depth_size - tol {
+            // From the far face the cone widens from the hole's own circle; from the near one
+            // it narrows from a circle of the countersink's size.
+            let kind = Kind::Countersink { diameter: d, angle };
+            return Some(if far {
+                Cut { role: view.role, entities: entities.to_vec(), kind, depth: [depth_size - h, depth_size], through: false, taper: half, inner: Vec::new(), circle: None }
+            } else {
+                Cut { role: view.role, entities: Vec::new(), kind, depth: [0.0, h], through: false, taper: -half, inner: vec![entities.to_vec()], circle: Some((centre, d)) }
+            });
+        }
+    }
+    None
 }
 
 /// The loops among `found` lying inside the box `extent`, not touching it.
