@@ -4,7 +4,7 @@
 //!
 //! Written: the units, the layers (with their linetypes, off and frozen), every block, and the
 //! model space's entities that the DXF reader reads (lines, circles, arcs, ellipses, polylines,
-//! splines, text, dimensions, leaders, inserts and hatches). Other entities are written by name
+//! splines, text, dimensions, leaders, multileaders, inserts and hatches). Other entities are written by name
 //! alone, so the import report lists them as not read, as it would for a DXF.
 
 use std::fmt::Write as _;
@@ -297,6 +297,28 @@ impl<'a> Writer<'a> {
             }
             Entity::Insert(i) => self.insert(c, i, None),
             Entity::MInsert(m) => self.insert(c, &m.insert, Some((m.columns, m.rows, m.column_spacing, m.row_spacing))),
+            // A multileader: its text and leader lines in the groups a DXF's has.
+            Entity::MultiLeader(ml) => {
+                self.head("MULTILEADER", c, None);
+                self.g(300, "CONTEXT_DATA{");
+                if let opendwg::object::MLeaderContent::Text(t) = &ml.context.content {
+                    self.text(304, &t.label);
+                    self.point(12, p2(t.location));
+                }
+                for root in &ml.context.roots {
+                    self.g(302, "LEADER{");
+                    self.point(10, p2(root.connection));
+                    for line in &root.lines {
+                        self.g(304, "LEADER_LINE{");
+                        for q in &line.points {
+                            self.point(10, p2(*q));
+                        }
+                        self.g(305, "}");
+                    }
+                    self.g(303, "}");
+                }
+                self.g(301, "}");
+            }
             Entity::Hatch(hatch) => {
                 self.head("HATCH", c, Some(hatch.extrusion));
                 self.text(2, &hatch.pattern_name);
@@ -386,7 +408,6 @@ impl<'a> Writer<'a> {
                     Entity::Trace(_) => "TRACE".into(),
                     Entity::Ray(_) => "RAY".into(),
                     Entity::Xline(_) => "XLINE".into(),
-                    Entity::MultiLeader(_) => "MULTILEADER".into(),
                     Entity::Tolerance(_) => "TOLERANCE".into(),
                     Entity::Viewport(_) => "VIEWPORT".into(),
                     Entity::Image(_) => "IMAGE".into(),

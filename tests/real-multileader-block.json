@@ -1,0 +1,14 @@
+{
+  "entry": "drawing",
+  "description": "The counterbored block with its hole note as a MULTILEADER, as AutoCAD now writes notes: its text and leader read as a note on a leader, so each hole is cut through and each counterbore 6.8 deep (before, the multileader was not read and the counterbores went through).",
+  "file": "drawings/real/multileader-block.dxf",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 45804.353460776714
+      }
+    },
+    "tolerance": 1e-06
+  }
+}

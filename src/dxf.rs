@@ -1104,6 +1104,20 @@ impl Reader<'_, '_> {
                 }
                 continue;
             }
+            // A MULTILEADER (AutoCAD's note with a leader): its text where it is written, and
+            // each leader line from its arrow to where it lands by the text, as a TEXT and a
+            // LEADER would be.
+            if record.kind == "MULTILEADER" {
+                let (text, leaders) = multileader(record);
+                match text {
+                    Some((at, text)) => self.out.push(Entity { shape: moved(Shape::Text { at, text }, &local), layer: layer.clone(), style: Style::Solid }),
+                    None => self.out.push(Entity { shape: Shape::Other("MULTILEADER (with a block, not text)".into()), layer: layer.clone(), style: Style::Solid }),
+                }
+                for points in leaders {
+                    self.out.push(Entity { shape: moved(Shape::Leader { points }, &local), layer: layer.clone(), style: Style::Solid });
+                }
+                continue;
+            }
             let shape = match record.kind {
                 "LINE" => match (record.point(10), record.point(11)) {
                     (Some(a), Some(b)) => Shape::Line { a, b },
@@ -1319,6 +1333,57 @@ fn style_of(record: &Record, layer: &str, layers: &HashMap<String, Layer>) -> St
         Some(linetype) => Style::from_linetype(linetype),
         None => Style::from_linetype(layers.get(layer).map(|l| l.linetype.as_str()).unwrap_or("CONTINUOUS")),
     }
+}
+
+/// A MULTILEADER's text (where it is written, and what) and its leader lines, each from its
+/// arrow to where it lands by the text. Its groups come in nested sections: the text (304) and
+/// its place (12) in its context data, then "LEADER{" sections, each with the landing (10) and
+/// "LEADER_LINE{" sections of the line's points (10) from the arrow.
+fn multileader(record: &Record) -> (Option<(Point, String)>, Vec<Vec<Point>>) {
+    let mut text: Option<String> = None;
+    let mut at: Option<Point> = None;
+    let mut leaders: Vec<Vec<Point>> = Vec::new();
+    let mut landing: Option<Point> = None;
+    let mut line: Option<Vec<Point>> = None;
+    let mut in_leader = false;
+    let mut pending_x: Option<(i32, f64)> = None;
+    for g in &record.fields {
+        let v = g.value.trim();
+        match (g.code, v) {
+            (302, "LEADER{") => {
+                in_leader = true;
+                landing = None;
+            }
+            (304, "LEADER_LINE{") => line = Some(Vec::new()),
+            (305, "}") => {
+                if let Some(mut pts) = line.take() {
+                    if let Some(l) = landing {
+                        pts.push(l);
+                    }
+                    if pts.len() >= 2 {
+                        leaders.push(pts);
+                    }
+                }
+            }
+            (303, "}") => in_leader = false,
+            (304, _) if !in_leader && text.is_none() => text = Some(g.value.to_string()),
+            (10, _) | (12, _) => pending_x = v.parse().ok().map(|x| (g.code, x)),
+            (20, _) | (22, _) => {
+                if let (Some((code, x)), Ok(y)) = (pending_x.take(), v.parse::<f64>()) {
+                    let p = [x, y];
+                    match code {
+                        12 if !in_leader && at.is_none() => at = Some(p),
+                        10 if line.is_some() => line.as_mut().unwrap().push(p),
+                        10 if in_leader && landing.is_none() => landing = Some(p),
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let text = text.filter(|t| !t.trim().is_empty()).map(|t| (at.unwrap_or([0.0, 0.0]), t));
+    (text, leaders)
 }
 
 /// A HATCH's pattern lines, clipped to its boundary: each pattern line (its angle, a point on
@@ -1828,6 +1893,16 @@ mod tests {
         assert_eq!(d.entities[0].layer, "PART"); // layer 0 in a block takes the insert's
         let Shape::Circle { centre, radius } = d.entities[1].shape.clone() else { panic!() };
         assert!(close(centre, [10.0, 10.0]) && (radius - 2.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_multileader_is_its_text_and_its_leader() {
+        // As ezdxf (and AutoCAD) write one: the text in its context data, then a leader landing
+        // at (20, 28.75) whose line starts at its arrow, (10, 10).
+        let ml = "0\nMULTILEADER\n8\n0\n100\nAcDbMLeader\n300\nCONTEXT_DATA{\n10\n28.0\n20\n28.75\n304\n2x %%c6.6 THRU\n12\n30.0\n22\n30.0\n110\n0.0\n120\n0.0\n302\nLEADER{\n10\n20.0\n20\n28.75\n304\nLEADER_LINE{\n10\n10.0\n20\n10.0\n305\n}\n303\n}\n301\n}\n";
+        let d = read(format!("0\nSECTION\n2\nENTITIES\n{ml}0\nENDSEC\n0\nEOF\n").as_bytes()).unwrap();
+        let shapes: Vec<Shape> = d.entities.iter().map(|e| e.shape.clone()).collect();
+        assert_eq!(shapes, vec![Shape::Text { at: [30.0, 30.0], text: "2x %%c6.6 THRU".into() }, Shape::Leader { points: vec![[10.0, 10.0], [20.0, 28.75]] }]);
     }
 
     #[test]
