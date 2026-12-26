@@ -1,6 +1,7 @@
 //! Hole callouts: the notes that say what a hole is ("6x Ø4 ↧6", "Ø3.4 THRU",
-//! "6x Ø4.0 DEPTH 6.7", "10-24 UNC TAP THRU", "M3"), read from a drawing's texts, with the
-//! leader's tip where a LEADER points from the note to its hole.
+//! "6x Ø4.0 DEPTH 6.7", "10-24 UNC TAP THRU", "M3", "Ø6.6 THRU ⌴Ø11 ↧6.8"), read from a drawing's
+//! texts, with the leader's tip where a LEADER points from the note to its hole. A counterbore's
+//! or countersink's part of a note is read apart from the hole's: its depth is not the hole's.
 //!
 //! A hole's depth comes from the other views first (its sides drawn as hidden lines); a note's
 //! depth is used where they show none, so a blind hole the views do not show is not cut through.
@@ -21,6 +22,11 @@ pub struct Callout {
     pub through: bool,
     /// A thread ("M3", "M3x0.5", "10-24 UNC"), or "tapped" for a tap with no size given.
     pub thread: Option<String>,
+    /// A counterbore or spotface ("⌴Ø11 ↧6.8", "CBORE Ø11 DEPTH 6.8", "SPOTFACE Ø20"): its
+    /// diameter and depth, drawing units.
+    pub counterbore: Option<(f64, Option<f64>)>,
+    /// A countersink ("⌵Ø12 X 90°", "CSK Ø12"): its diameter and angle (degrees).
+    pub countersink: Option<(f64, Option<f64>)>,
     /// Where the note is.
     pub at: Point,
     /// Where its leader points, if a LEADER starts by the note.
@@ -64,6 +70,34 @@ pub fn plain(text: &str) -> String {
     s
 }
 
+/// Where a counterbore's (or spotface's) part of a note starts, and where a countersink's does:
+/// at "⌴", "CBORE", "C'BORE", "COUNTERBORE", "SPOTFACE", "S'FACE" or "SF" (a word); at "⌵", "CSK",
+/// "C'SINK", "CSINK" or "COUNTERSINK".
+fn parts(upper: &str) -> (Option<usize>, Option<usize>) {
+    let word = |i: usize, len: usize| {
+        let before = upper[..i].chars().next_back().is_none_or(|c| !c.is_ascii_alphabetic());
+        let after = upper[i + len..].chars().next().is_none_or(|c| !c.is_ascii_alphabetic());
+        before && after
+    };
+    let find = |keys: &[&str], words: &[&str]| {
+        let mut best: Option<usize> = keys.iter().filter_map(|k| upper.find(k)).min();
+        for w in words {
+            let mut from = 0;
+            while let Some(i) = upper[from..].find(w).map(|i| i + from) {
+                if word(i, w.len()) {
+                    best = Some(best.map_or(i, |b| b.min(i)));
+                    break;
+                }
+                from = i + w.len();
+            }
+        }
+        best
+    };
+    let cbore = find(&["⌴", "COUNTERBORE", "C'BORE", "C-BORE", "CBORE", "SPOTFACE", "S'FACE", "SPOT FACE"], &["SF", "CB"]);
+    let csink = find(&["⌵", "COUNTERSINK", "C'SINK", "CSINK", "C-SINK"], &["CSK"]);
+    (cbore, csink)
+}
+
 /// The number at the start of `s` (after spaces), and how many bytes it took.
 fn number_at(s: &str) -> Option<(f64, usize)> {
     let t = s.trim_start();
@@ -83,7 +117,38 @@ pub fn parse(text: &str) -> Option<Callout> {
     if s.chars().count() > 90 || upper.contains("TABLE") {
         return None;
     }
-    let mut c = Callout { text: s.clone(), count: None, diameter: None, depth: None, through: false, thread: None, at: [0.0, 0.0], tip: None };
+    let mut c = Callout { text: s.clone(), count: None, diameter: None, depth: None, through: false, thread: None, counterbore: None, countersink: None, at: [0.0, 0.0], tip: None };
+    // A counterbore's or countersink's part, read apart; the rest is the hole's.
+    let (cb, cs) = parts(&upper);
+    let hole_end = [cb, cs].into_iter().flatten().min().unwrap_or(upper.len());
+    let part_end = |start: usize| [cb, cs].into_iter().flatten().filter(|&i| i > start).min().unwrap_or(upper.len());
+    let diameter_in = |t: &str| t.find('Ø').and_then(|i| number_at(&t[i + 'Ø'.len_utf8()..])).map(|(v, _)| v);
+    let depth_in = |t: &str| {
+        t.find('↧').and_then(|i| number_at(&t[i + '↧'.len_utf8()..])).map(|(v, _)| v).or_else(|| ["DEPTH", "DP", "DEEP"].iter().find_map(|k| {
+            let i = t.find(k)?;
+            if *k == "DEEP" {
+                let before = t[..i].trim_end().trim_end_matches("MM").trim_end();
+                let n: String = before.chars().rev().take_while(|ch| ch.is_ascii_digit() || *ch == '.').collect::<Vec<_>>().into_iter().rev().collect();
+                n.parse().ok()
+            } else {
+                number_at(&t[i + k.len()..]).map(|(v, _)| v)
+            }
+        }))
+    };
+    if let Some(i) = cb {
+        let t = &upper[i..part_end(i)];
+        c.counterbore = diameter_in(t).map(|d| (d, depth_in(t)));
+    }
+    if let Some(i) = cs {
+        let t = &upper[i..part_end(i)];
+        let angle = t.find('°').and_then(|j| {
+            let n: String = t[..j].trim_end().chars().rev().take_while(|ch| ch.is_ascii_digit() || *ch == '.').collect::<Vec<_>>().into_iter().rev().collect();
+            n.parse().ok()
+        });
+        c.countersink = diameter_in(t).map(|d| (d, angle));
+    }
+    let s = s[..hole_end.min(s.len())].to_string();
+    let upper = upper[..hole_end.min(upper.len())].to_string();
 
     // A count: "6x", "6 X", "(4x)", "4 HOLES".
     let words: Vec<&str> = upper.split([' ', '(', ')']).filter(|w| !w.is_empty()).collect();
@@ -160,7 +225,7 @@ pub fn parse(text: &str) -> Option<Callout> {
     if upper.contains("CLEARANCE") || upper.contains("CLR") {
         c.thread = None;
     }
-    let says_something = c.depth.is_some() || c.through || c.thread.is_some() || c.count.is_some();
+    let says_something = c.depth.is_some() || c.through || c.thread.is_some() || c.count.is_some() || c.counterbore.is_some() || c.countersink.is_some();
     (c.diameter.is_some() && says_something || c.thread.is_some()).then_some(c)
 }
 
@@ -195,23 +260,36 @@ pub fn find(drawing: &Drawing) -> Vec<Callout> {
     out
 }
 
-/// The note for a hole of `diameter` centred at `centre` (drawing units): the one whose leader
-/// points into it, else the one note giving that diameter (where two notes give it, neither, as
-/// which is meant cannot be told).
-pub fn for_hole(callouts: &[Callout], centre: Point, diameter: f64) -> Option<&Callout> {
+/// What part of a note a circle is: the hole itself, or the counterbore around it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Part {
+    Hole,
+    Counterbore,
+}
+
+/// The note for a hole of `diameter` centred at `centre` (drawing units), and which part of it
+/// the circle is: the one whose leader points into it, else the one note giving that diameter
+/// (where two notes give it, neither, as which is meant cannot be told). A circle the size of a
+/// note's counterbore is its counterbore.
+pub fn for_hole(callouts: &[Callout], centre: Point, diameter: f64) -> Option<(&Callout, Part)> {
     let r = diameter / 2.0;
-    let by_tip = callouts.iter().filter(|c| c.tip.is_some_and(|t| (t[0] - centre[0]).hypot(t[1] - centre[1]) <= r * 1.5 + 1e-6)).min_by(|a, b| {
+    let close = |a: f64, b: f64| (a - b).abs() <= (0.005 * b).max(0.01);
+    let part = |c: &Callout| if c.counterbore.is_some_and(|(d, _)| close(diameter, d)) && !c.diameter.is_some_and(|d| close(diameter, d)) { Part::Counterbore } else { Part::Hole };
+    // (A leader to a counterbored hole points inside its counterbore: up to 1.5 of its radius
+    // from the centre, the counterbore's where the circle is the hole.)
+    let reach = |c: &Callout| c.counterbore.map_or(r, |(d, _)| (d / 2.0).max(r)) * 1.5 + 1e-6;
+    let by_tip = callouts.iter().filter(|c| c.tip.is_some_and(|t| (t[0] - centre[0]).hypot(t[1] - centre[1]) <= reach(c))).min_by(|a, b| {
         let d = |c: &Callout| c.tip.map_or(f64::MAX, |t| (t[0] - centre[0]).hypot(t[1] - centre[1]));
         d(a).total_cmp(&d(b))
     });
-    if by_tip.is_some() {
-        return by_tip;
+    if let Some(c) = by_tip {
+        return Some((c, part(c)));
     }
-    let same = |c: &&Callout| c.diameter.is_some_and(|d| (d - diameter).abs() <= (0.005 * diameter).max(0.01));
+    let same = |c: &&Callout| c.diameter.is_some_and(|d| close(diameter, d)) || c.counterbore.is_some_and(|(d, _)| close(diameter, d));
     let mut matching = callouts.iter().filter(same);
     let first = matching.next()?;
     // Two notes of that size saying different things: which is meant cannot be told.
-    matching.all(|c| c.depth == first.depth && c.through == first.through).then_some(first)
+    matching.all(|c| c.depth == first.depth && c.through == first.through && c.counterbore == first.counterbore).then_some((first, part(first)))
 }
 
 #[cfg(test)]
@@ -229,7 +307,7 @@ mod tests {
         assert_eq!((c.diameter, c.depth), (Some(4.0), Some(6.7)));
         let c = parse("10-24 UNC - 2B TAP  THRU \\P#25 DRILL ( 0.150 )  THRU").unwrap();
         assert_eq!((c.thread.as_deref(), c.through), (Some("10-24 UNC"), true));
-        let c = parse("drill\\~blind\\~4mm\\~dia").unwrap_or(Callout { text: String::new(), count: None, diameter: None, depth: None, through: false, thread: None, at: [0.0; 2], tip: None });
+        let c = parse("drill\\~blind\\~4mm\\~dia").unwrap_or(Callout { text: String::new(), count: None, diameter: None, depth: None, through: false, thread: None, counterbore: None, countersink: None, at: [0.0; 2], tip: None });
         assert_eq!(c.diameter, None, "a diameter with nothing else said is not a callout");
         let c = parse("2x holes, DIA 10.5 (M10 clearance)").unwrap();
         assert_eq!((c.count, c.diameter, c.thread.clone()), (Some(2), Some(10.5), None));
@@ -238,5 +316,26 @@ mod tests {
         assert!(!parse("%%C5 OR %%C1/4\"\\PTHRU ONE SIDE\\PDRAIN HOLE").is_some_and(|c| c.through));
         assert!(parse("L-BRACKET 100 x 72 x 60").is_none());
         assert!(parse("R2 (4x)").is_none());
+    }
+
+    #[test]
+    fn a_counterbore_or_countersink_is_read_apart_from_its_hole() {
+        let c = parse("2x %%c6.6 THRU\\P\\U+2334%%c11 \\U+21A76.8").unwrap();
+        assert_eq!((c.count, c.diameter, c.depth, c.through), (Some(2), Some(6.6), None, true));
+        assert_eq!(c.counterbore, Some((11.0, Some(6.8))));
+        let c = parse("Ø9 THRU, C'BORE Ø15 DEPTH 8.5").unwrap();
+        assert_eq!((c.diameter, c.depth, c.through, c.counterbore), (Some(9.0), None, true, Some((15.0, Some(8.5)))));
+        let c = parse("4X Ø6.6 ↧12 CSK Ø12 X 90°").unwrap();
+        assert_eq!((c.diameter, c.depth, c.countersink), (Some(6.6), Some(12.0), Some((12.0, Some(90.0)))));
+        let c = parse("Ø11 SPOTFACE Ø20").unwrap();
+        assert_eq!((c.diameter, c.counterbore), (Some(11.0), Some((20.0, None))));
+        // "SF" and "CB" only as words: not inside "SFC" or "CBS".
+        assert_eq!(parse("Ø5 THRU CBS").unwrap().counterbore, None);
+        // The circles: the hole, its counterbore.
+        let mut c = parse("2x %%c6.6 THRU \\U+2334%%c11 \\U+21A76.8").unwrap();
+        c.at = [50.0, 95.0];
+        let notes = [c];
+        assert_eq!(for_hole(&notes, [15.0, 60.0], 6.6).map(|(_, p)| p), Some(Part::Hole));
+        assert_eq!(for_hole(&notes, [15.0, 60.0], 11.0).map(|(_, p)| p), Some(Part::Counterbore));
     }
 }
