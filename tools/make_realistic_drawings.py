@@ -1178,6 +1178,30 @@ def multileader_block():
     return doc
 
 
+def note_only_block():
+    """A block 60 x 40 x 20, third-angle, its top view showing four holes and nothing more: two
+    6.6 mm holes with the note "2x Ø6.6 THRU ⌴Ø11 ↧6.8" and two 5.5 mm ones with "2x Ø5.5 THRU
+    ⌵Ø10 X 90°", no circle drawn for the counterbores or the countersinks, the front view nothing
+    of them. Volume: the block less the four holes through, two 11 mm counterbores 6.8 deep and
+    two 90° cones from 10 at the top face to the hole (2.25 deep)."""
+    doc, msp = setup()
+    box_lines(msp, 0, 0, 60, 20)                      # front
+    box_lines(msp, 0, 40, 60, 80)                     # top, above it
+    for x, y in [(12, 50), (48, 50)]:
+        msp.add_circle((x, y), 3.3)
+    for x, y in [(12, 70), (48, 70)]:
+        msp.add_circle((x, y), 2.75)
+    msp.add_mtext("2x %%c6.6 THRU\\P\\U+2334%%c11 \\U+21A76.8", dxfattribs={"char_height": 2.5, "insert": (64, 47)})
+    msp.add_leader([(50.0, 48.0), (62, 45), (64, 45)])
+    msp.add_mtext("2x %%c5.5 THRU\\P\\U+2335%%c10 X 90%%d", dxfattribs={"char_height": 2.5, "insert": (64, 77)})
+    msp.add_leader([(49.6, 71.6), (62, 75), (64, 75)])
+    dim(msp, (0, -8), (0, 0), (60, 0), layer="0")
+    dim(msp, (-8, 0), (0, 0), (0, 20), angle=90, layer="0")
+    dim(msp, (-8, 40), (0, 40), (0, 80), angle=90, layer="0")
+    msp.add_text("THIRD ANGLE PROJECTION", height=2.5).set_placement((0, -20))
+    return doc
+
+
 def bushed_block():
     """An assembly drawing, as a textbook's is: a steel block 50 x 30 x 20 with a brass bushing
     pressed into it, in front and top views, the parts named with their materials beside them
@@ -1202,6 +1226,7 @@ def bushed_block():
 
 DRAWINGS = {
     "counterbored-block": counterbored_block,
+    "note-only-block": note_only_block,
     "multileader-block": multileader_block,
     "countersunk-noted-block": countersunk_noted_block,
     "mounting-bracket": mounting_bracket,

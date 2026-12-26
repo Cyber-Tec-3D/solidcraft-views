@@ -131,6 +131,17 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
         let mut counts: HashMap<&str, u32> = HashMap::default();
         for cut in cuts {
             let Some(k) = steps.iter().position(|s| s.role == cut.role) else { continue };
+            // A circle no line draws (a counterbore only a note gives): drawn on the view's
+            // sketch for this cut.
+            let drawn_circle: Vec<String> = cut
+                .circle
+                .and_then(|(c, d)| {
+                    let at = steps[k].placement.place(c);
+                    let r = d / 2.0 * steps[k].placement.scale;
+                    steps[k].sketch.circle(at, r, false)
+                })
+                .into_iter()
+                .collect();
             let of = |entities: &[usize]| -> Vec<String> {
                 entities.iter().flat_map(|e| steps[k].sketch.of_entity.get(e).cloned().unwrap_or_default()).collect()
             };
@@ -170,7 +181,7 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
                 made += 1;
                 continue;
             }
-            let outer = of(&cut.entities);
+            let outer = if drawn_circle.is_empty() { of(&cut.entities) } else { drawn_circle };
             if outer.is_empty() {
                 continue;
             }
