@@ -1485,6 +1485,50 @@ fn mark_dimensions(entities: &mut [Entity], arrows: &[[Point; 2]], fuzz: f64, th
             }
         }
     }
+    // A small dimension with its arrowheads outside (no room between): one line running through
+    // both arrowheads, its ends free beyond them, the arrowheads pointing in at each other. It
+    // measures between their tips, the sides of their boxes that face each other.
+    let used_marks: Vec<Point> = dims.iter().flat_map(|&(a, b)| [a, b]).chain(leaders.iter().map(|&(a, _)| a)).collect();
+    for e in entities.iter_mut() {
+        let Shape::Line { a, b } = e.shape else { continue };
+        if e.style != Style::Solid || e.layer == DIMENSION_LAYER || heavy(e) {
+            continue;
+        }
+        let len = dist(a, b);
+        if len < 1e-9 {
+            continue;
+        }
+        let u = [(b[0] - a[0]) / len, (b[1] - a[1]) / len];
+        let inside = |p: Point, m: &[Point; 2]| p[0] >= m[0][0] - tol && p[0] <= m[1][0] + tol && p[1] >= m[0][1] - tol && p[1] <= m[1][1] + tol;
+        if marks.iter().any(|m| inside(a, m) || inside(b, m)) {
+            continue;
+        }
+        // The arrowheads it runs through: their middles on the line, well inside its span.
+        let on: Vec<(f64, &[Point; 2])> = marks
+            .iter()
+            .filter_map(|m| {
+                let c = [(m[0][0] + m[1][0]) / 2.0, (m[0][1] + m[1][1]) / 2.0];
+                let t = (c[0] - a[0]) * u[0] + (c[1] - a[1]) * u[1];
+                let off = ((c[0] - a[0]) * u[1] - (c[1] - a[1]) * u[0]).abs();
+                (off < tol && t > tol && t < len - tol && !used_marks.iter().any(|p| inside(*p, m))).then_some((t, m))
+            })
+            .collect();
+        let [(t1, m1), (t2, m2)] = on[..] else { continue };
+        let (lo, hi) = if t1 < t2 { (m1, m2) } else { (m2, m1) };
+        // The facing sides: the far side of the nearer box along the line, the near side of the
+        // farther one.
+        let side = |m: &[Point; 2], far: bool| {
+            let corners = [m[0], [m[1][0], m[0][1]], m[1], [m[0][0], m[1][1]]];
+            let ts = corners.iter().map(|c| (c[0] - a[0]) * u[0] + (c[1] - a[1]) * u[1]);
+            if far { ts.fold(f64::MIN, f64::max) } else { ts.fold(f64::MAX, f64::min) }
+        };
+        let (s, f) = (side(lo, true), side(hi, false));
+        if f - s <= tol {
+            continue;
+        }
+        e.layer = DIMENSION_LAYER.to_string();
+        dims.push(([a[0] + u[0] * s, a[1] + u[1] * s], [a[0] + u[0] * f, a[1] + u[1] * f]));
+    }
     // A dimension line broken for its number (as Creo prints them): two lines on one line, each
     // from an arrowhead inwards, their free ends facing across a gap under half the whole, are
     // one dimension line.
@@ -2242,6 +2286,18 @@ mod tests {
         let (out, _) = join_dashes(es, 0.0, None);
         let solid = out.iter().filter(|e| e.style == Style::Solid && matches!(e.shape, Shape::Line { a, b } if (a[0] - 14.0).abs() < 1e-9 && (b[0] - 14.0).abs() < 1e-9)).count();
         assert_eq!(solid, 2, "{out:?}");
+    }
+
+    #[test]
+    fn a_small_dimension_with_its_arrowheads_outside() {
+        let line = |a: Point, b: Point| Entity { shape: Shape::Line { a, b }, layer: "0".into(), style: Style::Solid };
+        // A 5-wide plate edge dimensioned with the arrowheads outside: one line from x = 0 to 40
+        // through both arrowheads, their tips at x = 15 and 20, pointing in at each other.
+        let mut es = vec![line([0.0, 50.0], [40.0, 50.0])];
+        let arrows = [[[9.0, 49.0], [15.0, 51.0]], [[20.0, 49.0], [26.0, 51.0]]];
+        let marked = mark_dimensions(&mut es, &arrows, 0.0, None);
+        assert_eq!(marked.dims, vec![([15.0, 50.0], [20.0, 50.0])]);
+        assert_eq!(es[0].layer, DIMENSION_LAYER);
     }
 
     #[test]
