@@ -88,7 +88,8 @@ pub(crate) fn read(out: &mut Vec<Entity>) -> Vec<Read> {
             [b[0].min(s[0]), b[1].min(s[1]), b[2].max(s[2]), b[3].max(s[3])]
         }))
         .collect();
-    for (w, b) in &mut words {
+    let mut pointed: Vec<(usize, [f64; 4])> = Vec::new();
+    for (n, (w, b)) in words.iter_mut().enumerate() {
         if w.text.contains('.') || !w.text.starts_with(|c: char| c.is_ascii_digit()) {
             continue;
         }
@@ -109,8 +110,42 @@ pub(crate) fn read(out: &mut Vec<Entity>) -> Vec<Read> {
         if let Some(d) = dot {
             w.text = format!("0.{}", w.text);
             *b = [b[0].min(d[0]), b[1].min(d[1]), b[2].max(d[2]), b[3].max(d[3])];
+            pointed.push((n, *d));
         }
     }
+    // A whole number just before that point, on the same line, is the number's own ("5" and
+    // ".75" read apart are 5.75): joined.
+    let mut gone = vec![false; words.len()];
+    for &(n, d) in &pointed {
+        let (h, level, angle) = (words[n].0.height, words[n].0.centre[1], words[n].0.angle);
+        if angle.abs() >= 5.0 {
+            continue;
+        }
+        let before = (0..words.len()).find(|&m| {
+            let (w, b) = &words[m];
+            m != n
+                && !gone[m]
+                && w.angle.abs() < 5.0
+                && !w.text.contains('.')
+                && w.text.chars().all(|c| c.is_ascii_digit())
+                && (w.centre[1] - level).abs() < 0.4 * h
+                && (-0.1 * h..0.6 * h).contains(&(d[0] - b[2]))
+        });
+        if let Some(m) = before {
+            let whole = words[m].0.text.clone();
+            let bm = words[m].1;
+            let (w, b) = &mut words[n];
+            w.text = format!("{whole}{}", &w.text[1..]);
+            *b = [b[0].min(bm[0]), b[1].min(bm[1]), b[2].max(bm[2]), b[3].max(bm[3])];
+            w.centre = [(b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0];
+            gone[m] = true;
+        }
+    }
+    let mut k = 0;
+    words.retain(|_| {
+        k += 1;
+        !gone[k - 1]
+    });
     // A degree sign after a number ("15°"): a small ring at the top of the line just after it.
     // Without it, an angle would be read as a length.
     for (w, b) in &mut words {
@@ -519,6 +554,17 @@ mod tests {
         let lines = out.iter().filter(|e| matches!(e.shape, Shape::Line { .. })).count();
         assert_eq!(lines, 4);
         assert_eq!(out.iter().filter(|e| matches!(e.shape, Shape::Text { .. })).count(), 2);
+    }
+
+    #[test]
+    fn a_whole_number_and_its_point_read_apart_are_one_number() {
+        // "15.25" with its point set a little apart, so "15" and ".25" are read as two words.
+        let h = 3.5 / MM_PER_PT;
+        let mut out = vec![line([0.0, 0.0], [200.0, 0.0]), line([200.0, 0.0], [200.0, 100.0])];
+        out.extend(stroked("15", [90.0 - 5.5 * h / 6.0, 110.0], h));
+        out.extend(stroked(".25", [90.0 + 8.0 * h / 6.0, 110.0], h));
+        let words = read(&mut out);
+        assert_eq!(words.iter().map(|w| w.text.as_str()).collect::<Vec<_>>(), ["15.25"], "{words:?}");
     }
 
     #[test]

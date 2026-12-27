@@ -417,6 +417,23 @@ pub(crate) fn assemble(mut out: Vec<Entity>, arrows: &[[Point; 2]], fills: usize
         }
         out = kept;
     }
+    // With nothing to give the scale (read as full size), a dimension more than 8% off the
+    // length it is drawn at would pull the sketch out of shape (a number in inches typed into a
+    // millimetre drawing collapses it): left as text.
+    let found: Vec<Entity> = if source == ScaleSource::Assumed {
+        found
+            .into_iter()
+            .map(|e| match (ratio(&e).or_else(|| radial_ratio(&e)), &e.shape) {
+                (Some(r), Shape::Dimension { text: Some(text), at: Some(at), .. }) if (r - 1.0).abs() > 0.08 => {
+                    let span = text.chars().count() as f64 * 6.0;
+                    Entity { shape: Shape::Text { at: [at[0] - span / 2.0, at[1]], text: text.clone() }, layer: e.layer.clone(), style: e.style }
+                }
+                _ => e,
+            })
+            .collect()
+    } else {
+        found
+    };
     let inches = given.is_none() && measured.is_some_and(|(_, i)| i);
     // Dimensions in inches: the drawing is read in millimetres all the same (its sheet, and the
     // sizes the views are told apart by, are in millimetres), its dimensions' numbers turned
@@ -1365,6 +1382,18 @@ fn mark_dimensions(entities: &mut [Entity], arrows: &[[Point; 2]], fuzz: f64, th
             _ => None,
         }
     };
+    // A dimension line can stop at its arrowheads' bases: it reaches to their tips, the far side
+    // of each arrowhead's box along the line.
+    let reach = |end: Point, from: Point| -> Point {
+        let len = dist(end, from).max(1e-9);
+        let u = [(end[0] - from[0]) / len, (end[1] - from[1]) / len];
+        let Some(b) = marks.iter().find(|b| end[0] >= b[0][0] - exact && end[0] <= b[1][0] + exact && end[1] >= b[0][1] - exact && end[1] <= b[1][1] + exact) else {
+            return end;
+        };
+        let corners = [b[0], [b[1][0], b[0][1]], b[1], [b[0][0], b[1][1]]];
+        let far = corners.iter().map(|c| (c[0] - end[0]) * u[0] + (c[1] - end[1]) * u[1]).fold(0.0, f64::max);
+        [end[0] + u[0] * far, end[1] + u[1] * far]
+    };
     let mut dims: Vec<(Point, Point)> = Vec::new();
     let mut leaders: Vec<(Point, Point)> = Vec::new();
     let mut extensions: Vec<(Point, Point)> = Vec::new();
@@ -1382,18 +1411,6 @@ fn mark_dimensions(entities: &mut [Entity], arrows: &[[Point; 2]], fuzz: f64, th
                 // under 6 mm marked at both ends is most often a character's stroke between two
                 // others taken for arrowheads (its own dimensions are found from their numbers).
                 if at_a && at_b && matches!(e.shape, Shape::Line { .. }) && (fuzz == 0.0 || dist(a, b) >= 6.0 / MM_PER_PT) {
-                    // A dimension line can stop at its arrowheads' bases: it reaches to their
-                    // tips, the far side of each arrowhead's box along the line.
-                    let reach = |end: Point, from: Point| -> Point {
-                        let len = dist(end, from).max(1e-9);
-                        let u = [(end[0] - from[0]) / len, (end[1] - from[1]) / len];
-                        let Some(b) = marks.iter().find(|b| end[0] >= b[0][0] - exact && end[0] <= b[1][0] + exact && end[1] >= b[0][1] - exact && end[1] <= b[1][1] + exact) else {
-                            return end;
-                        };
-                        let corners = [b[0], [b[1][0], b[0][1]], b[1], [b[0][0], b[1][1]]];
-                        let far = corners.iter().map(|c| (c[0] - end[0]) * u[0] + (c[1] - end[1]) * u[1]).fold(0.0, f64::max);
-                        [end[0] + u[0] * far, end[1] + u[1] * far]
-                    };
                     dims.push((reach(a, b), reach(b, a)));
                 } else if matches!(e.shape, Shape::Line { .. }) && !(at_a && at_b) {
                     leaders.push(if at_a { (a, b) } else { (b, a) });
@@ -1403,10 +1420,85 @@ fn mark_dimensions(entities: &mut [Entity], arrows: &[[Point; 2]], fuzz: f64, th
             }
         }
     }
-    // Extension lines: square to a dimension line, through (or just past) one of its ends.
+    // A dimension line broken for its number (as Creo prints them): two lines on one line, each
+    // from an arrowhead inwards, their free ends facing across a gap under half the whole, are
+    // one dimension line.
+    let mut paired = vec![false; leaders.len()];
+    for i in 0..leaders.len() {
+        if paired[i] {
+            continue;
+        }
+        let (a1, b1) = leaders[i];
+        let len1 = dist(a1, b1);
+        if len1 < 1e-9 {
+            continue;
+        }
+        let u = [(b1[0] - a1[0]) / len1, (b1[1] - a1[1]) / len1];
+        let along = |p: Point| (p[0] - a1[0]) * u[0] + (p[1] - a1[1]) * u[1];
+        let off = |p: Point| ((p[0] - a1[0]) * u[1] - (p[1] - a1[1]) * u[0]).abs();
+        let best = (0..leaders.len())
+            .filter(|&j| j != i && !paired[j])
+            .filter(|&j| {
+                let (a2, b2) = leaders[j];
+                let len2 = dist(a2, b2);
+                len2 > 1e-9
+                    && ((b2[0] - a2[0]) * u[0] + (b2[1] - a2[1]) * u[1]) / len2 < -0.999
+                    && off(a2) < tol
+                    && off(b2) < tol
+                    && along(b2) >= len1 - tol
+                    && along(a2) > along(b2)
+                    && along(b2) - len1 < 0.5 * along(a2)
+            })
+            .min_by(|&j, &k| along(leaders[j].1).total_cmp(&along(leaders[k].1)));
+        if let Some(j) = best {
+            paired[i] = true;
+            paired[j] = true;
+            let (a2, b2) = leaders[j];
+            dims.push((reach(a1, b1), reach(a2, b2)));
+        }
+    }
+    let mut k = 0;
+    leaders.retain(|_| {
+        k += 1;
+        !paired[k - 1]
+    });
+    // Extension lines: square to a dimension line, through (or just past) one of its ends. One
+    // end is free: a line meeting the part's other lines at both ends is the part's edge, a
+    // dimension's arrowhead landing on it (as a dimension from an edge to a hole is drawn).
+    // (Each stroke once: a line printed twice, as LibreCAD prints some, does not meet itself.)
+    let mut seen: crate::map::HashMap<[i64; 4], ()> = crate::map::HashMap::default();
+    let key = |p: Point| ((p[0] / tol).round() as i64, (p[1] / tol).round() as i64);
+    let solid_ends: Vec<Point> = entities
+        .iter()
+        .filter(|e| e.style == Style::Solid && e.layer != DIMENSION_LAYER)
+        .filter_map(|e| match e.shape {
+            Shape::Line { a, b } => {
+                let (ka, kb) = (key(a), key(b));
+                let (p, q) = if ka <= kb { (ka, kb) } else { (kb, ka) };
+                seen.insert([p.0, p.1, q.0, q.1], ()).is_none().then_some([a, b])
+            }
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    let near_end = crate::scan::Points::new(&solid_ends, tol);
+    let met = |p: Point| near_end.within(p, tol).len() >= 2;
+    let part_lines: Vec<[Point; 2]> = entities
+        .iter()
+        .filter(|e| e.style == Style::Solid && e.layer != DIMENSION_LAYER)
+        .filter_map(|e| match e.shape {
+            Shape::Line { a, b } if dist(a, b) >= 2.0 / MM_PER_PT => Some([a, b]),
+            _ => None,
+        })
+        .collect();
     for e in entities.iter_mut() {
         let Shape::Line { a, b } = e.shape else { continue };
         if e.style != Style::Solid || e.layer == DIMENSION_LAYER || heavy(e) {
+            continue;
+        }
+        // (A datum axis, on the axes layer Creo exports, is no edge however it meets them.)
+        let axis = { let l = e.layer.to_ascii_uppercase(); l.contains("AXES") || l.contains("AXIS") };
+        if met(a) && met(b) && !axis {
             continue;
         }
         let d = [b[0] - a[0], b[1] - a[1]];
@@ -1428,8 +1520,30 @@ fn mark_dimensions(entities: &mut [Entity], arrows: &[[Point; 2]], fuzz: f64, th
             })
         });
         if crosses {
-            e.layer = DIMENSION_LAYER.to_string();
             extensions.push((a, b));
+            // One stroke that is the part's edge up to a corner and the extension line past it
+            // (as Creo prints an extension line in line with an edge): from its end on the part
+            // to the furthest corner along it (where another of the part's lines, 2 mm or more
+            // long, ends), it stays the part's edge.
+            let (on, free) = if met(a) { (a, b) } else if met(b) { (b, a) } else { (a, a) };
+            let span = dist(on, free);
+            let corner = if span > 0.0 {
+                part_lines
+                    .iter()
+                    .flat_map(|l| [l[0], l[1]])
+                    .filter_map(|p| {
+                        let t = ((p[0] - on[0]) * (free[0] - on[0]) + (p[1] - on[1]) * (free[1] - on[1])) / (span * span);
+                        let off = ((p[0] - on[0]) * (free[1] - on[1]) - (p[1] - on[1]) * (free[0] - on[0])).abs() / span;
+                        (off < tol && t > 0.02 && t < 0.98).then_some(t)
+                    })
+                    .fold(None, |m: Option<f64>, t| Some(m.map_or(t, |m| m.max(t))))
+            } else {
+                None
+            };
+            match corner {
+                Some(t) => e.shape = Shape::Line { a: on, b: [on[0] + (free[0] - on[0]) * t, on[1] + (free[1] - on[1]) * t] },
+                None => e.layer = DIMENSION_LAYER.to_string(),
+            }
         }
     }
     Marked { dims, leaders, extensions, angles }
@@ -1960,6 +2074,24 @@ mod tests {
             layer: DIMENSION_LAYER.into(),
             style: Style::Solid,
         }
+    }
+
+    #[test]
+    fn a_dimension_line_broken_for_its_number_and_an_edge_an_arrow_lands_on() {
+        let line = |a: Point, b: Point| Entity { shape: Shape::Line { a, b }, layer: "0".into(), style: Style::Solid };
+        // A plate 100 x 50 (points), and a dimension from its left edge to x = 40, printed in two
+        // halves with a gap at 15..25 for its number; its arrowheads at both ends.
+        let mut es = vec![line([0.0, 0.0], [100.0, 0.0]), line([100.0, 0.0], [100.0, 50.0]), line([100.0, 50.0], [0.0, 50.0]), line([0.0, 50.0], [0.0, 0.0])];
+        es.push(line([3.0, 25.0], [15.0, 25.0]));
+        es.push(line([37.0, 25.0], [25.0, 25.0]));
+        let arrows = [[[0.0, 24.0], [3.0, 26.0]], [[37.0, 24.0], [40.0, 26.0]]];
+        let marked = mark_dimensions(&mut es, &arrows, 0.0, None);
+        assert_eq!(marked.dims, vec![([0.0, 25.0], [40.0, 25.0])]);
+        assert!(marked.leaders.is_empty());
+        // The left edge, which the arrowhead lands on, stays the part's: it meets the plate's
+        // other edges at both ends, as no extension line does.
+        assert_eq!(es[3].layer, "0");
+        assert!(marked.extensions.is_empty());
     }
 
     #[test]

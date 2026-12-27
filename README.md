@@ -177,7 +177,8 @@ one view), or is a rectangle around two views or more with a title block drawn i
 opened at another scale than it was printed at, so its border is no standard size); it goes,
 with the title block drawn against it. A group inside another
 group's outline, such as holes in a plate's top view, joins it. Views that line up across or down
-the sheet are projections of each other, and the one lined up both ways is the front.
+the sheet are projections of each other, and the one lined up both ways is the front; where none
+is, the views lined up one way (across, or down) that hold the largest view are used.
 
 **Projection** says how the views are laid out. On **auto** the plugin reads a note on the
 drawing ("THIRD ANGLE PROJECTION"), or the projection symbol in the title block (the truncated
@@ -213,15 +214,19 @@ CAD sense, so the plugin works them out:
   circle's centre or between a hole's hidden sides. CAD layers exported as optional content are
   read as layers.
 - **Dimensions**: a line ending at arrowheads (filled, filled and outlined as LibreCAD prints them, or hollow; up to 10 mm long on a sheet drawn large) or tick marks is a dimension
-  line, and lines square to its ends are its extension lines; these are set aside from the
-  views. Each is paired with the number nearest it and becomes a real dimension between its
+  line (also when printed in two halves from its arrowheads in to a gap for its number, as
+  Creo prints them), and lines square to its ends are its extension lines; these are set aside from the
+  views. A line meeting the part's other lines at both ends is the part's edge, not an extension
+  line, though a dimension's arrowhead lands on it; a stroke that is an edge up to a corner and an
+  extension line beyond keeps its edge. Each is paired with the number nearest it and becomes a real dimension between its
   extension lines' feet; a line or leader running into a circle is its diameter, or its radius
   when its number starts with R. An arc ending at arrowheads, with a number in degrees by it,
   is an angle between the two lines through its centre nearest its ends (the part's own edges,
   drawn or hidden, else its extension lines), placed as the angle between them.
 - **Scale**: each dimension's number against the length it sits by on the paper gives the scale,
   when they agree (or when at least three, two thirds of them all, agree within 1% and no
-  other group as many: a toleranced size drawn at its middle, a misread number); else a "SCALE 1:2" note; else full size, which the report flags. A note the
+  other group as many: a toleranced size drawn at its middle, a misread number); else a "SCALE 1:2" note; else full size, which the report flags (its dimensions more than 8% off the lengths they are drawn at are then
+  left as text, so they cannot pull the sketch out of shape). A note the
   dimensions disagree with is reported, and the dimensions are used. Dimensions that agree on a
   usual scale only as inches (4.000 over 50.8 mm of paper is 1:2 in inches) are read as inches:
   the part is made in inches, at its true size, and the report says so.
@@ -229,8 +234,8 @@ CAD sense, so the plugin works them out:
   meet a hair apart.
 
 - **Lettering drawn as strokes** (a CAD program's stroke font, no text in the PDF): numbers are
-  read off the strokes as a scan's are (with a point in front, ".53", and a degree sign after,
-  "15°"), become text, and their strokes are taken out of the drawing. The words the scan reader
+  read off the strokes as a scan's are (with a point in front, ".53", a whole number and its
+  decimals read apart joined, "5" ".75" as 5.75, and a degree sign after, "15°"), become text, and their strokes are taken out of the drawing. The words the scan reader
   knows are read too ("6 MM PLATE", "THIRD ANGLE PROJECTION"), a line's words joined into one note.
 
 Not yet: encrypted PDFs, more than one page read together, and words drawn as lines read as text.

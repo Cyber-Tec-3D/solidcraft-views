@@ -460,7 +460,6 @@ fn annotation_layer(name: &str) -> bool {
     n.contains("DIM") || n.contains("ANNO") || n.contains("HATCH") || n.contains("NOTE") || n == "TEXT" || n.contains("LEADER")
 }
 
-/// Whether the visible edges among `entities` close up somewhere: some run of them makes a loop.
 /// Whether `inner` lies wholly outside a round outline, though inside the box around it: the
 /// corners of a disc's box are not the disc, and a title lettered there (as a sheet drawn on the
 /// part's own page has) is not of the part.
@@ -478,6 +477,7 @@ fn outside_round(drawing: &Drawing, g: &Group, inner: Extent, tol: f64) -> bool 
     dist(near, c) > r + tol
 }
 
+/// Whether the visible edges among `entities` close up somewhere: some run of them makes a loop.
 fn has_loop(drawing: &Drawing, entities: &[usize], tol: f64) -> bool {
     let key = |p: [f64; 2]| ((p[0] / tol).round() as i64, (p[1] / tol).round() as i64);
     let mut ends: HashMap<(i64, i64), usize> = HashMap::default();
@@ -1112,6 +1112,23 @@ fn neighbours(views: &[View], i: usize, tol: f64) -> (Vec<usize>, Vec<usize>) {
     (down, across)
 }
 
+/// Of views lined up only down the sheet (`down`) or only across it, the largest with views lined
+/// up with it that way; none if the views lined up the other way hold a larger one (a plate and
+/// its edge view side by side are the views, not two pieces of a pictorial in a column).
+fn column_or_row(views: &[View], lined_up: &[(Vec<usize>, Vec<usize>)], down: bool) -> Option<usize> {
+    let area = |i: usize| geom::width(views[i].extent) * geom::height(views[i].extent);
+    let biggest = |down: bool| {
+        (0..views.len())
+            .filter(|&i| !if down { &lined_up[i].0 } else { &lined_up[i].1 }.is_empty())
+            .max_by(|&a, &b| area(a).total_cmp(&area(b)))
+    };
+    let mine = biggest(down)?;
+    match biggest(!down) {
+        Some(other) if area(other) > area(mine) => None,
+        _ => Some(mine),
+    }
+}
+
 fn name_views(layout: &mut Layout, tol: f64) {
     let views = &mut layout.views;
     if views.is_empty() {
@@ -1162,7 +1179,7 @@ fn name_views(layout: &mut Layout, tol: f64) {
             }
         }
         Some(f)
-    } else if let Some(i) = (0..views.len()).find(|&i| !lined_up[i].0.is_empty()) {
+    } else if let Some(i) = column_or_row(views, &lined_up, true) {
         // Views only lined up down the sheet: the front is the middle one of three, or for two,
         // the upper in first-angle (top view below it) and the lower in third-angle.
         let mut column: Vec<usize> = std::iter::once(i).chain(lined_up[i].0.iter().copied()).collect();
@@ -1172,7 +1189,7 @@ fn name_views(layout: &mut Layout, tol: f64) {
             (2, Projection::Third) => column[1],
             (n, _) => column[n / 2],
         })
-    } else if let Some(i) = (0..views.len()).find(|&i| !lined_up[i].1.is_empty()) {
+    } else if let Some(i) = column_or_row(views, &lined_up, false) {
         // Views only lined up across: the front is the middle one of three, or the left of two.
         let mut row: Vec<usize> = std::iter::once(i).chain(lined_up[i].1.iter().copied()).collect();
         row.sort_by(|&a, &b| centre_x(&views[a]).total_cmp(&centre_x(&views[b])));
@@ -1443,6 +1460,25 @@ mod tests {
         let l = find(&d, None);
         assert!(l.same_face.is_empty());
         assert_eq!(l.views.iter().filter(|v| v.role == Role::Other).count(), 0);
+    }
+
+    #[test]
+    fn a_plate_and_its_edge_view_side_by_side_are_the_views_not_two_pieces_in_a_column() {
+        use crate::dxf::{Entity, Layer, Units};
+        let line = |a: Point, b: Point| Entity { shape: Shape::Line { a, b }, layer: "0".into(), style: Style::Solid };
+        let rect = |x0: f64, y0: f64, x1: f64, y1: f64| vec![line([x0, y0], [x1, y0]), line([x1, y0], [x1, y1]), line([x1, y1], [x0, y1]), line([x0, y1], [x0, y0])];
+        // A plate 73 x 134 and its edge view 6 wide beside it, lined up across; and far off, two
+        // small pieces of a pictorial, 11 wide, one above the other, lined up down the sheet.
+        let mut es = rect(0.0, 0.0, 73.0, 134.0);
+        es.extend(rect(150.0, 0.0, 156.0, 134.0));
+        es.extend(rect(300.0, 200.0, 311.0, 208.0));
+        es.extend(rect(300.0, 220.0, 311.0, 230.0));
+        let mut layers = HashMap::default();
+        layers.insert("0".to_string(), Layer { linetype: "CONTINUOUS".into(), shown: true });
+        let d = Drawing { units: Units::Millimetres, precision: 0.0, layers, entities: es, printed: None };
+        let l = find(&d, None);
+        let front = l.views.iter().find(|v| v.role == Role::Front).unwrap();
+        assert_eq!(front.extent, [[0.0, 0.0], [73.0, 134.0]]);
     }
 
     #[test]
