@@ -214,13 +214,22 @@ pub fn find(drawing: &Drawing, setting: Option<Projection>) -> Layout {
     // before what is inside it.
     groups.sort_by(|a, b| area(b.extent()).total_cmp(&area(a.extent())));
     let mut root: Vec<usize> = (0..groups.len()).collect();
+    // Groups inside a view's box but clear of its part (lettering on a printed sheet): no view
+    // of their own either.
+    let mut clear_of_part = vec![false; groups.len()];
     for i in 0..groups.len() {
         let inner = groups[i].extent();
-        let parent = (0..i)
-            .filter(|&j| groups[j].outline.is_some_and(|o| geom::contains(o, inner, tol)) && !outside_round(drawing, &groups[j], inner, tol))
+        let boxed: Vec<usize> = (0..i).filter(|&j| groups[j].outline.is_some_and(|o| geom::contains(o, inner, tol)) && !outside_round(drawing, &groups[j], inner, tol)).collect();
+        let parent = boxed
+            .iter()
+            .copied()
+            .filter(|&j| !(drawing.printed.is_some() && outside_material(drawing, &groups[j], inner)))
             .min_by(|&a, &b| area(groups[a].extent()).total_cmp(&area(groups[b].extent())));
-        if let Some(j) = parent {
-            root[i] = root[j];
+        match parent {
+            Some(j) => root[i] = root[j],
+            // (Only what is small beside the view, as lettering is: a view inside a larger
+            // view's box, clear of it, is a view.)
+            None => clear_of_part[i] = boxed.iter().any(|&j| geom::width(inner).max(geom::height(inner)) * 10.0 < geom::width(groups[j].extent()).max(geom::height(groups[j].extent()))),
         }
     }
     let mut views: Vec<View> = Vec::new();
@@ -231,6 +240,10 @@ pub fn find(drawing: &Drawing, setting: Option<Projection>) -> Layout {
         if r == i {
             if groups[i].outline.is_none() {
                 loose += 1;
+                continue;
+            }
+            if clear_of_part[i] {
+                annotation += groups[i].entities.len();
                 continue;
             }
             index_of_root.insert(i, views.len());
@@ -257,6 +270,8 @@ pub fn find(drawing: &Drawing, setting: Option<Projection>) -> Layout {
             view.entities.retain(|i| decoration.binary_search(i).is_err());
         }
     }
+    // (The largest group, closed or not: what lettering is small beside.)
+    let biggest_any = views.iter().map(|v| geom::width(v.extent).max(geom::height(v.extent))).fold(0.0, f64::max);
     // A view has a closed outline; a group without one is annotation drawn as plain lines.
     views.retain(|v| {
         let closed = has_loop(drawing, &v.entities, tol);
@@ -267,7 +282,7 @@ pub fn find(drawing: &Drawing, setting: Option<Projection>) -> Layout {
     });
     // A group far smaller than the largest view is annotation too: a letter or digit drawn as
     // lines (as CAD programs export text), a projection symbol, an arrowhead.
-    let biggest = views.iter().map(|v| geom::width(v.extent).max(geom::height(v.extent))).fold(0.0, f64::max);
+    let biggest = views.iter().map(|v| geom::width(v.extent).max(geom::height(v.extent))).fold(0.0, f64::max).max(if drawing.printed.is_some() { biggest_any } else { 0.0 });
     views.retain(|v| {
         // (And a target or registration mark, a circle with lines crossing at its centre, as a
         // drilling template or a sheet's corners have, is no view, however it lines up.)
@@ -476,6 +491,38 @@ fn outside_round(drawing: &Drawing, g: &Group, inner: Extent, tol: f64) -> bool 
     }
     let near = [c[0].clamp(inner[0][0], inner[1][0]), c[1].clamp(inner[0][1], inner[1][1])];
     dist(near, c) > r + tol
+}
+
+/// Whether `inner` lies clear of the part in `g`'s view, though inside the box around it: from
+/// its corners and centre, each, a straight ray up, down, left or right meets nothing of the
+/// view. Lettering over the narrow middle of an arm, on a printed sheet, is not of the arm;
+/// anything inside a ring or a bore, the view all round it, still is.
+fn outside_material(drawing: &Drawing, g: &Group, inner: Extent) -> bool {
+    let segs: Vec<Segment> = g.entities.iter().filter(|&&i| drawing.entities[i].style == Style::Solid).flat_map(|&i| geom::segments(&drawing.entities[i].shape)).collect();
+    if segs.is_empty() {
+        return false;
+    }
+    // Whether a ray from p along axis k (0: x, 1: y), up (+) or down (-), meets a segment.
+    let meets = |p: Point, k: usize, up: bool| {
+        let o = 1 - k;
+        segs.iter().any(|s| {
+            let (a, b) = (s[0], s[1]);
+            if (a[o] - p[o]) * (b[o] - p[o]) > 0.0 {
+                return false;
+            }
+            let t = if (b[o] - a[o]).abs() < 1e-12 { 0.0 } else { (p[o] - a[o]) / (b[o] - a[o]) };
+            let at = a[k] + (b[k] - a[k]) * t;
+            if up { at >= p[k] } else { at <= p[k] }
+        })
+    };
+    let clear = |p: Point| [(0, true), (0, false), (1, true), (1, false)].into_iter().any(|(k, up)| !meets(p, k, up));
+    let (w, h) = (geom::width(inner), geom::height(inner));
+    // (A line, or a thing hardly wider than one, is of the part's edges: lettering has area.)
+    if w.min(h) < 0.1 * w.max(h) {
+        return false;
+    }
+    let at = |fx: f64, fy: f64| [inner[0][0] + w * fx, inner[0][1] + h * fy];
+    [at(0.5, 0.5), at(0.02, 0.02), at(0.98, 0.02), at(0.02, 0.98), at(0.98, 0.98)].into_iter().all(clear)
 }
 
 /// Whether the visible edges among `entities` close up somewhere: some run of them makes a loop.
@@ -742,9 +789,9 @@ fn without_dangling(drawing: &Drawing, entities: &[usize], tol: f64) -> Vec<usiz
 
 /// A target mark: circles about one centre and straight lines through that centre reaching
 /// past the largest of them (at least two, not all parallel), and nothing else drawn solid.
-/// Circles the part's edges run straight through, two or more lines each passing in one side and
-/// out the other: a detail's circle drawn over a view ("SEE DETAIL A"), never a hole or a boss,
-/// which are drawn whole with nothing across them but centre lines.
+/// Circles the part's edges run across, two or more lines each passing in one side and out the
+/// other, or crossing into it from outside: a detail's circle drawn over a view ("SEE DETAIL A"),
+/// never a hole or a boss, which are drawn whole with nothing across them but centre lines.
 fn detail_circles(drawing: &Drawing) -> Vec<usize> {
     let lines: Vec<(Point, Point)> = drawing
         .entities
@@ -769,6 +816,16 @@ fn detail_circles(drawing: &Drawing) -> Vec<usize> {
                 .iter()
                 .filter(|(a, b)| {
                     let (da, db) = (dist(*a, c), dist(*b, c));
+                    // (Not a centre mark's arm, or a line through the centre: aimed at it.)
+                    let len = dist(*a, *b);
+                    if len <= 0.0 || ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])).abs() / len < 0.2 * r {
+                        return false;
+                    }
+                    // One end well inside and the other well outside: across its edge (an edge,
+                    // at least as long as the radius, not a stroke of something drawn inside).
+                    if len >= r && ((da < r - tol && db > r + tol) || (db < r - tol && da > r + tol)) {
+                        return true;
+                    }
                     // Both ends well outside, the line's nearest point well inside.
                     if da < r + tol || db < r + tol {
                         return false;
@@ -1544,6 +1601,33 @@ mod tests {
         assert_eq!(l.views[0].extent, [[0.0, 0.0], [200.0, 12.0]]);
         assert!(!l.views[0].entities.contains(&5));
         assert!(l.views[0].entities.contains(&4));
+        // Round its right end (an arc inside the circle the edges cross into), the circle over it.
+        let es = vec![line([0.0, 0.0], [200.0, 0.0]), Entity { shape: Shape::Arc { centre: [200.0, 6.0], radius: 6.0, start: 270.0, end: 90.0 }, layer: "0".into(), style: Style::Solid }, line([200.0, 12.0], [0.0, 12.0]), line([0.0, 12.0], [0.0, 0.0]), circle([40.0, 6.0], 3.0), circle([200.0, 6.0], 15.0)];
+        let d = Drawing { entities: es, ..d };
+        let l = find(&d, None);
+        assert_eq!(l.views.len(), 1);
+        assert_eq!(l.views[0].extent, [[0.0, 0.0], [206.0, 12.0]]);
+    }
+
+    #[test]
+    fn lettering_by_a_narrow_arm_is_not_of_it() {
+        use crate::dxf::{Entity, Layer, Units};
+        let line = |a: Point, b: Point| Entity { shape: Shape::Line { a, b }, layer: "0".into(), style: Style::Solid };
+        // An arm 200 long, 60 tall at its ends and 20 in the middle (a printed sheet), a hole in
+        // one end, and an "O" lettered as a closed square above the narrow middle, inside the
+        // arm's box but not on the arm.
+        let pts = [[0.0, 0.0], [200.0, 0.0], [200.0, 60.0], [160.0, 60.0], [160.0, 20.0], [40.0, 20.0], [40.0, 60.0], [0.0, 60.0]];
+        let mut es: Vec<Entity> = (0..8).map(|k| line(pts[k], pts[(k + 1) % 8])).collect();
+        es.push(Entity { shape: Shape::Circle { centre: [20.0, 40.0], radius: 5.0 }, layer: "0".into(), style: Style::Solid });
+        let square = |x: f64, y: f64, a: f64| vec![line([x, y], [x + a, y]), line([x + a, y], [x + a, y + a]), line([x + a, y + a], [x, y + a]), line([x, y + a], [x, y])];
+        es.extend(square(100.0, 40.0, 4.0));
+        let mut layers = HashMap::default();
+        layers.insert("0".to_string(), Layer { linetype: "CONTINUOUS".into(), shown: true });
+        let d = Drawing { units: Units::Millimetres, precision: 0.0, layers, entities: es, printed: Some(1.0) };
+        let l = find(&d, None);
+        let arm = l.views.iter().find(|v| v.entities.contains(&0)).unwrap();
+        assert!(arm.entities.contains(&8));
+        assert!(!arm.entities.contains(&9));
     }
 
     #[test]

@@ -182,6 +182,8 @@ impl Report {
             format!("Only the {} view could be used, so it is in the design as a sketch.", list(&names))
         } else if !layout.views.is_empty() {
             format!("Found {} but could not tell which is which. Name them in Views when you open the drawing, by the numbers below.", plural(layout.views.len(), "view"))
+        } else if layout.annotation > 0 || !layout.border.is_empty() {
+            "No views found: no lines close up into an outline (besides the border, dimensions and lettering).".to_string()
         } else {
             "No views found: the drawing has no lines, circles, arcs or polylines.".to_string()
         };
