@@ -100,12 +100,7 @@ fn parts(upper: &str) -> (Option<usize>, Option<usize>) {
 
 /// The number at the start of `s` (after spaces), and how many bytes it took.
 fn number_at(s: &str) -> Option<(f64, usize)> {
-    let t = s.trim_start();
-    let skip = s.len() - t.len();
-    let n: String = t.chars().take_while(|c| c.is_ascii_digit() || *c == '.' || *c == ',').collect();
-    let len = n.len();
-    let v: f64 = n.trim_end_matches(['.', ',']).replace(',', ".").parse().ok()?;
-    Some((v, skip + len))
+    crate::geom::number_at(s)
 }
 
 /// What a note says about a hole, if it is a hole's note: a diameter or a thread, and with it a

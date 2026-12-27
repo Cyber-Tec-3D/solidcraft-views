@@ -684,14 +684,10 @@ pub fn dimension_value(measured: Option<f64>, text: Option<&str>) -> Option<f64>
             t = t[skip..].trim_start().to_string();
         }
     }
-    let number: String = t
-        .chars()
-        .skip_while(|c| !c.is_ascii_digit() && *c != '.')
-        .take_while(|c| c.is_ascii_digit() || *c == '.' || *c == ',')
-        .map(|c| if c == ',' { '.' } else { c })
-        .collect();
-    match number.parse::<f64>() {
-        Ok(v) if v > 0.0 => Some(v),
+    // (A fraction, "3/8", or limits, "25.1/24.9", are read whole.)
+    let start = t.find(|c: char| c.is_ascii_digit() || c == '.');
+    match start.and_then(|i| crate::geom::number_at(&t[i..])) {
+        Some((v, _)) if v > 0.0 => Some(v),
         _ => measured.filter(|v| *v > 0.0),
     }
 }

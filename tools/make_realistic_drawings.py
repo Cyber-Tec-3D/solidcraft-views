@@ -1221,6 +1221,23 @@ def note_rows_block():
     dim(msp, (-8, 0), (0, 0), (0, 20), angle=90, layer="0")
     dim(msp, (-8, 40), (0, 40), (0, 80), angle=90, layer="0")
     msp.add_text("THIRD ANGLE PROJECTION", height=2.5).set_placement((0, -20))
+
+
+def fraction_block():
+    """A block in inches dimensioned in fractions, as many American shop drawings are: 2 x 1-1/2
+    x 3/4, third-angle, front and top views, the dimensions' texts typed "2", "1-1/2" and "3/4".
+    One 3/8 hole, drawn as a circle in the top view and nowhere else, its note on a leader
+    "Ø3/8 ↧1/2": half an inch deep. Volume: the block less the hole, in cubic inches."""
+    doc, msp = setup(units=1, metric=0)
+    box_lines(msp, 0, 0, 2, 0.75)                     # front
+    box_lines(msp, 0, 1.5, 2, 3.0)                    # top, above it
+    msp.add_circle((1, 2.25), 0.1875)
+    msp.add_mtext("%%c3/8 \\U+21A71/2", dxfattribs={"char_height": 0.12, "insert": (2.3, 3.4)})
+    msp.add_leader([(1.1, 2.35), (2.2, 3.3), (2.3, 3.3)])
+    dim(msp, (0, -0.4), (0, 0), (2, 0), text="2", layer="0")
+    dim(msp, (-0.4, 1.5), (0, 1.5), (0, 3.0), angle=90, text="1-1/2", layer="0")
+    dim(msp, (-0.4, 0), (0, 0), (0, 0.75), angle=90, text="3/4", layer="0")
+    msp.add_text("THIRD ANGLE PROJECTION", height=0.12).set_placement((0, -0.8))
     return doc
 
 
@@ -1248,6 +1265,7 @@ def bushed_block():
 
 DRAWINGS = {
     "counterbored-block": counterbored_block,
+    "fraction-block": fraction_block,
     "note-only-block": note_only_block,
     "note-rows-block": note_rows_block,
     "multileader-block": multileader_block,
