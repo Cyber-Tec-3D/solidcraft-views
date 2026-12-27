@@ -526,6 +526,11 @@ fn scale_notes(entities: &[Entity]) -> Vec<f64> {
         .filter_map(|&(p, text)| {
             let t = text.to_ascii_uppercase();
             let at = t.find("SCALE")?;
+            // A detail's own scale ("DETAIL A" with "SCALE 1.500" under it) is not the views'.
+            let detail = |w: &str| w.to_ascii_uppercase().contains("DETAIL");
+            if detail(&t[..at]) || texts.iter().any(|(q, w)| detail(w) && q[1] > p[1] && q[1] - p[1] < 20.0 && (q[0] - p[0]).abs() < 60.0) {
+                return None;
+            }
             let mut rest = t[at + 5..].to_string();
             // Lettering read word by word: "SCALE", then its number just after it on the line
             // (or a title block's cell: its value beside its small label, a little lower).
@@ -2141,6 +2146,9 @@ mod tests {
         let dim = Entity { shape: Shape::Dimension { kind: crate::dxf::DimensionKind::Linear, value: None, text: Some("14.22".into()), at: Some([150.0, 120.0]), from: Some([0.0, 100.0]), to: Some([mm, 100.0]), angle: 0.0, lines: None }, layer: "0".into(), style: Style::Solid };
         assert_eq!(scale_note(&notes, &[dim]), Some(1.0 / 0.7));
         assert_eq!(scale_note(&notes, &[]), None);
+        // A detail's scale, under its label (or in it), is not the views'.
+        assert_eq!(scale_note(&[w("DETAIL A", 100.0, 61.0), w("SCALE 1.500", 90.0, 50.0), w("SCALE 0.500", 300.0, 200.0)], &[]), Some(2.0));
+        assert_eq!(scale_note(&[w("DETAIL B SCALE 2:1", 100.0, 50.0)], &[]), None);
     }
 
     fn linear(text: &str, paper_mm: f64) -> Entity {
