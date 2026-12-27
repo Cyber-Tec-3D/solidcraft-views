@@ -1827,6 +1827,31 @@ fn join_dashes(entities: Vec<Entity>, fuzz: f64, only: Option<&str>) -> (Vec<Ent
         .filter(|(_, e)| !matches!(e.shape, Shape::Line { a, b } if dist(a, b) <= short))
         .flat_map(|(i, e)| crate::geom::segments(&e.shape).into_iter().map(move |s| (i, s)))
         .collect();
+    // Short solid lines too, but only where one meets a dash's end end to end at a slant, at a
+    // chamfered corner (a channel's small lip chamfer at the end of its edge): dashes never meet so.
+    let corners: Vec<[Point; 2]> = entities
+        .iter()
+        .filter(|e| e.style == Style::Solid && e.layer != DIMENSION_LAYER)
+        .filter_map(|e| match e.shape {
+            Shape::Line { a, b } if dist(a, b) <= short && dist(a, b) > 1e-9 => Some([a, b]),
+            _ => None,
+        })
+        .collect();
+    let cornered = |a: Point, b: Point, end: Point| {
+        let tol = 0.01f64.max(fuzz);
+        let d = [b[0] - a[0], b[1] - a[1]];
+        let len = dist(a, b).max(1e-12);
+        corners.iter().any(|s| {
+            let (p, q) = if dist(s[0], end) < tol { (s[0], s[1]) } else if dist(s[1], end) < tol { (s[1], s[0]) } else { return false };
+            if dist(p, q) < 1e-9 || (dist(s[0], a) < tol && dist(s[1], b) < tol) || (dist(s[0], b) < tol && dist(s[1], a) < tol) {
+                return false;
+            }
+            let e = [q[0] - p[0], q[1] - p[1]];
+            let sin = (d[0] * e[1] - d[1] * e[0]).abs() / (len * dist(p, q));
+            // (Oblique, a chamfer: a hidden line's dashes turn its square corners.)
+            sin > 0.2 && sin < 0.95
+        })
+    };
     let touched = |i: usize, a: Point, b: Point| {
         let tol = 0.01f64.max(fuzz);
         let lo = [a[0].min(b[0]) - tol, a[1].min(b[1]) - tol];
@@ -1847,6 +1872,8 @@ fn join_dashes(entities: Vec<Entity>, fuzz: f64, only: Option<&str>) -> (Vec<Ent
         }
         // (Touched at both ends: an edge. Crossed in its middle: an extension line, or a long
         // dash a centre line crosses; told apart below by the dashes in line with it.)
+        let at_a = at_a || cornered(a, b, a);
+        let at_b = at_b || cornered(a, b, b);
         (at_a && at_b, middle)
     };
     let mut groups: HashMap<(i64, i64), Vec<usize>> = HashMap::default();
@@ -2196,6 +2223,25 @@ mod tests {
         // The long edges meet the arc at one end and the left edge at the other: the part's.
         assert_eq!(es[0].layer, "0");
         assert_eq!(es[1].layer, "0");
+    }
+
+    #[test]
+    fn an_edge_in_two_pieces_ending_at_chamfers_is_no_dashed_line() {
+        let line = |a: Point, b: Point| Entity { shape: Shape::Line { a, b }, layer: "0".into(), style: Style::Solid };
+        // A channel's open side: its edge in two pieces with the opening between, each ending at
+        // its lip's small chamfer, on a sheet with a long view (so the pieces are "short").
+        let es = vec![
+            line([0.0, 0.0], [800.0, 0.0]),
+            line([14.0, 5.5], [14.0, 19.0]),
+            line([14.0, 31.0], [14.0, 44.5]),
+            line([14.0, 5.5], [13.5, 5.0]),
+            line([14.0, 19.0], [13.8, 19.2]),
+            line([14.0, 31.0], [13.8, 30.8]),
+            line([14.0, 44.5], [13.5, 45.0]),
+        ];
+        let (out, _) = join_dashes(es, 0.0, None);
+        let solid = out.iter().filter(|e| e.style == Style::Solid && matches!(e.shape, Shape::Line { a, b } if (a[0] - 14.0).abs() < 1e-9 && (b[0] - 14.0).abs() < 1e-9)).count();
+        assert_eq!(solid, 2, "{out:?}");
     }
 
     #[test]
