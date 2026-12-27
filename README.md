@@ -228,7 +228,9 @@ CAD sense, so the plugin works them out:
   drawn or hidden, else its extension lines), placed as the angle between them.
 - **Scale**: each dimension's number against the length it sits by on the paper gives the scale,
   when they agree (or when at least three, two thirds of them all, agree within 1% and no
-  other group as many: a toleranced size drawn at its middle, a misread number); else a "SCALE 1:2" note; else full size, which the report flags (its dimensions more than 8% off the lengths they are drawn at are then
+  other group as many: a toleranced size drawn at its middle, a misread number); else a "SCALE 1:2" note (or "SCALE 0.700", the scale the views are drawn at, as Creo writes it; where the
+  sheet has several, the views' and a pictorial's, the one the dimensions agree with, in millimetres or
+  inches; dimensions more than 8% off it are left as text); else full size, which the report flags (its dimensions more than 8% off the lengths they are drawn at are then
   left as text, so they cannot pull the sketch out of shape). A note the
   dimensions disagree with is reported, and the dimensions are used. Dimensions that agree on a
   usual scale only as inches (4.000 over 50.8 mm of paper is 1:2 in inches) are read as inches:

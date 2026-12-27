@@ -20,6 +20,8 @@ use objects::{Dict, File, Lexer, Obj};
 
 /// Millimetres in a point.
 pub(crate) const MM_PER_PT: f64 = 25.4 / 72.0;
+/// Millimetres in an inch.
+const INCH: f64 = 25.4;
 
 /// Where the scale came from.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -389,9 +391,9 @@ pub(crate) fn assemble(mut out: Vec<Entity>, arrows: &[[Point; 2]], fills: usize
 
     // The scale: as given; else what the dimensions say (each number over the length it sits
     // by, on the paper), when they agree; else a scale note; else full size.
-    let noted = scale_note(&out);
     // (With any the reader built itself: a scan's, from its numbers.)
     let own: Vec<Entity> = out.iter().filter(|e| matches!(e.shape, Shape::Dimension { .. })).cloned().collect();
+    let noted = scale_note(&out, &[found.clone(), own.clone()].concat());
     let measured = scale_from(&[found.clone(), own].concat(), fuzz > 0.0);
     let (scale, source) = match (given, measured, noted) {
         (Some(g), _, _) => (g, ScaleSource::Given),
@@ -434,11 +436,33 @@ pub(crate) fn assemble(mut out: Vec<Entity>, arrows: &[[Point; 2]], fills: usize
     } else {
         found
     };
-    let inches = given.is_none() && measured.is_some_and(|(_, i)| i);
+    // With the scale from a note (in millimetres), the dimensions are in inches if more of
+    // them agree with it so: 14.22 drawn 252.8 mm long at "SCALE 0.700".
+    let fits = |n: f64, k: f64| found.iter().filter_map(ratio).filter(|r| (r * k / n - 1.0).abs() < 0.02).count();
+    let noted_inches = given.is_none() && source == ScaleSource::Note && fits(scale, INCH) > fits(scale, 1.0);
+    let inches = given.is_none() && (measured.is_some_and(|(_, i)| i) || noted_inches);
+    // A dimension more than 8% off the noted scale: a number paired with the wrong line, or
+    // misread, or for another view (a detail at its own scale). Left as text, it cannot pull
+    // the sketch out of shape.
+    let found: Vec<Entity> = if source == ScaleSource::Note {
+        let k = if noted_inches { INCH } else { 1.0 };
+        found
+            .into_iter()
+            .map(|e| match (ratio(&e), &e.shape) {
+                (Some(r), Shape::Dimension { text: Some(text), at: Some(at), .. }) if (r * k / scale - 1.0).abs() > 0.08 => {
+                    let span = text.chars().count() as f64 * 6.0;
+                    Entity { shape: Shape::Text { at: [at[0] - span / 2.0, at[1]], text: text.clone() }, layer: e.layer.clone(), style: e.style }
+                }
+                _ => e,
+            })
+            .collect()
+    } else {
+        found
+    };
     // Dimensions in inches: the drawing is read in millimetres all the same (its sheet, and the
     // sizes the views are told apart by, are in millimetres), its dimensions' numbers turned
-    // into millimetres, so the part is its true size.
-    let scale = if inches { scale * 25.4 } else { scale };
+    // into millimetres, so the part is its true size. (A note's scale is millimetres already.)
+    let scale = if inches && !noted_inches { scale * 25.4 } else { scale };
     let disagree = match (measured.map(|(m, _)| if inches { m * 25.4 } else { m }), noted) {
         (Some(m), Some(n)) if given.is_none() && (m / n - 1.0).abs() > 0.02 => Some(n),
         _ => None,
@@ -487,21 +511,57 @@ fn contents(file: &File, page: &Dict) -> Vec<u8> {
     out
 }
 
-/// "SCALE 1:2", "Scale: 1/2", "SCALE 2:1" in the drawing's text: how many times larger the part is
-/// than drawn.
-fn scale_note(entities: &[Entity]) -> Option<f64> {
-    entities.iter().find_map(|e| {
-        let Shape::Text { text, .. } = &e.shape else { return None };
-        let t = text.to_ascii_uppercase();
-        let at = t.find("SCALE")?;
-        let rest = &t[at + 5..];
-        let digits: String = rest.chars().skip_while(|c| !c.is_ascii_digit()).take_while(|c| c.is_ascii_digit() || matches!(c, '.' | ':' | '/' | ' ')).collect();
-        let mut parts = digits.split([':', '/']).map(|p| p.trim().parse::<f64>().ok());
-        match (parts.next().flatten(), parts.next().flatten()) {
-            (Some(a), Some(b)) if a > 0.0 && b > 0.0 => Some(b / a),
+/// "SCALE 1:2", "Scale: 1/2", "SCALE 2:1", "SCALE 0.700" (drawn at 0.7) in the drawing's text:
+/// how many times larger the part is than drawn, each note's.
+fn scale_notes(entities: &[Entity]) -> Vec<f64> {
+    let texts: Vec<(Point, &str)> = entities
+        .iter()
+        .filter_map(|e| match &e.shape {
+            Shape::Text { at, text } => Some((*at, text.as_str())),
             _ => None,
-        }
-    })
+        })
+        .collect();
+    texts
+        .iter()
+        .filter_map(|&(p, text)| {
+            let t = text.to_ascii_uppercase();
+            let at = t.find("SCALE")?;
+            let mut rest = t[at + 5..].to_string();
+            // Lettering read word by word: "SCALE", then its number just after it on the line
+            // (or a title block's cell: its value beside its small label, a little lower).
+            if !rest.chars().any(|c| c.is_ascii_digit()) {
+                let next = texts
+                    .iter()
+                    .filter(|(q, w)| (q[1] - p[1]).abs() < 8.0 && q[0] > p[0] && q[0] - p[0] < 80.0 && w.starts_with(|c: char| c.is_ascii_digit()))
+                    .min_by(|a, b| ((a.0[1] - p[1]).abs() * 10.0 + a.0[0] - p[0]).total_cmp(&((b.0[1] - p[1]).abs() * 10.0 + b.0[0] - p[0])))?;
+                rest = format!(" {}", next.1);
+            }
+            let rest = rest.as_str();
+            let digits: String = rest.chars().skip_while(|c| !c.is_ascii_digit()).take_while(|c| c.is_ascii_digit() || matches!(c, '.' | ':' | '/' | ' ')).collect();
+            let mut parts = digits.split([':', '/']).map(|p| p.trim().parse::<f64>().ok());
+            match (parts.next().flatten(), parts.next()) {
+                (Some(a), Some(Some(b))) if a > 0.0 && b > 0.0 => Some(b / a),
+                // One number, a decimal: the scale the views are drawn at.
+                (Some(a), None) if a > 0.0 && digits.trim().contains('.') => Some(1.0 / a),
+                _ => None,
+            }
+        })
+        .collect()
+}
+
+/// The scale the notes give: the one note's, or the one all agree on; where they disagree (the
+/// views' "SCALE 0.700" and a pictorial's "SCALE 0.600"), the one most dimensions agree with,
+/// in millimetres or inches; none if no dimension tells them apart.
+fn scale_note(entities: &[Entity], dims: &[Entity]) -> Option<f64> {
+    let notes = scale_notes(entities);
+    let first = *notes.first()?;
+    if notes.iter().all(|n| (n / first - 1.0).abs() < 0.01) {
+        return Some(first);
+    }
+    let agree = |n: f64| dims.iter().filter_map(ratio).filter(|r| (r / n - 1.0).abs() < 0.02 || (r * INCH / n - 1.0).abs() < 0.02).count();
+    let best = notes.iter().copied().max_by_key(|&n| agree(n))?;
+    let rival = notes.iter().copied().filter(|n| (n / best - 1.0).abs() >= 0.01).map(agree).max().unwrap_or(0);
+    (agree(best) > rival).then_some(best)
 }
 
 /// Whether a text reads as a dimension's: its number first, after any count ("2X") and symbol
@@ -2061,10 +2121,26 @@ mod tests {
     #[test]
     fn the_scale_note() {
         let t = |s: &str| vec![Entity { shape: Shape::Text { at: [0.0, 0.0], text: s.into() }, layer: "0".into(), style: Style::Solid }];
-        assert_eq!(scale_note(&t("SCALE 1:2")), Some(2.0));
-        assert_eq!(scale_note(&t("Scale: 2 : 1")), Some(0.5));
-        assert_eq!(scale_note(&t("SCALE 1/5  SHEET 1 OF 1")), Some(5.0));
-        assert_eq!(scale_note(&t("THIRD ANGLE PROJECTION")), None);
+        assert_eq!(scale_note(&t("SCALE 1:2"), &[]), Some(2.0));
+        assert_eq!(scale_note(&t("Scale: 2 : 1"), &[]), Some(0.5));
+        assert_eq!(scale_note(&t("SCALE 1/5  SHEET 1 OF 1"), &[]), Some(5.0));
+        assert_eq!(scale_note(&t("THIRD ANGLE PROJECTION"), &[]), None);
+        // Creo's: the scale the views are drawn at, as a decimal.
+        assert_eq!(scale_note(&t("SCALE 0.500"), &[]), Some(2.0));
+        assert_eq!(scale_note(&t("SCALE 2.000"), &[]), Some(0.5));
+        assert_eq!(scale_note(&t("SCALE 1"), &[]), None);
+        // Read word by word: "SCALE" and its number after it; a title block's value a little
+        // lower than its label.
+        let w = |s: &str, x: f64, y: f64| Entity { shape: Shape::Text { at: [x, y], text: s.into() }, layer: "0".into(), style: Style::Solid };
+        assert_eq!(scale_note(&[w("SCALE", 100.0, 50.0), w("0.700", 154.0, 50.0)], &[]), Some(1.0 / 0.7));
+        assert_eq!(scale_note(&[w("SCALE", 100.0, 50.0), w("1.500", 132.0, 43.5)], &[]), Some(1.0 / 1.5));
+        // Two notes, the views' and a pictorial's: the one the dimensions (in inches) agree with.
+        // 14.22 in drawn 252.8 mm long is at 0.7.
+        let notes = [w("SCALE 0.600", 400.0, 300.0), w("SCALE 0.700", 100.0, 50.0)];
+        let mm = 14.22 * 25.4 * 0.7 / MM_PER_PT;
+        let dim = Entity { shape: Shape::Dimension { kind: crate::dxf::DimensionKind::Linear, value: None, text: Some("14.22".into()), at: Some([150.0, 120.0]), from: Some([0.0, 100.0]), to: Some([mm, 100.0]), angle: 0.0, lines: None }, layer: "0".into(), style: Style::Solid };
+        assert_eq!(scale_note(&notes, &[dim]), Some(1.0 / 0.7));
+        assert_eq!(scale_note(&notes, &[]), None);
     }
 
     fn linear(text: &str, paper_mm: f64) -> Entity {
