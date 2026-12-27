@@ -216,7 +216,7 @@ pub fn find(drawing: &Drawing, setting: Option<Projection>) -> Layout {
     for i in 0..groups.len() {
         let inner = groups[i].extent();
         let parent = (0..i)
-            .filter(|&j| groups[j].outline.is_some_and(|o| geom::contains(o, inner, tol)))
+            .filter(|&j| groups[j].outline.is_some_and(|o| geom::contains(o, inner, tol)) && !outside_round(drawing, &groups[j], inner, tol))
             .min_by(|&a, &b| area(groups[a].extent()).total_cmp(&area(groups[b].extent())));
         if let Some(j) = parent {
             root[i] = root[j];
@@ -461,6 +461,23 @@ fn annotation_layer(name: &str) -> bool {
 }
 
 /// Whether the visible edges among `entities` close up somewhere: some run of them makes a loop.
+/// Whether `inner` lies wholly outside a round outline, though inside the box around it: the
+/// corners of a disc's box are not the disc, and a title lettered there (as a sheet drawn on the
+/// part's own page has) is not of the part.
+fn outside_round(drawing: &Drawing, g: &Group, inner: Extent, tol: f64) -> bool {
+    let Some(o) = g.outline else { return false };
+    let round = g.entities.iter().filter_map(|&i| match (&drawing.entities[i].style, &drawing.entities[i].shape) {
+        (Style::Solid, Shape::Circle { centre, radius }) => Some((*centre, *radius)),
+        _ => None,
+    });
+    let Some((c, r)) = round.max_by(|a, b| a.1.total_cmp(&b.1)) else { return false };
+    if (2.0 * r - geom::width(o)).abs() > 2.0 * tol || (2.0 * r - geom::height(o)).abs() > 2.0 * tol {
+        return false;
+    }
+    let near = [c[0].clamp(inner[0][0], inner[1][0]), c[1].clamp(inner[0][1], inner[1][1])];
+    dist(near, c) > r + tol
+}
+
 fn has_loop(drawing: &Drawing, entities: &[usize], tol: f64) -> bool {
     let key = |p: [f64; 2]| ((p[0] / tol).round() as i64, (p[1] / tol).round() as i64);
     let mut ends: HashMap<(i64, i64), usize> = HashMap::default();
@@ -1384,6 +1401,26 @@ mod tests {
         assert_eq!(t("FINISH ZINC PLATE"), None);
         assert_eq!(t("T 6"), None);
         assert_eq!(t("4 HOLES DIA 8"), None);
+    }
+
+    #[test]
+    fn lettering_in_the_corner_of_a_discs_box_is_not_of_the_disc() {
+        use crate::dxf::{Entity, Layer, Units};
+        let line = |a: Point, b: Point| Entity { shape: Shape::Line { a, b }, layer: "0".into(), style: Style::Solid };
+        let circle = |c: Point, r: f64| Entity { shape: Shape::Circle { centre: c, radius: r }, layer: "0".into(), style: Style::Solid };
+        // A disc 180 across with a hole, and an "O" lettered as a closed square in the corner of
+        // its box, outside the disc (as a sheet's title over a round part is); and a square inside
+        // the disc, which is the part's.
+        let square = |x: f64, y: f64, a: f64| vec![line([x, y], [x + a, y]), line([x + a, y], [x + a, y + a]), line([x + a, y + a], [x, y + a]), line([x, y + a], [x, y])];
+        let mut es = vec![circle([90.0, 90.0], 90.0), circle([90.0, 130.0], 10.0)];
+        es.extend(square(5.0, 170.0, 4.0));
+        es.extend(square(80.0, 40.0, 20.0));
+        let mut layers = HashMap::default();
+        layers.insert("0".to_string(), Layer { linetype: "CONTINUOUS".into(), shown: true });
+        let d = Drawing { units: Units::Millimetres, precision: 0.0, layers, entities: es, printed: None };
+        let l = find(&d, None);
+        assert_eq!(l.views.len(), 1);
+        assert_eq!(l.views[0].entities, vec![0, 1, 6, 7, 8, 9]);
     }
 
     #[test]
