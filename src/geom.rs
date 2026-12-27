@@ -162,8 +162,80 @@ fn crosses(s: Segment, t: Segment) -> bool {
     ((d1 > 0.0 && d2 < 0.0) || (d1 < 0.0 && d2 > 0.0)) && ((d3 > 0.0 && d4 < 0.0) || (d3 < 0.0 && d4 > 0.0))
 }
 
+
+/// The number a drawing writes at the start of `s` (after spaces), and how many bytes it takes:
+/// a decimal ("12.5", "12,5", ".375"), an inch fraction ("3/8", and with whole inches, "1-1/2"
+/// or "1 1/2"), or limits ("25.1/24.9", two decimals a slash apart and within a tenth of each
+/// other, whose middle is the size meant).
+pub fn number_at(s: &str) -> Option<(f64, usize)> {
+    let t = s.trim_start();
+    let skip = s.len() - t.len();
+    let run = |u: &str| -> usize { u.char_indices().take_while(|(_, c)| c.is_ascii_digit() || *c == '.' || *c == ',').last().map_or(0, |(i, c)| i + c.len_utf8()) };
+    let value = |u: &str| -> Option<f64> { u.trim_end_matches(['.', ',']).replace(',', ".").parse().ok() };
+    let whole = |u: &str| !u.is_empty() && u.bytes().all(|b| b.is_ascii_digit());
+    let first_len = run(t);
+    if first_len == 0 {
+        return None;
+    }
+    let first = &t[..first_len];
+    let v = value(first)?;
+    let rest = &t[first_len..];
+    // A fraction right after: "3/8", or limits "25.1/24.9".
+    if let Some(after) = rest.strip_prefix('/') {
+        let n = run(after);
+        if n > 0 {
+            let second = &after[..n];
+            if whole(first) && whole(second) {
+                let d: f64 = second.parse().ok()?;
+                if d >= 2.0 && d <= 128.0 && v < d {
+                    return Some((v / d, skip + first_len + 1 + n));
+                }
+            } else if let Some(w) = value(second) {
+                if w > 0.0 && (v - w).abs() <= 0.1 * v.max(w) {
+                    return Some(((v + w) / 2.0, skip + first_len + 1 + n));
+                }
+            }
+        }
+    }
+    // Whole inches and a fraction: "1-1/2", "1 1/2".
+    if whole(first) {
+        for sep in ['-', ' '] {
+            if let Some(after) = rest.strip_prefix(sep) {
+                let n = run(after);
+                if n > 0 && after[n..].starts_with('/') {
+                    let (num, den_part) = (&after[..n], &after[n + 1..]);
+                    let m = run(den_part);
+                    if whole(num) && m > 0 && whole(&den_part[..m]) {
+                        let (a, d): (f64, f64) = (num.parse().ok()?, den_part[..m].parse().ok()?);
+                        if d >= 2.0 && d <= 128.0 && a < d {
+                            return Some((v + a / d, skip + first_len + 1 + n + 1 + m));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Some((v, skip + first_len))
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn numbers_as_drawings_write_them() {
+        let n = |s: &str| number_at(s).map(|(v, len)| (v, len));
+        assert_eq!(n("12.5 THRU"), Some((12.5, 4)));
+        assert_eq!(n(" .375"), Some((0.375, 5)));
+        assert_eq!(n("3/8 THRU"), Some((0.375, 3)));
+        assert_eq!(n("1-1/2"), Some((1.5, 5)));
+        assert_eq!(n("1 1/2 DEEP"), Some((1.5, 5)));
+        assert_eq!(n("25.1/24.9"), Some((25.0, 9)));
+        // A thread's size and pitch, a count, a date: not fractions or limits.
+        assert_eq!(n("10-24 UNC"), Some((10.0, 2)));
+        assert_eq!(n("1/4-20 UNC").map(|p| p.0), Some(0.25));
+        assert_eq!(n("12/3"), Some((12.0, 2)));
+        assert_eq!(n("25.0/12.0"), Some((25.0, 4)));
+    }
+
     use super::*;
 
     #[test]
