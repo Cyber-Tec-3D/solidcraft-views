@@ -1,0 +1,19 @@
+{
+  "entry": "drawing",
+  "description": "Four 6.6 mm holes in two rows, two notes of that size saying different things (a counterbore, a countersink), each on a leader to one hole of its row: the other hole of each row is its note's, by the row (before, which note it was could not be told, and it was cut plain).",
+  "file": "drawings/real/note-rows-block.dxf",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 44243.49713313799
+      }
+    },
+    "reply": {
+      "loss_report": {
+        "summary": "Made the part from its front and top views, cut 6 holes and 2 countersinks and placed 3 dimensions (third-angle, as the drawing says)."
+      }
+    },
+    "tolerance": 1e-06
+  }
+}
