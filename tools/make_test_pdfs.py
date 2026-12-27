@@ -24,6 +24,8 @@ the lines, filled arrowheads and text they are drawn with, and text as text. Var
   staircase-plate.pdf       the plate, its circles printed as short lines on a 0.06 pt grid
                             (a staircase, as LibreCAD prints curves)
   staircase-bracket.pdf     the mounting bracket so, its R3 corner a staircase arc
+  outlined-arrows-block.pdf the countersunk block printed at 2.5:1, no scale note, its
+                            arrowheads filled and outlined ("B"), over 6 mm long
   sectioned-block.pdf       the sectioned block (a full section with its hatching as lines),
                             printed for the scan of it on a busy sheet (make_test_scans.py)
 
@@ -104,8 +106,9 @@ STROKE_FONT = {
 
 
 class Printer:
-    def __init__(self, c, scale, origin, broken_dashes=False, one_weight=None, weights=(0.5, 0.25), dash=1.0, hidden=None, stroke_font=False, staircase=0.0):
+    def __init__(self, c, scale, origin, broken_dashes=False, one_weight=None, weights=(0.5, 0.25), dash=1.0, hidden=None, stroke_font=False, staircase=0.0, outlined_fills=False):
         self.c, self.k, self.origin, self.broken = c, PT / scale, origin, broken_dashes
+        self.outlined_fills = outlined_fills
         self.stroke_font = stroke_font
         self.staircase = staircase
         self.one_weight = one_weight
@@ -186,7 +189,8 @@ class Printer:
         for q in points[1:]:
             path.lineTo(*self.p(*q))
         path.close()
-        self.c.drawPath(path, stroke=0, fill=1)
+        # (LibreCAD fills and outlines its arrowheads: the PDF's "B".)
+        self.c.drawPath(path, stroke=1 if self.outlined_fills else 0, fill=1)
 
     def text(self, at, s, height, rotation=0.0, attach=7):
         """`attach`: where `at` is on the text, as MTEXT's attachment point says (1 top left, 2 top
@@ -252,7 +256,7 @@ class Printer:
                 self.entity(doc, v, None if t == "INSERT" else "THIN")
 
 
-def print_pdf(dxf, pdf, scale=1.0, notes=(), broken_dashes=False, rotate=False, one_weight=None, weights=(0.5, 0.25), dash=1.0, hidden=None, cover=False, stroked_notes=0, leaders=(), stroke_font=False, staircase=0.0):
+def print_pdf(dxf, pdf, scale=1.0, notes=(), broken_dashes=False, rotate=False, one_weight=None, weights=(0.5, 0.25), dash=1.0, hidden=None, cover=False, stroked_notes=0, leaders=(), stroke_font=False, staircase=0.0, outlined_fills=False):
     """`dash`: the dash patterns' unit, in points (1: the patterns' numbers are points; PT: they
     are millimetres, as ISO 128 dashes on a printed page are). `hidden`: the hidden lines' own
     pattern (dash, gap), in the same unit, in place of the usual. `stroked_notes`: that many
@@ -263,7 +267,7 @@ def print_pdf(dxf, pdf, scale=1.0, notes=(), broken_dashes=False, rotate=False, 
     strokes (closed letters among them: D, O, B) just past its end. `stroke_font`: all lettering
     drawn with a stroke font, as lines, with no text in the PDF. `staircase`: circles and arcs
     drawn as short lines with their points rounded to a grid that many points across, as LibreCAD
-    prints them."""
+    prints them. `outlined_fills`: arrowheads filled and outlined ("B"), as LibreCAD prints them."""
     doc = ezdxf.readfile(dxf)
     msp = doc.modelspace()
     # The drawing's lower-left corner on the paper's.
@@ -281,7 +285,7 @@ def print_pdf(dxf, pdf, scale=1.0, notes=(), broken_dashes=False, rotate=False, 
         for i, line in enumerate(["GENERAL NOTES", "1. ALL DIMENSIONS IN MM", "2. REMOVE SHARP EDGES", "3. MATERIAL: 6082-T6", "SHEET 2: VIEWS"]):
             c.drawString(30 * PT, h - (60 + 8 * i) * PT, line)
         c.showPage()
-    printer = Printer(c, scale, origin, broken_dashes, one_weight, weights, dash, hidden, stroke_font, staircase)
+    printer = Printer(c, scale, origin, broken_dashes, one_weight, weights, dash, hidden, stroke_font, staircase, outlined_fills)
     for e in msp:
         printer.entity(doc, e)
     for i, note in enumerate(notes):
@@ -366,6 +370,9 @@ def main():
     print_pdf(d / "plate-with-holes.dxf", OUT / "staircase-plate.pdf", notes=["SCALE 1:1"], staircase=0.06)
     # And the mounting bracket so: its rounded corner an arc of short lines between exact ones.
     print_pdf(d / "real" / "mounting-bracket.dxf", OUT / "staircase-bracket.pdf", staircase=0.06)
+    # The countersunk block printed at 2.5:1, no scale note, its arrowheads filled and outlined
+    # as LibreCAD prints them (over 6 mm long at that size).
+    print_pdf(d / "real" / "countersunk-block.dxf", OUT / "outlined-arrows-block.pdf", scale=0.4, outlined_fills=True)
     # The inch flange plate printed half size (an inch is 12.7 mm of paper), no scale note: its
     # dimensions say both the scale and that they are in inches.
     print_pdf(d / "real" / "flange-plate-inch.dxf", OUT / "flange-plate-inch.pdf", scale=2 / 25.4)
