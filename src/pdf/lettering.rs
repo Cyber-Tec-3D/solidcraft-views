@@ -206,7 +206,7 @@ fn bounds(shape: &Shape) -> [f64; 4] {
 }
 
 /// A shape's ends (none for a circle or a closed polyline).
-fn ends(shape: &Shape) -> Vec<Point> {
+pub(crate) fn ends(shape: &Shape) -> Vec<Point> {
     match shape {
         Shape::Line { a, b } => vec![*a, *b],
         Shape::Polyline { vertices, closed: false } if !vertices.is_empty() => vec![vertices[0].0, vertices[vertices.len() - 1].0],

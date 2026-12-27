@@ -125,12 +125,13 @@ impl Group {
 pub fn find(drawing: &Drawing, setting: Option<Projection>) -> Layout {
     let symbol = projection_symbol(drawing);
     let in_symbol = |i: usize| symbol.as_ref().is_some_and(|(_, ids)| ids.contains(&i));
-    let mut annotation = drawing.entities.iter().enumerate().filter(|&(i, e)| (annotation_layer(&e.layer) || in_symbol(i)) && !geom::segments(&e.shape).is_empty()).count();
+    let detail = detail_circles(drawing);
+    let mut annotation = drawing.entities.iter().enumerate().filter(|&(i, e)| (annotation_layer(&e.layer) || in_symbol(i) || detail.contains(&i)) && !geom::segments(&e.shape).is_empty()).count();
     let pieces: Vec<(usize, Vec<Segment>, bool)> = drawing
         .entities
         .iter()
         .enumerate()
-        .filter(|&(i, e)| !annotation_layer(&e.layer) && !in_symbol(i))
+        .filter(|&(i, e)| !annotation_layer(&e.layer) && !in_symbol(i) && !detail.contains(&i))
         .filter_map(|(i, e)| {
             let segs = geom::segments(&e.shape);
             let axis = matches!(e.style, Style::Centre | Style::Phantom);
@@ -741,6 +742,53 @@ fn without_dangling(drawing: &Drawing, entities: &[usize], tol: f64) -> Vec<usiz
 
 /// A target mark: circles about one centre and straight lines through that centre reaching
 /// past the largest of them (at least two, not all parallel), and nothing else drawn solid.
+/// Circles the part's edges run straight through, two or more lines each passing in one side and
+/// out the other: a detail's circle drawn over a view ("SEE DETAIL A"), never a hole or a boss,
+/// which are drawn whole with nothing across them but centre lines.
+fn detail_circles(drawing: &Drawing) -> Vec<usize> {
+    let lines: Vec<(Point, Point)> = drawing
+        .entities
+        .iter()
+        .filter(|e| e.style == Style::Solid && !annotation_layer(&e.layer))
+        .filter_map(|e| match e.shape {
+            Shape::Line { a, b } => Some((a, b)),
+            _ => None,
+        })
+        .collect();
+    drawing
+        .entities
+        .iter()
+        .enumerate()
+        .filter_map(|(i, e)| match (&e.style, &e.shape, annotation_layer(&e.layer)) {
+            (Style::Solid, Shape::Circle { centre, radius }, false) => Some((i, *centre, *radius)),
+            _ => None,
+        })
+        .filter(|&(_, c, r)| {
+            let tol = r * 0.02;
+            let through = lines
+                .iter()
+                .filter(|(a, b)| {
+                    let (da, db) = (dist(*a, c), dist(*b, c));
+                    // Both ends well outside, the line's nearest point well inside.
+                    if da < r + tol || db < r + tol {
+                        return false;
+                    }
+                    let d = [b[0] - a[0], b[1] - a[1]];
+                    let len2 = d[0] * d[0] + d[1] * d[1];
+                    if len2 <= 0.0 {
+                        return false;
+                    }
+                    let t = (((c[0] - a[0]) * d[0] + (c[1] - a[1]) * d[1]) / len2).clamp(0.0, 1.0);
+                    dist([a[0] + d[0] * t, a[1] + d[1] * t], c) < r - tol
+                })
+                .take(2)
+                .count();
+            through >= 2
+        })
+        .map(|(i, _, _)| i)
+        .collect()
+}
+
 fn is_mark(drawing: &Drawing, entities: &[usize]) -> bool {
     let solid: Vec<&Shape> = entities.iter().map(|&i| &drawing.entities[i]).filter(|e| e.style == Style::Solid).map(|e| &e.shape).collect();
     let circles: Vec<(Point, f64)> = solid.iter().filter_map(|s| match s {
@@ -1479,6 +1527,23 @@ mod tests {
         let l = find(&d, None);
         let front = l.views.iter().find(|v| v.role == Role::Front).unwrap();
         assert_eq!(front.extent, [[0.0, 0.0], [73.0, 134.0]]);
+    }
+
+    #[test]
+    fn a_detail_circle_over_a_view_is_not_of_it() {
+        use crate::dxf::{Entity, Layer, Units};
+        let line = |a: Point, b: Point| Entity { shape: Shape::Line { a, b }, layer: "0".into(), style: Style::Solid };
+        let circle = |c: Point, r: f64| Entity { shape: Shape::Circle { centre: c, radius: r }, layer: "0".into(), style: Style::Solid };
+        // A bar 200 x 12 with a hole, and a detail's circle (r 15) drawn over its edges.
+        let es = vec![line([0.0, 0.0], [200.0, 0.0]), line([200.0, 0.0], [200.0, 12.0]), line([200.0, 12.0], [0.0, 12.0]), line([0.0, 12.0], [0.0, 0.0]), circle([40.0, 6.0], 3.0), circle([120.0, 6.0], 15.0)];
+        let mut layers = HashMap::default();
+        layers.insert("0".to_string(), Layer { linetype: "CONTINUOUS".into(), shown: true });
+        let d = Drawing { units: Units::Millimetres, precision: 0.0, layers, entities: es, printed: None };
+        let l = find(&d, None);
+        assert_eq!(l.views.len(), 1);
+        assert_eq!(l.views[0].extent, [[0.0, 0.0], [200.0, 12.0]]);
+        assert!(!l.views[0].entities.contains(&5));
+        assert!(l.views[0].entities.contains(&4));
     }
 
     #[test]

@@ -1535,8 +1535,10 @@ fn mark_dimensions(entities: &mut [Entity], arrows: &[[Point; 2]], fuzz: f64, th
             Shape::Line { a, b } => {
                 let (ka, kb) = (key(a), key(b));
                 let (p, q) = if ka <= kb { (ka, kb) } else { (kb, ka) };
-                seen.insert([p.0, p.1, q.0, q.1], ()).is_none().then_some([a, b])
+                seen.insert([p.0, p.1, q.0, q.1], ()).is_none().then(|| vec![a, b])
             }
+            // An edge can meet a curve: an arc's ends (a rounded end of an arm) count too.
+            Shape::Arc { .. } => Some(lettering::ends(&e.shape)),
             _ => None,
         })
         .flatten()
@@ -1556,9 +1558,7 @@ fn mark_dimensions(entities: &mut [Entity], arrows: &[[Point; 2]], fuzz: f64, th
         if e.style != Style::Solid || e.layer == DIMENSION_LAYER || heavy(e) {
             continue;
         }
-        // (A datum axis, on the axes layer Creo exports, is no edge however it meets them.)
-        let axis = { let l = e.layer.to_ascii_uppercase(); l.contains("AXES") || l.contains("AXIS") };
-        if met(a) && met(b) && !axis {
+        if met(a) && met(b) {
             continue;
         }
         let d = [b[0] - a[0], b[1] - a[1]];
@@ -2168,6 +2168,26 @@ mod tests {
         // other edges at both ends, as no extension line does.
         assert_eq!(es[3].layer, "0");
         assert!(marked.extensions.is_empty());
+    }
+
+    #[test]
+    fn an_edge_meeting_a_rounded_end_is_no_extension_line() {
+        let line = |a: Point, b: Point| Entity { shape: Shape::Line { a, b }, layer: "0".into(), style: Style::Solid };
+        // An arm 100 long, 50 wide, its right end rounded (an arc), and a dimension of its width
+        // drawn across it at x = 50, its arrowheads landing on the long edges.
+        let mut es = vec![
+            line([0.0, 0.0], [100.0, 0.0]),
+            line([100.0, 50.0], [0.0, 50.0]),
+            line([0.0, 50.0], [0.0, 0.0]),
+            Entity { shape: Shape::Arc { centre: [100.0, 25.0], radius: 25.0, start: 270.0, end: 90.0 }, layer: "0".into(), style: Style::Solid },
+            line([50.0, 3.0], [50.0, 47.0]),
+        ];
+        let arrows = [[[49.0, 0.0], [51.0, 3.0]], [[49.0, 47.0], [51.0, 50.0]]];
+        let marked = mark_dimensions(&mut es, &arrows, 0.0, None);
+        assert_eq!(marked.dims.len(), 1);
+        // The long edges meet the arc at one end and the left edge at the other: the part's.
+        assert_eq!(es[0].layer, "0");
+        assert_eq!(es[1].layer, "0");
     }
 
     #[test]
