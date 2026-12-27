@@ -106,7 +106,8 @@ STROKE_FONT = {
 
 
 class Printer:
-    def __init__(self, c, scale, origin, broken_dashes=False, one_weight=None, weights=(0.5, 0.25), dash=1.0, hidden=None, stroke_font=False, staircase=0.0, outlined_fills=False):
+    def __init__(self, c, scale, origin, broken_dashes=False, one_weight=None, weights=(0.5, 0.25), dash=1.0, hidden=None, stroke_font=False, staircase=0.0, outlined_fills=False, broken_dims=False):
+        self.broken_dims = broken_dims
         self.c, self.k, self.origin, self.broken = c, PT / scale, origin, broken_dashes
         self.outlined_fills = outlined_fills
         self.stroke_font = stroke_font
@@ -251,12 +252,26 @@ class Printer:
                 if halign or valign:
                     at = xy(e.dxf.align_point)
                 self.text(at, text, e.dxf.get("height", 3), e.dxf.get("rotation", 0.0), attach)
+        elif t == "DIMENSION" and self.broken_dims:
+            # Creo prints a dimension line in two, from each arrowhead in to a gap for the
+            # number: a line with both ends at arrowheads is split around its middle.
+            parts = list(e.virtual_entities())
+            tips = [xy(p.dxf.insert) for p in parts if p.dxftype() == "INSERT"] + [xy(v) for p in parts if p.dxftype() == "SOLID" for v in p.vertices()]
+            near = lambda q: any(math.dist(q, t) < 3.0 for t in tips)
+            for v in parts:
+                if v.dxftype() == "LINE" and near(xy(v.dxf.start)) and near(xy(v.dxf.end)):
+                    a, b = xy(v.dxf.start), xy(v.dxf.end)
+                    at = lambda f: (a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f)
+                    self.line(a, at(0.35), "THIN")
+                    self.line(at(0.65), b, "THIN")
+                else:
+                    self.entity(doc, v, "THIN")
         elif t in ("DIMENSION", "INSERT"):
             for v in e.virtual_entities():
                 self.entity(doc, v, None if t == "INSERT" else "THIN")
 
 
-def print_pdf(dxf, pdf, scale=1.0, notes=(), broken_dashes=False, rotate=False, one_weight=None, weights=(0.5, 0.25), dash=1.0, hidden=None, cover=False, stroked_notes=0, leaders=(), stroke_font=False, staircase=0.0, outlined_fills=False):
+def print_pdf(dxf, pdf, scale=1.0, notes=(), broken_dashes=False, rotate=False, one_weight=None, weights=(0.5, 0.25), dash=1.0, hidden=None, cover=False, stroked_notes=0, leaders=(), stroke_font=False, staircase=0.0, outlined_fills=False, broken_dims=False):
     """`dash`: the dash patterns' unit, in points (1: the patterns' numbers are points; PT: they
     are millimetres, as ISO 128 dashes on a printed page are). `hidden`: the hidden lines' own
     pattern (dash, gap), in the same unit, in place of the usual. `stroked_notes`: that many
@@ -267,7 +282,9 @@ def print_pdf(dxf, pdf, scale=1.0, notes=(), broken_dashes=False, rotate=False, 
     strokes (closed letters among them: D, O, B) just past its end. `stroke_font`: all lettering
     drawn with a stroke font, as lines, with no text in the PDF. `staircase`: circles and arcs
     drawn as short lines with their points rounded to a grid that many points across, as LibreCAD
-    prints them. `outlined_fills`: arrowheads filled and outlined ("B"), as LibreCAD prints them."""
+    prints them. `outlined_fills`: arrowheads filled and outlined ("B"), as LibreCAD prints them.
+    `broken_dims`: dimension lines printed in two halves, a gap between them for the number, as
+    Creo prints them."""
     doc = ezdxf.readfile(dxf)
     msp = doc.modelspace()
     # The drawing's lower-left corner on the paper's.
@@ -285,7 +302,7 @@ def print_pdf(dxf, pdf, scale=1.0, notes=(), broken_dashes=False, rotate=False, 
         for i, line in enumerate(["GENERAL NOTES", "1. ALL DIMENSIONS IN MM", "2. REMOVE SHARP EDGES", "3. MATERIAL: 6082-T6", "SHEET 2: VIEWS"]):
             c.drawString(30 * PT, h - (60 + 8 * i) * PT, line)
         c.showPage()
-    printer = Printer(c, scale, origin, broken_dashes, one_weight, weights, dash, hidden, stroke_font, staircase, outlined_fills)
+    printer = Printer(c, scale, origin, broken_dashes, one_weight, weights, dash, hidden, stroke_font, staircase, outlined_fills, broken_dims)
     for e in msp:
         printer.entity(doc, e)
     for i, note in enumerate(notes):
@@ -373,6 +390,7 @@ def main():
     # The countersunk block printed at 2.5:1, no scale note, its arrowheads filled and outlined
     # as LibreCAD prints them (over 6 mm long at that size).
     print_pdf(d / "real" / "countersunk-block.dxf", OUT / "outlined-arrows-block.pdf", scale=0.4, outlined_fills=True)
+    print_pdf(d / "real" / "mounting-bracket.dxf", OUT / "broken-dims-bracket.pdf", broken_dims=True)
     # The inch flange plate printed half size (an inch is 12.7 mm of paper), no scale note: its
     # dimensions say both the scale and that they are in inches.
     print_pdf(d / "real" / "flange-plate-inch.dxf", OUT / "flange-plate-inch.pdf", scale=2 / 25.4)
