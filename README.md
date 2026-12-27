@@ -213,7 +213,8 @@ CAD sense, so the plugin works them out:
   are set aside, so the view keeps its true size and its sketch only the part's lines. Line ends
   a micrometre apart (a line meeting an arc the PDF drew as a curve) are one point. Dash patterns give
   hidden and centre lines; dashes printed as separate strokes (as AutoCAD prints linetypes) are
-  joined, and short centre lines printed as one dash are recognised by running through a
+  joined (not an edge whose ends meet other lines at corners, however short they are: a channel's
+  lip chamfers), and short centre lines printed as one dash are recognised by running through a
   circle's centre or between a hole's hidden sides. CAD layers exported as optional content are
   read as layers.
 - **Dimensions**: a line ending at arrowheads (filled, filled and outlined as LibreCAD prints them, or hollow; up to 10 mm long on a sheet drawn large) or tick marks is a dimension
