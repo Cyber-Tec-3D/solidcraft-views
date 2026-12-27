@@ -19,6 +19,8 @@ the lines, filled arrowheads and text they are drawn with, and text as text. Var
                             inches at 1:2 from its dimensions
   stroked-dims-block.pdf    the block printed half size, no scale note, its numbers drawn as
                             lines with a stroke font (no text in the file)
+  stroked-gasket-plate.pdf  the one-view gasket plate, all its lettering (its "6 MM PLATE" note
+                            among it) drawn with the stroke font
   staircase-plate.pdf       the plate, its circles printed as short lines on a 0.06 pt grid
                             (a staircase, as LibreCAD prints curves)
   staircase-bracket.pdf     the mounting bracket so, its R3 corner a staircase arc
@@ -79,6 +81,25 @@ STROKE_FONT = {
     "8": [_arc(2, 4.6, 1.7, 1.4, 0, 360, 20), _arc(2, 1.6, 2, 1.6, 0, 360, 20)],
     "9": [_arc(2, 4, 2, 2, 0, 360, 20) + _arc(2, 3, 2, 3, 0, -110, 8)],
     ".": [_arc(0.3, 0.3, 0.3, 0.3, 0, 360, 6)],
+    ":": [_arc(0.3, 0.3, 0.3, 0.3, 0, 360, 6), _arc(0.3, 3.3, 0.3, 0.3, 0, 360, 6)],
+    # Capitals, for notes.
+    "A": [[(0, 0), (2, 6), (4, 0)], [(0.7, 2), (3.3, 2)]],
+    "C": [_arc(2.2, 3, 2.2, 3, 50, 310, 16)],
+    "D": [[(0, 0), (0, 6), (1.8, 6)] + _arc(1.8, 3, 2.2, 3, 90, -90, 12) + [(0, 0)]],
+    "E": [[(4, 6), (0, 6), (0, 0), (4, 0)], [(0, 3), (3, 3)]],
+    "G": [_arc(2.2, 3, 2.2, 3, 50, 340, 16) + [(4.2, 2.5), (2.5, 2.5)]],
+    "H": [[(0, 0), (0, 6)], [(4, 0), (4, 6)], [(0, 3), (4, 3)]],
+    "I": [[(2, 0), (2, 6)]],
+    "K": [[(0, 0), (0, 6)], [(4, 6), (0, 2)], [(1.3, 3.2), (4, 0)]],
+    "L": [[(0, 6), (0, 0), (4, 0)]],
+    "M": [[(0, 0), (0, 6), (2, 2.5), (4, 6), (4, 0)]],
+    "N": [[(0, 0), (0, 6), (4, 0), (4, 6)]],
+    "O": [_arc(2, 3, 2, 3, 0, 360, 28)],
+    "P": [[(0, 0), (0, 6), (2.5, 6)] + _arc(2.5, 4.5, 1.5, 1.5, 90, -90, 8) + [(0, 3)]],
+    "R": [[(0, 0), (0, 6), (2.5, 6)] + _arc(2.5, 4.5, 1.5, 1.5, 90, -90, 8) + [(0, 3)], [(2, 3), (4, 0)]],
+    "S": [_arc(2, 4.5, 1.9, 1.5, 20, 270, 10) + _arc(2, 1.5, 2, 1.5, 90, -160, 10)],
+    "T": [[(0, 6), (4, 6)], [(2, 6), (2, 0)]],
+    "U": [[(0, 6), (0, 2)] + _arc(2, 2, 2, 2, 180, 360, 10) + [(4, 6)]],
 }
 
 
@@ -339,6 +360,8 @@ def main():
     # The block printed half size, no scale note, every number drawn as strokes: the scale only
     # its dimensions say.
     print_pdf(d / "block-with-pocket.dxf", OUT / "stroked-dims-block.pdf", scale=2.0, stroke_font=True)
+    # The one-view gasket plate so: its "6 MM PLATE" note in strokes too.
+    print_pdf(d / "real" / "gasket-plate.dxf", OUT / "stroked-gasket-plate.pdf", notes=["SCALE 1:1"], stroke_font=True)
     # The plate with its circles printed as LibreCAD prints them: short lines on a 0.06 pt grid.
     print_pdf(d / "plate-with-holes.dxf", OUT / "staircase-plate.pdf", notes=["SCALE 1:1"], staircase=0.06)
     # And the mounting bracket so: its rounded corner an arc of short lines between exact ones.
