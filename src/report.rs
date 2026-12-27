@@ -238,7 +238,9 @@ impl Report {
                 1 => format!("With {} beside it, most likely a piece of it. ", pieces[0]),
                 _ => format!("With {} beside it, most likely pieces of it. ", pieces.join(" and ")),
             };
-            let why = if layout.roles_given {
+            let why = if layout.same_face.contains(&k) && !layout.roles_given {
+                format!("{with}It is a disc the size of the front view's: most likely the same face drawn again, as a part round from the front is not round from above or the side too. If it is a top or side view, name it in Views.")
+            } else if layout.roles_given {
                 format!("{with}Not named in the import form's Views.")
             } else {
                 format!("{with}It does not line up with the front view (details, pictorials and unlabelled sections are not used). If it is a front, top or side view, name it in Views.")

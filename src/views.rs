@@ -102,6 +102,10 @@ pub struct Layout {
     /// Sections drawn apart that are used: their label ("A-A"), the role they take and the view
     /// their cutting plane is drawn on.
     pub apart: Vec<(String, Role, Role)>,
+    /// Views set aside as a disc the size of a disc-shaped front view: the same face drawn again
+    /// (a part round from the front is not round from above or the side as well; two discs
+    /// extruded and intersected are never the part).
+    pub same_face: Vec<usize>,
 }
 
 /// One group of touching entities.
@@ -141,7 +145,7 @@ pub fn find(drawing: &Drawing, setting: Option<Projection>) -> Layout {
             (None, None) => (Projection::First, Source::Assumed),
         },
     };
-    let empty = Layout { views: Vec::new(), border: Vec::new(), projection, source, loose: 0, annotation: 0, thickness: None, roles_given: false, rough: 0.0, apart: Vec::new() };
+    let empty = Layout { views: Vec::new(), border: Vec::new(), projection, source, loose: 0, annotation: 0, thickness: None, roles_given: false, rough: 0.0, apart: Vec::new(), same_face: Vec::new() };
     let Some(all) = pieces.iter().filter_map(|(_, s, _)| geom::extent_of(s)).reduce(geom::union) else {
         return empty;
     };
@@ -274,10 +278,38 @@ pub fn find(drawing: &Drawing, setting: Option<Projection>) -> Layout {
     });
 
     // 4 and 5.
-    let mut layout = Layout { views, border, projection, source, loose, annotation, thickness: None, roles_given: false, rough: 0.0, apart: Vec::new() };
+    let mut layout = Layout { views, border, projection, source, loose, annotation, thickness: None, roles_given: false, rough: 0.0, apart: Vec::new(), same_face: Vec::new() };
     name_views(&mut layout, tol);
     sections_apart(drawing, &mut layout, tol);
+    same_face(drawing, &mut layout);
     layout
+}
+
+/// A view taken as the front's top or side that is a disc the size of the front's disc is the
+/// same face drawn again, not a top or side view: set it aside.
+fn same_face(drawing: &Drawing, layout: &mut Layout) {
+    let disc = |v: &View| -> Option<f64> {
+        let big = geom::width(v.extent).max(geom::height(v.extent));
+        v.entities
+            .iter()
+            .filter_map(|&i| match (&drawing.entities[i].style, &drawing.entities[i].shape) {
+                (Style::Solid, Shape::Circle { radius, .. }) => Some(2.0 * radius),
+                _ => None,
+            })
+            .fold(None, |m: Option<f64>, d| Some(m.map_or(d, |m| m.max(d))))
+            .filter(|&d| d >= 0.9 * big)
+    };
+    let Some(front) = layout.views.iter().find(|v| v.role == Role::Front).and_then(|v| disc(v)) else { return };
+    for k in 0..layout.views.len() {
+        let v = &layout.views[k];
+        if matches!(v.role, Role::Front | Role::Other) {
+            continue;
+        }
+        if disc(v).is_some_and(|d| (d / front - 1.0).abs() <= 0.02) {
+            layout.views[k].role = Role::Other;
+            layout.same_face.push(k);
+        }
+    }
 }
 
 /// A section drawn apart: a view labelled "SECTION A-A" (or "A-A") that does not line up with
@@ -1352,6 +1384,28 @@ mod tests {
         assert_eq!(t("FINISH ZINC PLATE"), None);
         assert_eq!(t("T 6"), None);
         assert_eq!(t("4 HOLES DIA 8"), None);
+    }
+
+    #[test]
+    fn a_disc_drawn_twice_is_one_face_not_a_front_and_a_top() {
+        use crate::dxf::{Entity, Layer, Units};
+        let circle = |c: Point, r: f64| Entity { shape: Shape::Circle { centre: c, radius: r }, layer: "0".into(), style: Style::Solid };
+        let line = |a: Point, b: Point| Entity { shape: Shape::Line { a, b }, layer: "0".into(), style: Style::Solid };
+        let mut layers = HashMap::default();
+        layers.insert("0".to_string(), Layer { linetype: "CONTINUOUS".into(), shown: true });
+        // A wheel drawn face-on twice, one above the other: one face, not a front and a top.
+        let es = vec![circle([50.0, 50.0], 50.0), circle([50.0, 50.0], 5.0), circle([50.0, 200.0], 50.0), circle([50.0, 200.0], 5.0)];
+        let d = Drawing { units: Units::Millimetres, precision: 0.0, layers, entities: es, printed: None };
+        let l = find(&d, None);
+        assert_eq!(l.views.iter().filter(|v| v.role == Role::Other).count(), 1);
+        assert_eq!(l.same_face.len(), 1);
+        // A disc and the 10 mm thick plate it is from above stay a front and a top.
+        let mut es = vec![circle([50.0, 50.0], 50.0), circle([50.0, 50.0], 5.0)];
+        es.extend([line([0.0, 150.0], [100.0, 150.0]), line([100.0, 150.0], [100.0, 160.0]), line([100.0, 160.0], [0.0, 160.0]), line([0.0, 160.0], [0.0, 150.0])]);
+        let d = Drawing { entities: es, ..d };
+        let l = find(&d, None);
+        assert!(l.same_face.is_empty());
+        assert_eq!(l.views.iter().filter(|v| v.role == Role::Other).count(), 0);
     }
 
     #[test]
