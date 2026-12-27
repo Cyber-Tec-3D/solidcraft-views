@@ -219,7 +219,8 @@ CAD sense, so the plugin works them out:
   read as layers.
 - **Dimensions**: a line ending at arrowheads (filled, filled and outlined as LibreCAD prints them, or hollow; up to 10 mm long on a sheet drawn large) or tick marks is a dimension
   line (also when printed in two halves from its arrowheads in to a gap for its number, as
-  Creo prints them), and lines square to its ends are its extension lines; these are set aside from the
+  Creo prints them, or for a small size, one line through both arrowheads drawn outside it,
+  pointing in), and lines square to its ends are its extension lines; these are set aside from the
   views. A line meeting the part's other lines (or curves) at both ends is the part's edge, not an extension
   line, though a dimension's arrowhead lands on it; a stroke that is an edge up to a corner and an
   extension line beyond keeps its edge. Each is paired with the number nearest it and becomes a real dimension between its
