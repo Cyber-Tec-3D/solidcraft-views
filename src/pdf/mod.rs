@@ -590,7 +590,17 @@ fn scale_from(dims: &[Entity], loose: bool) -> Option<(f64, bool)> {
         }
         median = near[near.len() / 2];
     } else if ratios.iter().any(|r| (r / median - 1.0).abs() > 0.01) {
-        return None;
+        // Not all agree (a toleranced size drawn at its middle, a number misread): the ratio
+        // most agree with to 1%, if at least three and two thirds of them all do, and no other
+        // group as many.
+        let agree = |m: f64| ratios.iter().filter(|r| (*r / m - 1.0).abs() <= 0.01).count();
+        let best = ratios.iter().copied().max_by_key(|&m| agree(m))?;
+        let near: Vec<f64> = ratios.iter().copied().filter(|r| (r / best - 1.0).abs() <= 0.01).collect();
+        let rival = ratios.iter().copied().filter(|r| (r / best - 1.0).abs() > 0.02).map(agree).max().unwrap_or(0);
+        if near.len() < 3 || 3 * near.len() < 2 * ratios.len() || rival >= near.len() {
+            return None;
+        }
+        median = near[near.len() / 2];
     }
     const USUAL: [f64; 15] = [1.0, 2.0, 2.5, 4.0, 5.0, 10.0, 20.0, 25.0, 50.0, 100.0, 0.5, 0.4, 0.25, 0.2, 0.1];
     let close = if loose { 0.03 } else { 0.01 };
@@ -1968,6 +1978,11 @@ mod tests {
         // Dimensions that disagree, or only one, give none.
         assert_eq!(scale_from(&[linear("100", 50.0), linear("30", 30.0)], false), None);
         assert_eq!(scale_from(&[linear("100", 50.0)], false), None);
+        // Most agree, one toleranced size and one misread number ("214" for 21.4) do not: the
+        // most agree. Two of four agreeing is too few.
+        let dims = [linear("15", 7.5), linear("18", 9.0), linear("20", 10.0), linear("30", 15.0), linear("25", 12.8), linear("214", 10.7)];
+        assert_eq!(scale_from(&dims, false), Some((2.0, false)));
+        assert_eq!(scale_from(&[linear("5.08", 6.35), linear("6.35", 6.35), linear("6.35", 6.35), linear("7.62", 6.35)], false), None);
     }
 
     #[test]
