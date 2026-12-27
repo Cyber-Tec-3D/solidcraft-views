@@ -1,0 +1,14 @@
+{
+  "entry": "drawing",
+  "description": "The one-view gasket plate printed with all its lettering drawn as strokes, no text in the PDF: its \"6 MM PLATE\" note is read off the strokes, words and all, so it is a plate 6 mm thick, as from the note in text (before, its words were not read and it was left a sketch).",
+  "file": "drawings/pdf/stroked-gasket-plate.pdf",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 50585.416
+      }
+    },
+    "tolerance": 1e-06
+  }
+}

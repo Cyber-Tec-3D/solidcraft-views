@@ -10,6 +10,8 @@
 //!    (characters within six tenths of their size of each other), each line drawn into a small
 //!    picture of its own with its characters about 4 mm tall at 10 pixels a millimetre, and the
 //!    picture read by `ocr::numbers`, as a scan's numbers are.
+//!    The words the scan reader knows ("THIRD ANGLE PROJECTION", "6 THK") are read too, whole,
+//!    and the words of one level line joined into one text.
 //! 3. A number read for certain becomes text where it was; the strokes inside it are dropped. A
 //!    point in front of it (".53") and a degree sign after it ("15°"), which the reader does not
 //!    take there, are found by their place and size and read with it.
@@ -53,6 +55,27 @@ pub(crate) fn read(out: &mut Vec<Entity>) -> Vec<Read> {
     if words.is_empty() {
         return Vec::new();
     }
+    // Words of one line, level and a word's space apart ("THIRD" "ANGLE" "PROJECTION" read as
+    // groups of their own), are one text, as the note reads.
+    words.sort_by(|a, b| a.1[0].total_cmp(&b.1[0]));
+    let mut merged: Vec<(Read, [f64; 4])> = Vec::new();
+    for (w, b) in words {
+        let join = merged.iter_mut().rev().find(|(m, mb)| {
+            let h = m.height.max(w.height);
+            // (Two numbers side by side are two dimensions' numbers, not a line of words.)
+            let words = m.text.chars().any(|c| c.is_ascii_alphabetic()) || w.text.chars().any(|c| c.is_ascii_alphabetic());
+            words && m.angle.abs() < 5.0 && w.angle.abs() < 5.0 && (m.centre[1] - w.centre[1]).abs() < 0.4 * h && (0.0..1.5 * h).contains(&(b[0] - mb[2])) && (m.height / w.height).max(w.height / m.height) < 1.5
+        });
+        match join {
+            Some((m, mb)) => {
+                m.text = format!("{} {}", m.text, w.text);
+                *mb = [mb[0].min(b[0]), mb[1].min(b[1]), mb[2].max(b[2]), mb[3].max(b[3])];
+                m.centre = [(mb[0] + mb[2]) / 2.0, (mb[1] + mb[3]) / 2.0];
+            }
+            None => merged.push((w, b)),
+        }
+    }
+    let mut words = merged;
     // A point before a number (".53", as inch drawings write a fraction): the reader takes a
     // point only between digits, so it is found here, a dot at the foot of the line just before
     // the first digit, and the number is read with it.
@@ -390,7 +413,8 @@ fn read_group(out: &[Entity], group: &[usize]) -> Vec<(Read, [f64; 4])> {
     // Drawn with its characters about 4 mm tall, whatever size they are printed: a row of them
     // is as tall as the group's short side; one or two characters, as tall as fits.
     // (A group as thin as a single straight stroke, a 1 or a dash: as tall as fits.)
-    let row = long_side / short_side.max(1e-9) >= 2.5 && short_side >= 0.15 * long_side;
+    // (A line of characters is over a millimetre tall; a single straight stroke is a hair across.)
+    let row = long_side / short_side.max(1e-9) >= 2.5 && short_side * MM_PER_PT >= 1.0;
     let px_per_pt = if row { 4.0 * PX_PER_MM / short_side } else { (4.0 * PX_PER_MM / short_side.max(1e-9)).min(8.0 * PX_PER_MM / long_side) };
     let margin = 4.0;
     let (wf, hf) = ((b[2] - b[0]) * px_per_pt + 2.0 * margin + 1.0, (b[3] - b[1]) * px_per_pt + 2.0 * margin + 1.0);
@@ -423,10 +447,12 @@ fn read_group(out: &[Entity], group: &[usize]) -> Vec<(Read, [f64; 4])> {
         }
     }
     let pt_per_px = 1.0 / px_per_pt;
-    let found = crate::ocr::numbers(&ink, &[], 0, w, h, PX_PER_MM);
+    let mut found: Vec<crate::ocr::Word> = crate::ocr::numbers(&ink, &[], 0, w, h, PX_PER_MM).into_iter().filter(|wd| wd.sure && wd.text.chars().any(|c| c.is_ascii_digit())).collect();
+    // The words the reader takes ("THIRD ANGLE PROJECTION", "6 THK"), read whole, where the
+    // line has one (a line of numbers alone is read above).
+    found.extend(crate::ocr::notes(&ink, w, h, PX_PER_MM).into_iter().filter(|wd| wd.text.chars().any(|c| c.is_ascii_alphabetic())));
     found
         .into_iter()
-        .filter(|wd| wd.sure && wd.text.chars().any(|c| c.is_ascii_digit()))
         .map(|wd| {
             let centre = [b[0] + (wd.centre[0] - margin) * pt_per_px, b[3] - (wd.centre[1] - margin) * pt_per_px];
             let mut bx = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];

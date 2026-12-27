@@ -229,7 +229,8 @@ CAD sense, so the plugin works them out:
 
 - **Lettering drawn as strokes** (a CAD program's stroke font, no text in the PDF): numbers are
   read off the strokes as a scan's are (with a point in front, ".53", and a degree sign after,
-  "15°"), become text, and their strokes are taken out of the drawing. Words are not read yet.
+  "15°"), become text, and their strokes are taken out of the drawing. The words the scan reader
+  knows are read too ("6 MM PLATE", "THIRD ANGLE PROJECTION"), a line's words joined into one note.
 
 Not yet: encrypted PDFs, more than one page read together, and words drawn as lines read as text.
 
