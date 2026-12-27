@@ -105,6 +105,17 @@ pub fn find(drawing: &Drawing, layout: &Layout) -> Found {
     let biggest = size.iter().flatten().fold(0.0f64, |a, b| a.max(*b));
     let tol = (biggest * 1e-3 + 1e-6).max(drawing.precision);
     let used: Vec<&View> = layout.views.iter().filter(|v| v.role != Role::Other).collect();
+    // Views with no hidden lines (as Creo prints by default) cannot show a window through a
+    // plate, in the plate's edge view, either: the views other than `role` that show `axis`.
+    let blind = |role: Role, axis: Axis| {
+        let showing: Vec<&&View> = used.iter().filter(|o| o.role != role && axes(o.role).is_some_and(|(s, _)| s.contains(&axis))).collect();
+        !showing.is_empty() && showing.iter().all(|o| !o.entities.iter().any(|&i| drawing.entities[i].style == Style::Hidden))
+    };
+    // Thin along an axis: a plate cut from sheet, under a tenth of its other two sizes.
+    let thin = |axis: usize| {
+        let others: Vec<f64> = (0..3).filter(|&i| i != axis).filter_map(|i| size[i]).collect();
+        others.len() == 2 && size[axis].is_some_and(|d| d > 0.0 && others.iter().all(|&o| d * 10.0 <= o))
+    };
 
     let mut cuts = Vec::new();
     let mut explained: Vec<usize> = Vec::new();
@@ -246,8 +257,9 @@ pub fn find(drawing: &Drawing, layout: &Layout) -> Found {
                     }
                 }
                 Some([d[0].max(0.0), d[1].min(depth_size)])
-            } else if !standing && (matches!(kind, Kind::Hole { .. }) || layout.flat()) && depth_size > 0.0 {
-                // A hole, or any shape inside a plate's one view, goes through.
+            } else if !standing && (matches!(kind, Kind::Hole { .. }) || layout.flat() || (thin(along.index()) && blind(view.role, along))) && depth_size > 0.0 {
+                // A hole, or any shape inside a plate's one view, goes through; so does any
+                // shape in a plate's face where its edge views show no hidden lines at all.
                 Some([0.0, depth_size])
             } else {
                 None

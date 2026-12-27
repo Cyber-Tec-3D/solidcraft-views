@@ -488,6 +488,30 @@ def two_bosses():
     return doc
 
 
+def slotted_plate():
+    """A waterjet plate as a Creo-style sheet draws it, hidden lines off: 80 x 120 x 6, front view
+    and its edge view to the right (third-angle, as the note says), two slots 48 long and 8 wide
+    with round ends, a window 30 x 20, and two 6.4 mm holes. The edge view is a plain 6 x 120
+    rectangle: with no hidden lines drawn, nothing there shows the slots and window go through,
+    as nothing would show the holes do. Volume: 80 x 120 x 6 less the slots, window and holes."""
+    doc, msp = setup(layers=[("OBJECT", "CONTINUOUS", 7)])
+    box_lines(msp, 0, 0, 80, 120, "OBJECT")
+    for y in (20, 100):
+        line(msp, (20, y - 4), (60, y - 4), "OBJECT")
+        line(msp, (20, y + 4), (60, y + 4), "OBJECT")
+        msp.add_arc((20, y), 4, 90, 270, dxfattribs={"layer": "OBJECT"})
+        msp.add_arc((60, y), 4, 270, 90, dxfattribs={"layer": "OBJECT"})
+    box_lines(msp, 25, 50, 55, 70, "OBJECT")
+    for y in (40, 80):
+        msp.add_circle((70, y), 3.2, dxfattribs={"layer": "OBJECT"})
+    box_lines(msp, 110, 0, 116, 120, "OBJECT")
+    dim(msp, (0, -12), (0, 0), (80, 0))
+    dim(msp, (-12, 0), (0, 0), (0, 120), angle=90)
+    dim(msp, (0, 130), (110, 120), (116, 120))
+    msp.add_text("THIRD ANGLE PROJECTION", dxfattribs={"height": 3.5, "insert": (0, -30)})
+    return doc
+
+
 def projection_symbol(msp, x, y, third=True, layer="0", k=1.0):
     """The ISO 5456-2 projection symbol at (x, y), 10 mm high (times k, for a drawing printed at
     1:k, so it prints 10 mm): the end view (two circles) on the side of the cone's narrow end for
@@ -1301,6 +1325,7 @@ DRAWINGS = {
     "rounded-dims-plate": rounded_dims_plate,
     "noted-holes-block": noted_holes_block,
     "bushed-block": bushed_block,
+    "slotted-plate": slotted_plate,
 }
 
 

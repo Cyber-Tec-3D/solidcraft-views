@@ -142,7 +142,10 @@ polyline, or lines and arcs that close up) is cut along that view's line of sigh
 views say how deep: hidden lines at both sides of the loop, running along the line of sight, give
 where the cut starts and ends, so blind holes and pockets come out the right depth. A circle that
 nothing else accounts for is a hole straight through, unless other hidden lines fall within it,
-which means something not understood, and it is left uncut. Visible lines at its sides mean
+which means something not understood, and it is left uncut. In a plate (thin along the line of
+sight, under a tenth of its other sizes: cut from sheet) whose edge views have no hidden lines at all (hidden
+lines turned off, as Creo prints by default), any loop goes straight through the same way: nothing
+there could show it does. Visible lines at its sides mean
 something standing up, such as a boss, and nothing is cut. A loop with another inside it is cut
 whole, so a counterbore is its wide cut plus its hole. A circle whose sides show in another
 view as hidden lines sloping in to a smaller circle is a countersink, cut as a cone (a tapered
