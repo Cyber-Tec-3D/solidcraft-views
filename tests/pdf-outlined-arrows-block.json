@@ -1,0 +1,14 @@
+{
+  "entry": "drawing",
+  "description": "The countersunk block printed at 2.5:1 with no scale note, its arrowheads filled and outlined (the PDF's \"B\") and over 6 mm long, as LibreCAD prints them: they are read as arrowheads, so its dimensions are found and give the scale, and the part is full size (before, they were taken for lines, no dimension was found, and a sliver was made at the paper's size).",
+  "file": "drawings/pdf/outlined-arrows-block.pdf",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 46218.894
+      }
+    },
+    "tolerance": 1e-06
+  }
+}

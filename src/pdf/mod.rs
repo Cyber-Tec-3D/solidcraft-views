@@ -138,6 +138,31 @@ pub fn read(bytes: &[u8], pick: Option<usize>) -> Result<(Drawing, Read), ReadEr
     Ok((Drawing { units: Units::Millimetres, precision: 0.0, layers, entities, printed: Some(1.0 / scale) }, Read { scale, inches, source, note_disagrees: disagree, pages: pages.len(), page: index + 1, page_source: chosen }))
 }
 
+/// A path that is an arrowhead: one closed triangle (three corners), longer than it is wide,
+/// under 10 mm long on the paper. Its box.
+fn arrowhead(path: &[Vec<Seg>]) -> Option<[Point; 2]> {
+    let [sub] = path else { return None };
+    let mut corners: Vec<Point> = Vec::new();
+    for s in sub {
+        let Seg::Line(a, b) = *s else { return None };
+        for p in [a, b] {
+            if !corners.iter().any(|q| dist(*q, p) < 1e-6) {
+                corners.push(p);
+            }
+        }
+    }
+    if corners.len() != 3 {
+        return None;
+    }
+    let b = corners.iter().fold([corners[0], corners[0]], |b, p| [[b[0][0].min(p[0]), b[0][1].min(p[1])], [b[1][0].max(p[0]), b[1][1].max(p[1])]]);
+    // Its length: the longest side; its width: twice the triangle's area over that.
+    let sides = [dist(corners[0], corners[1]), dist(corners[1], corners[2]), dist(corners[2], corners[0])];
+    let long = sides.iter().copied().fold(0.0, f64::max);
+    let area = ((corners[1][0] - corners[0][0]) * (corners[2][1] - corners[0][1]) - (corners[2][0] - corners[0][0]) * (corners[1][1] - corners[0][1])).abs() / 2.0;
+    let wide = 2.0 * area / long.max(1e-9);
+    (long < 10.0 / MM_PER_PT && long > 1.5 * wide && wide > 0.0).then_some(b)
+}
+
 /// Curves printed as runs of short lines whose points are rounded to a coarse grid (as LibreCAD
 /// prints them, in steps of 0.02 mm): a staircase that no three points of lies on one circle, so
 /// they are not found as arcs. A run of short lines (each point joining two of them) whose
@@ -758,6 +783,16 @@ impl Run<'_> {
                             sub.push(Seg::Line(current, start));
                         }
                     }
+                    // Filled and outlined: an arrowhead (as LibreCAD prints its arrows) is an
+                    // arrowhead, not three lines.
+                    if matches!(op, b"B" | b"B*" | b"b" | b"b*") {
+                        if let Some(b) = arrowhead(&path) {
+                            self.fills += 1;
+                            self.arrows.push(b);
+                            path.clear();
+                            continue;
+                        }
+                    }
                     let style = dash_style(&gs.dash);
                     let layer = layer_now(&layers);
                     for sub in path.drain(..) {
@@ -773,8 +808,11 @@ impl Run<'_> {
                         }).collect();
                         if let Some(first) = pts.first() {
                             let b = pts.iter().fold([*first, *first], |b, p| [[b[0][0].min(p[0]), b[0][1].min(p[1])], [b[1][0].max(p[0]), b[1][1].max(p[1])]]);
-                            // An arrowhead is small: under 6 mm across on the paper.
+                            // An arrowhead is small: under 6 mm across on the paper (a triangle
+                            // under 10 mm, a sheet drawn large).
                             if (b[1][0] - b[0][0]).max(b[1][1] - b[0][1]) < 6.0 / MM_PER_PT {
+                                self.arrows.push(b);
+                            } else if let Some(b) = arrowhead(&path) {
                                 self.arrows.push(b);
                             }
                         }

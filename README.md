@@ -212,7 +212,7 @@ CAD sense, so the plugin works them out:
   joined, and short centre lines printed as one dash are recognised by running through a
   circle's centre or between a hole's hidden sides. CAD layers exported as optional content are
   read as layers.
-- **Dimensions**: a line ending at arrowheads (filled or hollow) or tick marks is a dimension
+- **Dimensions**: a line ending at arrowheads (filled, filled and outlined as LibreCAD prints them, or hollow; up to 10 mm long on a sheet drawn large) or tick marks is a dimension
   line, and lines square to its ends are its extension lines; these are set aside from the
   views. Each is paired with the number nearest it and becomes a real dimension between its
   extension lines' feet; a line or leader running into a circle is its diameter, or its radius
