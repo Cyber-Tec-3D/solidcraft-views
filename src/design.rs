@@ -189,8 +189,9 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
             }
             // The loop's own region, and the regions of the loops inside it, so a loop with
             // another inside cuts the whole shape.
-            // (A round-boss cut's inner loops are its bosses' circles, which it leaves.)
-            let inner: &[Vec<usize>] = if matches!(cut.kind, Kind::AroundBosses { .. }) { &[] } else { &cut.inner };
+            // (A round-boss cut's inner loops are its bosses' circles, which it leaves; the view's
+            // other loops outside them it cuts.)
+            let inner: &[Vec<usize>] = if let Kind::AroundBosses { others, .. } = &cut.kind { others } else { &cut.inner };
             let curves: Vec<Vec<String>> = std::iter::once(outer).chain(inner.iter().map(|e| of(e)).filter(|c| !c.is_empty())).collect();
             let what = match &cut.kind {
                 Kind::Hole { .. } => "Hole",

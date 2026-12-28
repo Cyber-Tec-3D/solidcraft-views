@@ -43,7 +43,9 @@ pub enum Kind {
     Countersink { diameter: f64, angle: f64 },
     /// What is left standing around round bosses, cut away so they are round: the bosses'
     /// diameters. The cut's loop is the view's outline; the bosses' circles inside it are not cut.
-    AroundBosses { diameters: Vec<f64> },
+    /// `others`: the view's other loops outside the bosses' circles (a stepped shaft's larger
+    /// step round a smaller one), their regions cut too, as nothing but the bosses stands there.
+    AroundBosses { diameters: Vec<f64>, others: Vec<Vec<usize>> },
 }
 
 #[derive(Clone, Debug)]
@@ -491,10 +493,13 @@ fn around_bosses(drawing: &Drawing, used: &[&View], bosses: &[Boss], cuts: &[Cut
         if outline.is_empty() {
             continue;
         }
+        let boss_extents: Vec<Extent> = group.iter().filter_map(|&j| found.iter().find(|(e, _, _)| *e == bosses[j].entities).map(|(_, _, x)| *x)).collect();
+        let within_boss = |e: &Extent| boss_extents.iter().any(|b| e[0][0] >= b[0][0] - tol && e[0][1] >= b[0][1] - tol && e[1][0] <= b[1][0] + tol && e[1][1] <= b[1][1] + tol);
+        let others: Vec<Vec<usize>> = found.iter().filter(|(e, _, x)| !group.iter().any(|&j| bosses[j].entities == *e) && !within_boss(x)).map(|(e, _, _)| e.clone()).collect();
         out.push(Cut {
             role: b.role,
             entities: outline,
-            kind: Kind::AroundBosses { diameters: group.iter().map(|&j| bosses[j].diameter).collect() },
+            kind: Kind::AroundBosses { diameters: group.iter().map(|&j| bosses[j].diameter).collect(), others },
             depth: span,
             through: false,
             taper: 0.0,
@@ -1064,6 +1069,27 @@ mod tests {
         // Both views see it from 5, but the plate's top edge, at 15, crosses its height in both:
         // round only above it.
         assert_eq!(round_boss_depth(&boss_beside_plate(5.0)), vec![[15.0, 25.0]]);
+    }
+
+    #[test]
+    fn round_a_shafts_smaller_end_the_larger_ends_ring_is_cut_too() {
+        // The repo's stepped shaft: its end view's circles 40, 30 and 20 across. Cutting round
+        // the 20 step (its far end), the 30 step's ring outside it is cut as well, and the 20's
+        // own circle is left; round the 30 step, the 20 (inside it) is not cut.
+        let bytes = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/drawings/real/stepped-shaft.dxf")).unwrap();
+        let d = dxf::read(&bytes).unwrap();
+        let f = find(&d, &views::find(&d, None));
+        let radius = |ids: &Vec<usize>| ids.iter().find_map(|&i| match d.entities[i].shape { Shape::Circle { radius, .. } => Some(radius), _ => None });
+        let mut rounds: Vec<(f64, Vec<f64>)> = f
+            .cuts
+            .iter()
+            .filter_map(|c| match &c.kind {
+                Kind::AroundBosses { diameters, others } => Some((diameters[0], others.iter().filter_map(radius).collect())),
+                _ => None,
+            })
+            .collect();
+        rounds.sort_by(|a, b| a.0.total_cmp(&b.0));
+        assert_eq!(rounds, vec![(20.0, vec![15.0]), (30.0, vec![])]);
     }
 
     #[test]

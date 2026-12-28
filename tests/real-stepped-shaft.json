@@ -1,0 +1,19 @@
+{
+  "entry": "drawing",
+  "description": "A shaft turned in three steps, the middle one the largest: both ends' steps are round bosses, the smaller inside the larger's circle in the end view, so cutting round the smaller must cut the larger step's ring too.",
+  "file": "drawings/real/stepped-shaft.dxf",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 59690.26041820607
+      }
+    },
+    "reply": {
+      "loss_report": {
+        "summary": "Made the part from its front and left views and made 2 bosses round (first-angle, assumed)."
+      }
+    },
+    "tolerance": 1e-06
+  }
+}

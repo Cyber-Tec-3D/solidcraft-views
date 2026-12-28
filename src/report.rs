@@ -748,7 +748,7 @@ pub fn section_items(reply: &mut Value, layout: &crate::views::Layout, sections:
 fn boss_list(found: &Found) -> Vec<(Role, f64, Vec<f64>)> {
     let mut groups: Vec<(Role, Vec<f64>, Vec<f64>)> = Vec::new();
     for c in &found.cuts {
-        let Kind::AroundBosses { diameters } = &c.kind else { continue };
+        let Kind::AroundBosses { diameters, .. } = &c.kind else { continue };
         let h = c.depth[1] - c.depth[0];
         match groups.iter_mut().find(|(r, ds, _)| *r == c.role && ds == diameters) {
             Some(g) => g.2.push(h),
