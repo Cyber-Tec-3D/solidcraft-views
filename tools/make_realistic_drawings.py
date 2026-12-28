@@ -1399,8 +1399,9 @@ def turned_bush():
 
 def cross_pin():
     """A pin 20 across and 60 long drawn in one view alone, with a 4 mm cross hole 50 from its
-    left end, seen side-on as a circle on the centre line: the pin is turned and the hole cut
-    through it side to side. Volume: pi 10^2 60 less the two cylinders' common part,
+    left end (dimensioned to its centre), seen side-on as a circle on the centre line: the pin
+    is turned and the hole cut through it side to side, its place and size following the
+    dimensions. Volume: pi 10^2 60 less the two cylinders' common part,
     8 * integral from 0 to 2 of sqrt(4 - x^2) sqrt(100 - x^2) dx."""
     doc, msp = setup(layers=[("CENTRE", "CENTER", 1)])
     outline = [(10, 40), (70, 40), (70, 60), (10, 60)]
@@ -1410,6 +1411,7 @@ def cross_pin():
     line(msp, (5, 50), (75, 50), layer="CENTRE")
     line(msp, (60, 45), (60, 55), layer="CENTRE")
     dim(msp, (10, 30), (10, 40), (70, 40), layer="0")
+    dim(msp, (10, 34), (10, 40), (60, 50), layer="0")
     dim(msp, (4, 40), (10, 40), (10, 60), angle=90, text="%%c<>", layer="0")
     diameter(msp, (60, 50), 2, angle=45)
     return doc

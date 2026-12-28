@@ -162,7 +162,13 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
                             continue;
                         }
                         steps[k].sketch.construction(&[e], true);
-                        let own = sketch(drawing, &[e], &placement);
+                        // Its own sketch: the circle, and the view's other lines as construction,
+                        // so a dimension placing the hole from an end of the part places it here
+                        // too.
+                        let mut with: Vec<usize> = vec![e];
+                        with.extend(view.entities.iter().copied().filter(|&o| o != e && drawing.entities[o].style == Style::Solid && matches!(drawing.entities[o].shape, Shape::Line { .. })));
+                        let mut own = sketch(drawing, &with, &placement);
+                        own.construction(&with[1..], true);
                         let n = crossing.len() + 1;
                         extrudes.push(Extrude {
                             taper: 0.0,
@@ -500,6 +506,27 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
         }
     }
     linked_sizes += linked_sizes_across;
+    // A cross hole's place along the part, placed on the view's sketch, places it on its own.
+    for &(k, centre) in &crossing {
+        for (axis, value, param, role, span) in sizes.clone() {
+            if role != Role::Front {
+                continue;
+            }
+            let Some((shown, _)) = axes(Role::Front) else { continue };
+            let Some(ax) = shown.iter().position(|&a| a == axis) else { continue };
+            let s = sign(Role::Front, axis);
+            let (lo, hi) = ((s * span[0]).min(s * span[1]), (s * span[0]).max(s * span[1]));
+            // (A dimension to the hole's centre, from a line of the part.)
+            if (lo - centre[ax]).abs() > 1e-3 && (hi - centre[ax]).abs() > 1e-3 {
+                continue;
+            }
+            let name = format!("d{}", next_param + 1);
+            if steps[k].sketch.link(ax, lo, hi, value, &name, &param) {
+                next_param += 1;
+                linked_sizes += 1;
+            }
+        }
+    }
     // A cross hole's diameter, placed on the view's sketch, drives its own sketch's circle.
     for &(k, centre) in &crossing {
         let found = rounds.iter().find(|(role, c, _, _)| *role == Role::Front && (c[0] - centre[0]).hypot(c[1] - centre[1]) < 1e-3).map(|(_, _, r, d)| (*r, d.clone()));
@@ -2106,6 +2133,9 @@ mod tests {
         let b = build("cross-pin", &d, &l, 1.0, true, &cuts);
         assert!(b.solid && b.turned);
         assert_eq!(names(&b), vec!["Front view turned", "Cross hole 1"]);
+        // Its place along the pin, dimensioned on the view's sketch, places its own circle.
+        let own = &b.design["features"].as_array().unwrap().iter().find(|f| f["name"] == "Cross hole 1 sketch").unwrap()["sketch"]["constraints"];
+        assert!(own.as_array().unwrap().iter().any(|c| c["type"] == "distance_x" && c["param"].is_string()), "{own}");
         // Without its cuts (they broke it): turned, no cross hole.
         let b = build("cross-pin", &d, &l, 1.0, true, &[]);
         assert_eq!(names(&b), vec!["Front view turned"]);
