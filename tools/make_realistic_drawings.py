@@ -1432,6 +1432,22 @@ def turned_section_bush():
     return doc
 
 
+def disc_face():
+    """A washer's face drawn alone, 60 across with a 20 hole, centre lines through it and its
+    diameters ("Ø") measured across the level one, but no thickness: symmetrical about a
+    centre line with a diameter across it, as a turned part's side view is, but with no
+    straight sides along it, so it is not turned (that would make a ball). The report asks for
+    a thickness."""
+    doc, msp = setup(layers=[("CENTRE", "CENTER", 1)])
+    msp.add_circle((50, 50), 30)
+    msp.add_circle((50, 50), 10)
+    line(msp, (15, 50), (85, 50), layer="CENTRE")
+    line(msp, (50, 15), (50, 85), layer="CENTRE")
+    dim(msp, (10, 10), (20, 50), (80, 50), text="%%c<>", layer="0")
+    dim(msp, (90, 40), (50, 40), (50, 60), angle=90, text="%%c<>", layer="0")
+    return doc
+
+
 DRAWINGS = {
     "counterbored-block": counterbored_block,
     "fraction-block": fraction_block,
@@ -1477,6 +1493,7 @@ DRAWINGS = {
     "turned-shaft": turned_shaft,
     "cross-pin": cross_pin,
     "turned-section-bush": turned_section_bush,
+    "disc-face": disc_face,
     "turned-bush": turned_bush,
     "misread-thickness": misread_thickness,
 }
