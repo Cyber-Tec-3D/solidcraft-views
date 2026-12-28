@@ -524,6 +524,22 @@ def noted_sheet():
     dim(msp, (-12, 0), (0, 0), (0, 60), angle=90)
     msp.add_text("BRACKET-07", dxfattribs={"height": 3.5, "insert": (0, 80)})
     msp.add_text("3 MM", dxfattribs={"height": 3.5, "insert": (60, 80)})
+def misread_thickness():
+    """A plate 80 x 50, 10 thick, front and top views (third-angle), its thickness printed "14"
+    (mistyped) beside 80 and 50 that agree, and a 10 mm hole. Printed without a scale note, its
+    scale is read from the dimensions most agree on, and the "14" is left as text: the plate is
+    the 10 it is drawn. Volume: 80 x 50 x 10 less the hole."""
+    doc, msp = setup(layers=[("OBJECT", "CONTINUOUS", 7), ("HIDDEN", "HIDDEN", 1)])
+    box_lines(msp, 0, 0, 80, 50, "OBJECT")
+    msp.add_circle((40, 25), 5, dxfattribs={"layer": "OBJECT"})
+    box_lines(msp, 0, 70, 80, 80, "OBJECT")
+    line(msp, (35, 70), (35, 80), "HIDDEN")
+    line(msp, (45, 70), (45, 80), "HIDDEN")
+    dim(msp, (0, -12), (0, 0), (80, 0))
+    dim(msp, (-12, 0), (0, 0), (0, 50), angle=90)
+    dim(msp, (92, 0), (80, 70), (80, 80), angle=90, text="14")
+    dim(msp, (0, -24), (0, 0), (40, 25))
+    msp.add_text("THIRD ANGLE PROJECTION", dxfattribs={"height": 3.5, "insert": (0, -40)})
     return doc
 
 
@@ -1342,6 +1358,7 @@ DRAWINGS = {
     "bushed-block": bushed_block,
     "slotted-plate": slotted_plate,
     "noted-sheet": noted_sheet,
+    "misread-thickness": misread_thickness,
 }
 
 
