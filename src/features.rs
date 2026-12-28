@@ -141,6 +141,10 @@ pub fn find(drawing: &Drawing, layout: &Layout) -> Found {
             // along the line of sight, the axis of this view it shows).
             let mut stands: Vec<([f64; 2], usize)> = Vec::new();
             let mut hidden_used = Vec::new();
+            // A circle whose width a visible line across an end of the part spans exactly, in a
+            // view that sees the part from the side: the edge of a chamfered or turned-down end
+            // seen end-on, not a hole.
+            let mut end_face = false;
             for other in used.iter().filter(|o| o.role != view.role) {
                 let Some((other_shown, _)) = axes(other.role) else { continue };
                 // The other view must show the line of sight and one of this view's axes.
@@ -187,6 +191,8 @@ pub fn find(drawing: &Drawing, layout: &Layout) -> Found {
                     if let Some(span) = edges.visible_span {
                         stands.push((span, k));
                     }
+                } else if matches!(kind, Kind::Hole { .. }) && end_edge(drawing, other, d, side, ranges[k], size[along.index()].unwrap_or(0.0), tol + 2.0 * drawing.precision) {
+                    end_face = true;
                 }
             }
 
@@ -259,6 +265,8 @@ pub fn find(drawing: &Drawing, layout: &Layout) -> Found {
                     }
                 }
                 Some([d[0].max(0.0), d[1].min(depth_size)])
+            } else if end_face {
+                None
             } else if !standing && (matches!(kind, Kind::Hole { .. }) || layout.flat() || (thin(along.index()) && blind(view.role, along))) && depth_size > 0.0 {
                 // A hole, or any shape inside a plate's one view, goes through; so does any
                 // shape in a plate's face where its edge views show no hidden lines at all.
@@ -309,6 +317,7 @@ pub fn find(drawing: &Drawing, layout: &Layout) -> Found {
                     cuts.push(Cut { role: view.role, entities, kind, depth, through, taper: 0.0, inner, circle: None });
                     cuts.extend(extra);
                 }
+                _ if end_face => {}
                 _ if !standing => unsure += 1,
                 _ => {
                     // A circle standing up from a face: a boss, if the views agree where.
@@ -755,6 +764,43 @@ fn sides(drawing: &Drawing, view: &View, d: usize, side: usize, range: [f64; 2],
         _ => None,
     };
     Sides { hidden, visible: visible_at[0] && visible_at[1], visible_span }
+}
+
+/// Whether a visible straight line in `view` runs across its axis `d` (the line of sight of the
+/// view the circle is in) at either end of the part (0 or `depth`), from `range[0]` to
+/// `range[1]` on its axis `side` and no further, a chamfer (a slanted line) or a round (an arc)
+/// leaving each of its ends: a turned end face as wide as the circle.
+fn end_edge(drawing: &Drawing, view: &View, d: usize, side: usize, range: [f64; 2], depth: f64, tol: f64) -> bool {
+    if depth <= tol {
+        return false;
+    }
+    // Something other than `own` leaving `at`: an arc, or a line slanting to both axes.
+    let eased = |own: usize, at: Point| {
+        view.entities.iter().any(|&j| {
+            let e = &drawing.entities[j];
+            if j == own || e.style != Style::Solid {
+                return false;
+            }
+            match &e.shape {
+                Shape::Arc { .. } => geom::segments(&e.shape).iter().any(|s| [s[0], s[s.len() - 1]].iter().any(|p| (p[0] - at[0]).hypot(p[1] - at[1]) <= tol)),
+                _ => straight(&e.shape).iter().any(|s| {
+                    let near = [s[0], s[1]].iter().any(|p| (p[0] - at[0]).hypot(p[1] - at[1]) <= tol);
+                    let (dx, dy) = ((s[1][0] - s[0][0]).abs(), (s[1][1] - s[0][1]).abs());
+                    near && dx.min(dy) > 0.2 * dx.max(dy)
+                }),
+            }
+        })
+    };
+    view.entities.iter().any(|&i| {
+        let entity = &drawing.entities[i];
+        entity.style == Style::Solid
+            && straight(&entity.shape).iter().any(|seg| {
+                let (p, q) = (world(view, seg[0]), world(view, seg[1]));
+                let at_end = p[d].abs() <= tol || (p[d] - depth).abs() <= tol;
+                let (lo, hi) = (p[side].min(q[side]), p[side].max(q[side]));
+                (p[d] - q[d]).abs() <= tol && at_end && (lo - range[0]).abs() <= tol && (hi - range[1]).abs() <= tol && eased(i, seg[0]) && eased(i, seg[1])
+            })
+    })
 }
 
 /// Whether visible lines across the line of sight at both ends of `span` (on `view`'s axis `d`)
