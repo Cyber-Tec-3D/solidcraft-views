@@ -1,0 +1,19 @@
+{
+  "entry": "drawing",
+  "description": "A bush drawn in one view alone as a full section, its walls hatched in plain lines and its bore's edges drawn: turned about its centre line, the bore left out.",
+  "file": "drawings/real/turned-section-bush.dxf",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 25132.741228718347
+      }
+    },
+    "reply": {
+      "loss_report": {
+        "summary": "Made the part from its one view, turned about its centre line and placed 3 dimensions."
+      }
+    },
+    "tolerance": 1e-06
+  }
+}

@@ -1415,6 +1415,23 @@ def cross_pin():
     return doc
 
 
+def turned_section_bush():
+    """A bush 30 across and 40 long with a 10 bore, drawn in one view alone as a full section:
+    its walls hatched in plain lines on the part's layer, the bore's edges drawn, the centre
+    line through it, its diameters measured across it. Turned, the bore left out. Volume:
+    pi (15^2 - 5^2) 40."""
+    doc, msp = setup(layers=[("CENTRE", "CENTER", 1)])
+    box_lines(msp, 20, 35, 60, 65)
+    line(msp, (20, 45), (60, 45)); line(msp, (20, 55), (60, 55))
+    hatch_rect(msp, 20, 35, 60, 45, pitch=1.5, layer="0")
+    hatch_rect(msp, 20, 55, 60, 65, pitch=1.5, layer="0")
+    line(msp, (15, 50), (65, 50), layer="CENTRE")
+    dim(msp, (20, 25), (20, 35), (60, 35), layer="0")
+    dim(msp, (12, 35), (20, 35), (20, 65), angle=90, text="%%c<>", layer="0")
+    dim(msp, (70, 45), (60, 45), (60, 55), angle=90, text="%%c<>", layer="0")
+    return doc
+
+
 DRAWINGS = {
     "counterbored-block": counterbored_block,
     "fraction-block": fraction_block,
@@ -1459,6 +1476,7 @@ DRAWINGS = {
     "turned-pin": turned_pin,
     "turned-shaft": turned_shaft,
     "cross-pin": cross_pin,
+    "turned-section-bush": turned_section_bush,
     "turned-bush": turned_bush,
     "misread-thickness": misread_thickness,
 }
