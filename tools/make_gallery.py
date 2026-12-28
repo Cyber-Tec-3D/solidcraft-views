@@ -28,6 +28,8 @@ PICKS = [
     ("boss-plate", "real-boss-plate", "real/boss-plate.dxf"),
     ("blocks-and-curves", "real-blocks-and-curves", "real/blocks-and-curves.dxf"),
     ("eared-dims", "scan-eared-dims", "scan/eared-dims.jpg"),
+    ("turned-shaft", "real-turned-shaft", "real/turned-shaft.dxf"),
+    ("cross-pin", "real-cross-pin", "real/cross-pin.dxf"),
 ]
 
 
