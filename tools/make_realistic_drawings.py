@@ -1375,6 +1375,28 @@ def turned_shaft():
     return doc
 
 
+def turned_bush():
+    """A bush turned in two steps, drawn in one view alone with its blind bore in hidden lines:
+    30 across for 40, 20 across for 30, the bore 8 across and 30 deep from the wide end, its
+    diameter and depth dimensioned on the hidden lines. Volume: pi (15^2 40 + 10^2 30) less
+    the bore, pi 4^2 30."""
+    doc, msp = setup(layers=[("CENTRE", "CENTER", 1), ("HIDDEN", "HIDDEN", 2)])
+    outline = [(10, 35), (50, 35), (50, 40), (80, 40), (80, 60), (50, 60), (50, 65), (10, 65)]
+    for a, b in zip(outline, outline[1:] + outline[:1]):
+        line(msp, a, b)
+    line(msp, (50, 40), (50, 60))
+    for a, b in [((10, 46), (40, 46)), ((10, 54), (40, 54)), ((40, 46), (40, 54))]:
+        line(msp, a, b, layer="HIDDEN")
+    line(msp, (5, 50), (85, 50), layer="CENTRE")
+    dim(msp, (10, 25), (10, 35), (50, 35), layer="0")
+    dim(msp, (10, 20), (10, 35), (80, 40), layer="0")
+    dim(msp, (10, 75), (10, 54), (40, 54), layer="0")
+    dim(msp, (4, 35), (10, 35), (10, 65), angle=90, text="%%c<>", layer="0")
+    dim(msp, (25, 46), (25, 46), (25, 54), angle=90, text="%%c<>", layer="0")
+    dim(msp, (90, 40), (80, 40), (80, 60), angle=90, text="%%c<>", layer="0")
+    return doc
+
+
 DRAWINGS = {
     "counterbored-block": counterbored_block,
     "fraction-block": fraction_block,
@@ -1418,6 +1440,7 @@ DRAWINGS = {
     "stepped-shaft": stepped_shaft,
     "turned-pin": turned_pin,
     "turned-shaft": turned_shaft,
+    "turned-bush": turned_bush,
     "misread-thickness": misread_thickness,
 }
 

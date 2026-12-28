@@ -112,7 +112,8 @@ drawing has one view, no thickness, and the view is symmetrical about a level or
 line that a diameter is measured across, the view's half on one side is turned a full circle
 about the centre line (a Revolve). The centre line is a line of the sketch and each point is
 held mirrored about it, so a diameter changed moves both sides and the steps' lengths move
-along it. A chamfer or round drawn on the outline is part of what is turned.
+along it. A chamfer or round drawn on the outline is part of what is turned, and a bore drawn in
+hidden lines along the centre line (through or blind) is left out of it.
 
 **One view and a thickness.** Plates, gaskets, brackets cut from sheet and quick field sketches
 are often drawn as one view with the thickness in a note. When the drawing has one view and a
