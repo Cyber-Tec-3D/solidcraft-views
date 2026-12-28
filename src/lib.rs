@@ -182,6 +182,19 @@ impl Guest for Importer {
         let mut cut_problem = None;
         if built.solid {
             let expected = layout.part_size().map(|v| v.map(|v| v * scale));
+            // Dimensions that together pull a sketch past solving (one placed on the wrong
+            // points, a number misread): the part built without them, then put back half by
+            // half while it still builds, those that break it left out and said so.
+            if check(&built.design, expected).is_err() {
+                if let Some(dropped) = without_conflicts(&mut built.design, |d| check(d, expected).is_ok()) {
+                    for name in dropped {
+                        if let Some(&(i, _)) = built.params.iter().find(|(_, p)| *p == name) {
+                            built.placed.retain(|&k| k != i);
+                            built.unplaced.push((i, "with the other dimensions, the sketch could not be solved (it is placed on the wrong points, or disagrees with them)"));
+                        }
+                    }
+                }
+            }
             if let Err(why) = check(&built.design, expected) {
                 if built.cuts > 0 {
                     let plain = design::build(stem, &drawing, &layout, scale, true, &[]);
@@ -372,6 +385,76 @@ fn check(design: &Value, expected: [Option<f64>; 3]) -> Result<f64, String> {
     Ok(reply["bodies"][0]["volume_mm3"].as_f64().or_else(|| reply["total"]["volume_mm3"].as_f64()).unwrap_or(0.0))
 }
 
+/// When `design` builds without its dimension constraints: they are put back, half by half
+/// (a half that breaks it split again), each kept while the part still builds. The parameters
+/// of those left out (their constraints removed, the parameters kept, as expressions elsewhere
+/// may use them); none if it does not build even so, or has no dimensions to leave out. The
+/// trials build the views alone (their sketches and the extrudes between them, no cuts), as it
+/// is whether the sketches solve that is tried; the whole design is checked by the caller.
+fn without_conflicts(design: &mut Value, builds: impl Fn(&Value) -> bool) -> Option<Vec<String>> {
+    let features = design["features"].as_array()?;
+    // (feature, constraint) of each dimension constraint, in order.
+    let dims: Vec<(usize, Value)> = features
+        .iter()
+        .enumerate()
+        .flat_map(|(f, feature)| feature["sketch"]["constraints"].as_array().into_iter().flatten().filter(|c| c.get("param").is_some()).map(move |c| (f, c.clone())))
+        .collect();
+    if dims.is_empty() {
+        return None;
+    }
+    let strip = |d: &mut Value| {
+        // (Only sketch features hold constraints: an extrude's "sketch" is its sketch's number.)
+        for feature in d["features"].as_array_mut().into_iter().flatten() {
+            if let Some(list) = feature.get_mut("sketch").and_then(|s| s.get_mut("constraints")).and_then(Value::as_array_mut) {
+                list.retain(|c| c.get("param").is_none());
+            }
+        }
+    };
+    // The views alone: sketches, and the extrudes of views (not cuts).
+    let mut views = design.clone();
+    if let Some(list) = views["features"].as_array_mut() {
+        list.retain(|f| f["type"] == "sketch" || f["name"].as_str().is_some_and(|n| n.contains(" view ")));
+    }
+    strip(&mut views);
+    if !builds(&views) {
+        return None;
+    }
+    // Puts the dimensions `set` (by their place in `dims`) back on their sketches, found by id.
+    let ids: Vec<Value> = dims.iter().map(|(f, _)| design["features"][*f]["id"].clone()).collect();
+    let with = |d: &mut Value, set: &[usize]| {
+        for &k in set {
+            let at = d["features"].as_array().and_then(|l| l.iter().position(|x| x["id"] == ids[k]));
+            if let Some(list) = at.and_then(|f| d["features"][f]["sketch"]["constraints"].as_array_mut()) {
+                list.push(dims[k].1.clone());
+            }
+        }
+    };
+    let mut kept: Vec<usize> = Vec::new();
+    let mut dropped: Vec<usize> = Vec::new();
+    // Half by half: a set that builds is kept whole; one that does not is split.
+    let mut todo: Vec<Vec<usize>> = vec![(0..dims.len()).collect()];
+    while let Some(set) = todo.pop() {
+        let mut trial = views.clone();
+        with(&mut trial, &kept.iter().chain(&set).copied().collect::<Vec<_>>());
+        if builds(&trial) {
+            kept.extend(set);
+        } else if set.len() == 1 {
+            dropped.extend(set);
+        } else {
+            let (a, b) = set.split_at(set.len() / 2);
+            todo.push(b.to_vec());
+            todo.push(a.to_vec());
+        }
+    }
+    let mut out = design.clone();
+    strip(&mut out);
+    kept.sort();
+    with(&mut out, &kept);
+    *design = out;
+    dropped.sort();
+    Some(dropped.into_iter().filter_map(|k| dims[k].1["param"].as_str().map(str::to_string)).collect())
+}
+
 /// The names of the design's features the app could not make.
 /// Keeps the failing fillet or chamfer `name` along the pieces of its edge it can be made on:
 /// each piece tried alone, then those that build alone tried together. True when it then builds,
@@ -446,6 +529,42 @@ export!(Importer);
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dimensions_that_break_a_sketch_are_left_out() {
+        use serde_json::json;
+        // A sketch with sixteen dimensions, d11 making it unsolvable with the others (as the app
+        // would say); an extrude naming its sketch by number, and a cut.
+        let dim = |n: u32| json!({"id": format!("k{n}"), "type": "distance_x", "p": 1, "q": 2, "param": format!("d{n}"), "value": 10.0});
+        let mut design = json!({"features": [
+            {"id": 1, "type": "sketch", "name": "Front view", "sketch": {"constraints": std::iter::once(json!({"id": "k0", "type": "vertical", "l": 0})).chain((1..=16).map(dim)).collect::<Vec<_>>()}},
+            {"id": 2, "type": "extrude", "name": "Front view extrude", "sketch": 1},
+            {"id": 3, "type": "extrude", "name": "Hole 1", "sketch": 1},
+        ]});
+        let tried = std::cell::Cell::new(0);
+        let builds = |d: &Value| {
+            tried.set(tried.get() + 1);
+            // The trials are of the views alone: no cut.
+            assert!(d["features"].as_array().unwrap().iter().all(|f| f["name"] != "Hole 1"));
+            let has = |p: &str| d["features"][0]["sketch"]["constraints"].as_array().unwrap().iter().any(|c| c["param"] == p);
+            !has("d11")
+        };
+        let dropped = without_conflicts(&mut design, builds).unwrap();
+        assert_eq!(dropped, vec!["d11"]);
+        let kept: Vec<&str> = design["features"][0]["sketch"]["constraints"].as_array().unwrap().iter().filter_map(|c| c["param"].as_str()).collect();
+        assert_eq!(kept, (1..=16).filter(|&n| n != 11).map(|n| format!("d{n}")).collect::<Vec<_>>());
+        // The rest kept: the cut, the extrude's sketch number, the constraint with no parameter.
+        assert_eq!(design["features"][2]["name"], "Hole 1");
+        assert_eq!(design["features"][1]["sketch"], 1);
+        assert_eq!(design["features"][0]["sketch"]["constraints"][0]["id"], "k0");
+        // Half by half: far fewer trials than one for each dimension.
+        assert!(tried.get() <= 10, "{}", tried.get());
+        // Nothing to leave out, or not building even without them: none.
+        let mut plain = json!({"features": [{"id": 1, "type": "sketch", "name": "Front view", "sketch": {"constraints": []}}]});
+        assert!(without_conflicts(&mut plain, |_| true).is_none());
+        let mut broken = design.clone();
+        assert!(without_conflicts(&mut broken, |_| false).is_none());
+    }
 
     #[test]
     fn a_sliver_is_not_the_part() {

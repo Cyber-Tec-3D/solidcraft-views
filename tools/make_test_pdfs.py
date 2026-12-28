@@ -391,6 +391,7 @@ def main():
     # as LibreCAD prints them (over 6 mm long at that size).
     print_pdf(d / "real" / "countersunk-block.dxf", OUT / "outlined-arrows-block.pdf", scale=0.4, outlined_fills=True)
     print_pdf(d / "real" / "mounting-bracket.dxf", OUT / "broken-dims-bracket.pdf", broken_dims=True)
+    print_pdf(d / "real" / "misread-thickness.dxf", OUT / "misread-thickness.pdf", scale=0.5)
     # The inch flange plate printed half size (an inch is 12.7 mm of paper), no scale note: its
     # dimensions say both the scale and that they are in inches.
     print_pdf(d / "real" / "flange-plate-inch.dxf", OUT / "flange-plate-inch.pdf", scale=2 / 25.4)

@@ -1,0 +1,19 @@
+{
+  "entry": "drawing",
+  "description": "A 10 mm plate printed at half size with no scale note, its thickness printed \"14\" (mistyped) beside 80 and 50 that agree: the scale is read from the dimensions, and the \"14\" is left as text rather than placed as a parameter that says 14 on a plate 10 thick (before, 4 dimensions were placed).",
+  "file": "drawings/pdf/misread-thickness.pdf",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 39214.60183660255
+      }
+    },
+    "reply": {
+      "loss_report": {
+        "summary": "Made the part from its front and top views, cut 1 hole and placed 3 dimensions (third-angle, as the drawing says)."
+      }
+    },
+    "tolerance": 1e-06
+  }
+}

@@ -33,6 +33,8 @@ pub struct Built {
     /// The drawing's dimensions (entity indexes) put on a sketch, and those that found no place.
     pub placed: Vec<usize>,
     pub unplaced: Vec<(usize, &'static str)>,
+    /// The parameter each placed dimension drives on its sketch, by entity index.
+    pub params: Vec<(usize, String)>,
     /// How many extrudes and other views' dimensions take their size from a dimension.
     pub linked: usize,
     /// The corners rounded or chamfered after the part was built: whether a chamfer, its size
@@ -217,6 +219,7 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
     // The drawing's dimensions, each on the sketch of the view it is drawn on. Their parameters
     // are named first, d1 on, and the extrudes' after them.
     let mut placed = Vec::new();
+    let mut dim_params: Vec<(usize, String)> = Vec::new();
     let mut unplaced = Vec::new();
     let mut next_param = 0u32;
     // What each placed across or up dimension sizes: the world axis, its value in mm, its
@@ -255,6 +258,7 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
                 let param = format!("d{}", next_param + 1);
                 if step.sketch.angle(placed_lines, degrees, &param, slack * scale) {
                     next_param += 1;
+                    dim_params.push((i, param.clone()));
                     angles.push((degrees, param));
                     done = true;
                     break;
@@ -323,6 +327,7 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
             match result {
                 Ok(Some((ax, lo, hi))) => {
                     next_param += 1;
+                    dim_params.push((i, param.clone()));
                     if let Some((shown, _)) = axes(step.role) {
                         let s = sign(step.role, shown[ax]);
                         let (a, b) = (s * lo, s * hi);
@@ -336,6 +341,7 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
                 }
                 Ok(None) => {
                     next_param += 1;
+                    dim_params.push((i, param.clone()));
                     done = true;
                     break 'passes;
                 }
@@ -619,7 +625,7 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
         "reserved_body_names": if outline.is_empty() { json!([]) } else { json!([body_name(name)]) },
         "units": "mm",
     });
-    Built { design, sketched, solid, cuts: made, placed, unplaced, linked: linked + linked_sizes, fillets: Vec::new(), radii, corners }
+    Built { design, sketched, solid, cuts: made, placed, unplaced, params: dim_params, linked: linked + linked_sizes, fillets: Vec::new(), radii, corners }
 }
 
 /// Which way a sketch's axis runs against the world axis it shows: the Front plane's sketch y is

@@ -456,6 +456,21 @@ pub(crate) fn assemble(mut out: Vec<Entity>, arrows: &[[Point; 2]], fills: usize
                 _ => e,
             })
             .collect()
+    } else if source == ScaleSource::Dimensions && given.is_none() {
+        // So too with the scale from the dimensions most agree on: lengths more than 8% off it
+        // (a number misread, or put on the wrong line). (Not diameters: a callout's leader is not
+        // drawn the diameter long.)
+        let m = measured.map_or(scale, |(m, _)| m);
+        found
+            .into_iter()
+            .map(|e| match (ratio(&e), &e.shape) {
+                (Some(r), Shape::Dimension { text: Some(text), at: Some(at), .. }) if (r / m - 1.0).abs() > 0.08 => {
+                    let span = text.chars().count() as f64 * 6.0;
+                    Entity { shape: Shape::Text { at: [at[0] - span / 2.0, at[1]], text: text.clone() }, layer: e.layer.clone(), style: e.style }
+                }
+                _ => e,
+            })
+            .collect()
     } else {
         found
     };
