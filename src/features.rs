@@ -340,6 +340,15 @@ pub fn find(drawing: &Drawing, layout: &Layout) -> Found {
     bosses.extend(outline_bosses(drawing, &used, &size, tol));
     cuts.extend(around_bosses(drawing, &used, &bosses, &cuts, tol));
 
+    // A turned part's one view: its circles centred on the centre line are holes across it (cut
+    // through, side to side); its other closed shapes are its steps, nothing to cut.
+    if let (true, Some([p, q])) = (layout.turned(), layout.turned) {
+        let (k, at) = if (p[1] - q[1]).abs() < (p[0] - q[0]).abs() { (1, p[1]) } else { (0, p[0]) };
+        cuts.retain(|c| {
+            matches!(c.kind, Kind::Hole { .. })
+                && c.entities.iter().any(|&e| drawing.entities[e].style == Style::Solid && matches!(drawing.entities[e].shape, Shape::Circle { centre, .. } if (centre[k] - at).abs() <= tol))
+        });
+    }
     explained.sort_unstable();
     explained.dedup();
     let hidden_total = used

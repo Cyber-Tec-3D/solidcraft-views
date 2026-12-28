@@ -132,6 +132,8 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
     // centre line goes on the sketch as a line, the view's points are held mirrored about it (so
     // a diameter across it moves both sides), and the regions along it are picked to turn.
     let mut turn: Option<(String, Vec<Point>)> = None;
+    // Cross holes cut from sketches of their own: the step and the circle's centre there.
+    let mut crossing: Vec<(usize, Point)> = Vec::new();
     if let (true, Some([p, q])) = (layout.turned(), layout.turned) {
         if let Some(k) = steps.iter().position(|st| st.role == Role::Front) {
             let placement = Placement { extent: steps[k].placement.extent, role: Role::Front, scale };
@@ -142,6 +144,34 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
                     steps[k].sketch.construction(&inner, true);
                     steps[k].sketch.construction(&hidden, false);
                     turn = Some((axis, vec![placement.place(pick)]));
+                    // Holes across the part, centred on the centre line (a pin's cross hole),
+                    // seen side-on as circles: each cut through from a sketch of its own (the
+                    // centre line on the view's sketch would split its circle), its circle
+                    // construction on the view's sketch, where its dimensions are placed.
+                    let (ka, at) = if (p[1] - q[1]).abs() < (p[0] - q[0]).abs() { (1, p[1]) } else { (0, p[0]) };
+                    let radius_across = 0.5 * if ka == 1 { geom::height(view.extent) } else { geom::width(view.extent) } * scale;
+                    for &e in &view.entities {
+                        let Shape::Circle { centre, .. } = drawing.entities[e].shape else { continue };
+                        if drawing.entities[e].style != Style::Solid || (centre[ka] - at).abs() > tol / scale {
+                            continue;
+                        }
+                        steps[k].sketch.construction(&[e], true);
+                        let own = sketch(drawing, &[e], &placement);
+                        let n = crossing.len() + 1;
+                        extrudes.push(Extrude {
+                            taper: 0.0,
+                            name: format!("Cross hole {n}"),
+                            operation: "cut",
+                            step: steps.len(),
+                            curves: Vec::new(),
+                            distance: 2.0 * radius_across,
+                            start: -radius_across,
+                            through: None,
+                            along: None,
+                        });
+                        crossing.push((steps.len(), placement.place(centre)));
+                        steps.push(Step { role: Role::Front, plane: plane(Role::Front), sketch: own, placement: Placement { extent: placement.extent, role: Role::Front, scale }, cut_only: Some(format!("Cross hole {n}")) });
+                    }
                 }
             }
         }
@@ -149,7 +179,7 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
 
     // Two views make a solid between them; one view does with a thickness, or turned.
     let solid = extrudes.len() >= 2 || (extrudes.len() == 1 && (layout.flat() || turn.is_some()));
-    let mut made = 0;
+    let mut made = if solid { crossing.len() } else { 0 };
     if solid {
         let mut counts: HashMap<&str, u32> = HashMap::default();
         // (A turned part's one view shows no holes or pockets to cut: its inner lines are its
@@ -464,6 +494,16 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
         }
     }
     linked_sizes += linked_sizes_across;
+    // A cross hole's diameter, placed on the view's sketch, drives its own sketch's circle.
+    for &(k, centre) in &crossing {
+        let found = rounds.iter().find(|(role, c, _, _)| *role == Role::Front && (c[0] - centre[0]).hypot(c[1] - centre[1]) < 1e-3).map(|(_, _, r, d)| (*r, d.clone()));
+        let Some((r, diameter)) = found else { continue };
+        let Some(&(_, _, curve)) = steps[k].sketch.round.first() else { continue };
+        if steps[k].sketch.diameter_of(curve, 2.0 * r, &format!("d{}", next_param + 1), &diameter) {
+            next_param += 1;
+            linked_sizes += 1;
+        }
+    }
     // A circle's diameter drives the lines at its sides in the other views (a boss's or a hole's
     // sides), and keeps them either side of its centre.
     let radii: Vec<(Role, f64, String)> = rounds
@@ -573,8 +613,9 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
             names.push(format!("d{next_param}"));
         }
         // A cut that starts inside the part starts this far along the plane's normal; the
-        // offset is a parameter of its own.
-        if e.start > 1e-6 {
+        // offset is a parameter of its own. (One that starts behind the plane: a turned part's
+        // cross hole, from one side of the centre line to the other.)
+        if e.start > 1e-6 || (e.start < -1e-6 && !overshoot) {
             extent["start_offset"] = json!(start);
             *next_param += 1;
             names.push(format!("d{next_param}"));
