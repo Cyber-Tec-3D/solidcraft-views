@@ -134,7 +134,9 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
     let mut turn: Option<(String, Vec<Point>)> = None;
     // Cross holes cut from sketches of their own: the step and the circle's centre there.
     let mut crossing: Vec<(usize, Point)> = Vec::new();
-    if let (true, Some([p, q])) = (layout.turned(), layout.turned) {
+    // (Only when a solid is asked for: the sketches alone, handed over when the part cannot be
+    // made, are not turned.)
+    if let (true, true, Some([p, q])) = (solid, layout.turned(), layout.turned) {
         if let Some(k) = steps.iter().position(|st| st.role == Role::Front) {
             let placement = Placement { extent: steps[k].placement.extent, role: Role::Front, scale };
             let view = layout.view(Role::Front).expect("the front view");
@@ -153,6 +155,10 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
                     for &e in &view.entities {
                         let Shape::Circle { centre, .. } = drawing.entities[e].shape else { continue };
                         if drawing.entities[e].style != Style::Solid || (centre[ka] - at).abs() > tol / scale {
+                            continue;
+                        }
+                        // (Only the holes asked for: none when the part is built without its cuts.)
+                        if !cuts.iter().any(|c| c.entities.contains(&e)) {
                             continue;
                         }
                         steps[k].sketch.construction(&[e], true);
@@ -2083,6 +2089,30 @@ mod tests {
         let l = views::find(&d, None);
         let cuts = crate::features::find(&d, &l).cuts;
         build(name.trim_end_matches(".dxf"), &d, &l, 1.0, true, &cuts)
+    }
+
+    #[test]
+    fn a_turned_parts_fallbacks_are_not_turned_or_cut() {
+        let open = |name: &str| {
+            let d = dxf::read(&std::fs::read(format!("{}/tests/drawings/real/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap()).unwrap();
+            let mut l = views::find(&d, None);
+            l.set_thickness(&d, None);
+            let cuts = crate::features::find(&d, &l).cuts;
+            (d, l, cuts)
+        };
+        let names = |b: &Built| -> Vec<String> { b.design["features"].as_array().unwrap().iter().filter(|f| f["type"] != "sketch").map(|f| f["name"].as_str().unwrap().to_string()).collect() };
+        // Turned and cut as asked.
+        let (d, l, cuts) = open("cross-pin.dxf");
+        let b = build("cross-pin", &d, &l, 1.0, true, &cuts);
+        assert!(b.solid && b.turned);
+        assert_eq!(names(&b), vec!["Front view turned", "Cross hole 1"]);
+        // Without its cuts (they broke it): turned, no cross hole.
+        let b = build("cross-pin", &d, &l, 1.0, true, &[]);
+        assert_eq!(names(&b), vec!["Front view turned"]);
+        // The sketches alone (no solid could be made): nothing turned or cut, and no part claimed.
+        let b = build("cross-pin", &d, &l, 1.0, false, &[]);
+        assert!(!b.solid && !b.turned);
+        assert!(names(&b).is_empty(), "{:?}", names(&b));
     }
 
     fn extrudes(b: &Built) -> Vec<(String, String, String)> {
