@@ -94,6 +94,10 @@ pub struct Layout {
     /// The part's thickness (drawing units) when the drawing has one view, as a plate's does:
     /// from the import form or a note such as "6 MM PLATE". The view is then its top view.
     pub thickness: Option<(f64, Source)>,
+    /// A drawing of one view that is a turned part's side view: the centre line it is
+    /// symmetrical about, which diameters ("Ø") are measured across (drawing units, its ends
+    /// past the view's). The part is the view's half on one side turned about it.
+    pub turned: Option<[Point; 2]>,
     /// The views' roles were given in the import form, not worked out.
     pub roles_given: bool,
     /// The views line up only roughly, not exactly (a drafting slip): by up to this much
@@ -146,7 +150,7 @@ pub fn find(drawing: &Drawing, setting: Option<Projection>) -> Layout {
             (None, None) => (Projection::First, Source::Assumed),
         },
     };
-    let empty = Layout { views: Vec::new(), border: Vec::new(), projection, source, loose: 0, annotation: 0, thickness: None, roles_given: false, rough: 0.0, apart: Vec::new(), same_face: Vec::new() };
+    let empty = Layout { views: Vec::new(), border: Vec::new(), projection, source, loose: 0, annotation: 0, thickness: None, turned: None, roles_given: false, rough: 0.0, apart: Vec::new(), same_face: Vec::new() };
     let Some(all) = pieces.iter().filter_map(|(_, s, _)| geom::extent_of(s)).reduce(geom::union) else {
         return empty;
     };
@@ -294,7 +298,7 @@ pub fn find(drawing: &Drawing, setting: Option<Projection>) -> Layout {
     });
 
     // 4 and 5.
-    let mut layout = Layout { views, border, projection, source, loose, annotation, thickness: None, roles_given: false, rough: 0.0, apart: Vec::new(), same_face: Vec::new() };
+    let mut layout = Layout { views, border, projection, source, loose, annotation, thickness: None, turned: None, roles_given: false, rough: 0.0, apart: Vec::new(), same_face: Vec::new() };
     name_views(&mut layout, tol);
     sections_apart(drawing, &mut layout, tol);
     same_face(drawing, &mut layout);
@@ -1359,6 +1363,76 @@ fn name_views(layout: &mut Layout, tol: f64) {
     views.sort_by_key(|v| rank(v.role));
 }
 
+/// A one-view drawing's centre line that the view is a turned part's side view about: a centre
+/// line level or upright across the whole view, inside it, the view's lines symmetrical about
+/// it, and a diameter ("Ø") measured across it, from a point to its mirror. Its ends are moved
+/// past the view's, so it runs through all the part's end faces.
+fn turned_axis(drawing: &Drawing, view: &View) -> Option<[Point; 2]> {
+    let [lo, hi] = view.extent;
+    let size = geom::width(view.extent).max(geom::height(view.extent));
+    let tol = (size * 1e-3 + 1e-6).max(2.0 * drawing.precision);
+    // The view's own line ends, sorted, to find a point's mirror among them.
+    let mut ends: Vec<Point> = view
+        .entities
+        .iter()
+        .filter(|&&i| drawing.entities[i].style == Style::Solid)
+        .flat_map(|&i| geom::segments(&drawing.entities[i].shape))
+        .flat_map(|s| [s[0], s[s.len() - 1]])
+        .collect();
+    if ends.len() < 4 {
+        return None;
+    }
+    ends.sort_by(|a, b| a[0].total_cmp(&b[0]));
+    let has = |p: Point| {
+        let from = ends.partition_point(|q| q[0] < p[0] - tol);
+        ends[from..].iter().take_while(|q| q[0] <= p[0] + tol).any(|q| (q[1] - p[1]).abs() <= tol)
+    };
+    for e in &drawing.entities {
+        if e.style != Style::Centre {
+            continue;
+        }
+        let Shape::Line { a, b } = e.shape else { continue };
+        // Level (k = 1: its y is the axis) or upright (k = 0: its x is).
+        let k = if (a[1] - b[1]).abs() <= tol { 1 } else if (a[0] - b[0]).abs() <= tol { 0 } else { continue };
+        let along = 1 - k;
+        let at = (a[k] + b[k]) / 2.0;
+        let (from, to) = (a[along].min(b[along]), a[along].max(b[along]));
+        // Across the whole view, inside it, not along its edge.
+        if from > lo[along] + tol || to < hi[along] - tol || at <= lo[k] + 10.0 * tol || at >= hi[k] - 10.0 * tol {
+            continue;
+        }
+        let mirror = |p: Point| {
+            let mut q = p;
+            q[k] = 2.0 * at - p[k];
+            q
+        };
+        if !ends.iter().all(|&p| has(mirror(p))) {
+            continue;
+        }
+        // A diameter measured across it, end to mirrored end.
+        let across = drawing.entities.iter().any(|d| {
+            let Shape::Dimension { kind, text, from: Some(f), to: Some(t), .. } = &d.shape else { return false };
+            let marked = *kind == DimensionKind::Diameter || text.as_deref().is_some_and(|t| {
+                let t = t.to_uppercase();
+                t.contains('Ø') || t.contains('⌀') || t.contains("%%C") || t.contains("DIA")
+            });
+            marked && (f[along] - t[along]).abs() <= tol && ((f[k] + t[k]) / 2.0 - at).abs() <= tol && (f[k] - t[k]).abs() > tol
+        });
+        if !across {
+            continue;
+        }
+        let past = 0.05 * (hi[along] - lo[along]);
+        let mut p = [0.0; 2];
+        let mut q = [0.0; 2];
+        p[k] = at;
+        q[k] = at;
+        p[along] = lo[along] - past;
+        q[along] = hi[along] + past;
+        return Some([p, q]);
+    }
+    None
+}
+
 impl Layout {
     pub fn view(&self, role: Role) -> Option<&View> {
         self.views.iter().find(|v| v.role == role)
@@ -1374,6 +1448,8 @@ impl Layout {
         let x = front.or(plan).map(|v| geom::width(v.extent));
         let y = plan.map(|v| geom::height(v.extent)).or(side.map(|v| geom::width(v.extent)));
         let z = front.or(side).map(|v| geom::height(v.extent));
+        // A turned part is as deep as it is wide across its axis.
+        let y = y.or(self.turned.and_then(|[a, b]| if (a[1] - b[1]).abs() < (a[0] - b[0]).abs() { z } else { x }));
         let t = self.thickness.map(|(t, _)| t);
         [x.or(t), y.or(t), z.or(t)]
     }
@@ -1396,7 +1472,14 @@ impl Layout {
             if !self.roles_given {
                 self.views[used[0]].role = Role::Top;
             }
+        } else if self.views[used[0]].role == Role::Front {
+            self.turned = turned_axis(drawing, &self.views[used[0]]);
         }
+    }
+
+    /// One view of a turned part: see `turned`.
+    pub fn turned(&self) -> bool {
+        self.turned.is_some() && self.thickness.is_none() && self.views.iter().filter(|v| v.role != Role::Other).count() == 1
     }
 
     /// One view and a thickness: see `set_thickness`.
@@ -1740,6 +1823,27 @@ mod tests {
     fn layout(name: &str, setting: Option<Projection>) -> Layout {
         let path = format!("{}/tests/drawings/{name}", env!("CARGO_MANIFEST_DIR"));
         find(&dxf::read(&std::fs::read(path).unwrap()).unwrap(), setting)
+    }
+
+    #[test]
+    fn a_one_view_shaft_with_diameters_across_its_centre_line_is_turned() {
+        let path = format!("{}/tests/drawings/real/turned-shaft.dxf", env!("CARGO_MANIFEST_DIR"));
+        let d = dxf::read(&std::fs::read(path).unwrap()).unwrap();
+        let mut l = find(&d, None);
+        l.set_thickness(&d, None);
+        assert!(l.turned());
+        let [a, b] = l.turned.unwrap();
+        assert!((a[1] - 50.0).abs() < 1e-9 && (b[1] - 50.0).abs() < 1e-9 && a[0] < 10.0 && b[0] > 85.0);
+        // Without the "Ø" marks, the same outline could be a flat plate: not turned.
+        let mut plain = d.clone();
+        for e in &mut plain.entities {
+            if let Shape::Dimension { text, .. } = &mut e.shape {
+                *text = Some("<>".into());
+            }
+        }
+        let mut l = find(&plain, None);
+        l.set_thickness(&plain, None);
+        assert!(!l.turned());
     }
 
     fn roles(l: &Layout) -> Vec<(&'static str, [f64; 2])> {

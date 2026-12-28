@@ -1354,6 +1354,27 @@ def turned_pin():
     return doc
 
 
+def turned_shaft():
+    """A shaft turned in three steps drawn in one view alone, as a lathe drawing often is: its
+    side view, a centre line through it, the steps' lengths and their diameters ("Ø") measured
+    across the centre line. The small end is chamfered 1 x 45, a line drawn across where the
+    chamfer starts. Volume: pi (15^2 20 + 20^2 30 + 10^2 25) less the chamfer's ring."""
+    doc, msp = setup(layers=[("CENTRE", "CENTER", 1)])
+    outline = [(10, 35), (30, 35), (30, 30), (60, 30), (60, 40), (84, 40), (85, 41),
+               (85, 59), (84, 60), (60, 60), (60, 70), (30, 70), (30, 65), (10, 65)]
+    for a, b in zip(outline, outline[1:] + outline[:1]):
+        line(msp, a, b)
+    line(msp, (30, 35), (30, 65)); line(msp, (60, 40), (60, 60)); line(msp, (84, 40), (84, 60))
+    line(msp, (5, 50), (90, 50), layer="CENTRE")
+    dim(msp, (10, 20), (10, 35), (30, 30), layer="0")
+    dim(msp, (30, 20), (30, 30), (60, 30), layer="0")
+    dim(msp, (10, 14), (10, 35), (85, 41), layer="0")
+    dim(msp, (4, 35), (10, 35), (10, 65), angle=90, text="%%c<>", layer="0")
+    dim(msp, (45, 30), (45, 30), (45, 70), angle=90, text="%%c<>", layer="0")
+    dim(msp, (95, 40), (84, 40), (84, 60), angle=90, text="%%c<>", layer="0")
+    return doc
+
+
 DRAWINGS = {
     "counterbored-block": counterbored_block,
     "fraction-block": fraction_block,
@@ -1396,6 +1417,7 @@ DRAWINGS = {
     "noted-sheet": noted_sheet,
     "stepped-shaft": stepped_shaft,
     "turned-pin": turned_pin,
+    "turned-shaft": turned_shaft,
     "misread-thickness": misread_thickness,
 }
 

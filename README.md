@@ -106,6 +106,14 @@ new design with:
   corners R15, the block taller with its pocket staying at the top, or the countersink 120°,
   and the solid follows.
 
+**One view of a turned part.** Shafts, pins and bushes are often drawn as their side view
+alone, with a centre line through it and their diameters ("Ø") measured across it. When the
+drawing has one view, no thickness, and the view is symmetrical about a level or upright centre
+line that a diameter is measured across, the view's half on one side is turned a full circle
+about the centre line (a Revolve). The centre line is a line of the sketch and each point is
+held mirrored about it, so a diameter changed moves both sides and the steps' lengths move
+along it. A chamfer or round drawn on the outline is part of what is turned.
+
 **One view and a thickness.** Plates, gaskets, brackets cut from sheet and quick field sketches
 are often drawn as one view with the thickness in a note. When the drawing has one view and a
 thickness, the view is taken as the plate's top face (on the Top plane, XY) and extruded that

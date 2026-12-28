@@ -47,6 +47,8 @@ pub struct Built {
     /// Radius dimensions on a sharp corner (a round too small to trace), left for the corner's
     /// fillet: entity indexes, neither placed nor unplaced yet.
     pub corners: Vec<usize>,
+    /// Made by turning its one view about its centre line (a turned part).
+    pub turned: bool,
 }
 
 /// One view's sketch to write, and the extrude after it.
@@ -126,12 +128,32 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
         steps.push(Step { role, plane: plane(role), sketch, placement, cut_only: None });
     }
 
-    // Two views make a solid between them; one view does with a thickness.
-    let solid = extrudes.len() >= 2 || (extrudes.len() == 1 && layout.flat());
+    // A turned part's one view: its half on one side of the centre line, turned about it. The
+    // centre line goes on the sketch as a line, the view's points are held mirrored about it (so
+    // a diameter across it moves both sides), and the regions along it are picked to turn.
+    let mut turn: Option<(String, Vec<Point>)> = None;
+    if let (true, Some([p, q])) = (layout.turned(), layout.turned) {
+        if let Some(k) = steps.iter().position(|st| st.role == Role::Front) {
+            let placement = Placement { extent: steps[k].placement.extent, role: Role::Front, scale };
+            let view = layout.view(Role::Front).expect("the front view");
+            let tol = 1e-3 * (geom::width(view.extent).max(geom::height(view.extent))) * scale + 1e-6;
+            if let Some((pick, inner)) = turn_picks(drawing, view, [p, q]) {
+                if let Some(axis) = steps[k].sketch.turn_about(placement.place(p), placement.place(q), tol) {
+                    steps[k].sketch.construction(&inner);
+                    turn = Some((axis, vec![placement.place(pick)]));
+                }
+            }
+        }
+    }
+
+    // Two views make a solid between them; one view does with a thickness, or turned.
+    let solid = extrudes.len() >= 2 || (extrudes.len() == 1 && (layout.flat() || turn.is_some()));
     let mut made = 0;
     if solid {
         let mut counts: HashMap<&str, u32> = HashMap::default();
-        for cut in cuts {
+        // (A turned part's one view shows no holes or pockets to cut: its inner lines are its
+        // steps' edges.)
+        for cut in cuts.iter().filter(|_| turn.is_none()) {
             let Some(k) = steps.iter().position(|s| s.role == cut.role) else { continue };
             // A circle no line draws (a counterbore only a note gives): drawn on the view's
             // sketch for this cut.
@@ -594,6 +616,7 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
     // (A drawing traced from pixels or a page's curves, whose rounds are where the ink was, not
     // where their tangencies put them: their levels are held too.)
     let traced = drawing.precision > 0.0;
+    let role_of: Vec<Role> = steps.iter().map(|st| st.role).collect();
     for (k, step) in steps.into_iter().enumerate() {
         let sketch_id = next_id;
         next_id += 1;
@@ -608,6 +631,24 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
         }));
         sketch_ids.push(sketch_id);
         for &e in outline.iter().filter(|&&e| extrudes[e].step == k) {
+            if let (Some((axis, picks)), Role::Front) = (&turn, role_of[k]) {
+                next_param += 1;
+                features.push(json!({
+                    "angle": "360 deg",
+                    "axis": {"curve": axis, "sketch": sketch_id, "type": "sketch_line"},
+                    "id": next_id,
+                    "name": "Front view turned",
+                    "operation": "new_body",
+                    "param_names": [format!("d{next_param}")],
+                    "profiles": {"points": picks, "type": "points"},
+                    "sketch": sketch_id,
+                    "suppressed": false,
+                    "type": "revolve",
+                    "body_names": [body_name(name)],
+                }));
+                next_id += 1;
+                continue;
+            }
             write_extrude(&extrudes[e], sketch_id, &mut next_id, &mut next_param, &mut features, &mut linked);
         }
     }
@@ -626,7 +667,53 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
         "reserved_body_names": if outline.is_empty() { json!([]) } else { json!([body_name(name)]) },
         "units": "mm",
     });
-    Built { design, sketched, solid, cuts: made, placed, unplaced, params: dim_params, linked: linked + linked_sizes, fillets: Vec::new(), radii, corners }
+    Built { design, sketched, solid, cuts: made, placed, unplaced, params: dim_params, linked: linked + linked_sizes, fillets: Vec::new(), radii, corners, turned: solid && turn.is_some() }
+}
+
+/// How to turn a turned part's view about its centre line `axis` (drawing units): a point to
+/// pick its half by, just to one side of the centre line midway between the end faces (the
+/// first and last lines crossing it), and the lines crossing it between them (the steps' and
+/// chamfers' edges), which are made construction so the half is one region. None where fewer
+/// than two lines cross it (a bore along it: not turned).
+fn turn_picks(drawing: &Drawing, view: &crate::views::View, axis: [Point; 2]) -> Option<(Point, Vec<usize>)> {
+    let [p, q] = axis;
+    let (k, at) = if (p[1] - q[1]).abs() < (p[0] - q[0]).abs() { (1, p[1]) } else { (0, p[0]) };
+    let along = 1 - k;
+    let half = (if k == 1 { geom::height(view.extent) } else { geom::width(view.extent) }) / 2.0;
+    let tol = 1e-3 * 2.0 * half + 1e-9;
+    let mut cross: Vec<(f64, usize)> = Vec::new();
+    for &i in &view.entities {
+        let e = &drawing.entities[i];
+        if e.style != Style::Solid {
+            continue;
+        }
+        for seg in geom::segments(&e.shape) {
+            for w in seg.windows(2) {
+                let (s0, s1) = (w[0][k] - at, w[1][k] - at);
+                if (s0 > tol && s1 > tol) || (s0 < -tol && s1 < -tol) || (s0.abs() <= tol && s1.abs() <= tol) {
+                    continue;
+                }
+                let t = if (s1 - s0).abs() < 1e-12 { 0.0 } else { (-s0 / (s1 - s0)).clamp(0.0, 1.0) };
+                cross.push((w[0][along] + t * (w[1][along] - w[0][along]), i));
+            }
+        }
+    }
+    let lo = cross.iter().map(|c| c.0).fold(f64::MAX, f64::min);
+    let hi = cross.iter().map(|c| c.0).fold(f64::MIN, f64::max);
+    if cross.len() < 2 || hi - lo <= tol {
+        return None;
+    }
+    let mut inner: Vec<usize> = Vec::new();
+    for &(_, i) in &cross {
+        let all_inside = cross.iter().filter(|c| c.1 == i).all(|c| c.0 > lo + tol && c.0 < hi - tol);
+        if all_inside && !inner.contains(&i) {
+            inner.push(i);
+        }
+    }
+    let mut c = [0.0; 2];
+    c[along] = (lo + hi) / 2.0;
+    c[k] = at + 0.05 * half;
+    Some((c, inner))
 }
 
 /// Which way a sketch's axis runs against the world axis it shows: the Front plane's sketch y is
@@ -1608,6 +1695,47 @@ impl Sketch {
         true
     }
 
+    /// Puts a turned part's centre line `a`–`b` on the sketch and holds each point mirrored about
+    /// it with its mirror (within `tol`): the line's id.
+    fn turn_about(&mut self, a: Point, b: Point, tol: f64) -> Option<String> {
+        let before = self.pos.len();
+        let id = self.line(a, b, false)?;
+        let l = self.curves.len() - 1;
+        let (k, at) = if (a[1] - b[1]).abs() < (a[0] - b[0]).abs() { (1, a[1]) } else { (0, a[0]) };
+        let mut order: Vec<usize> = (1..before).collect();
+        order.sort_by(|&i, &j| self.pos[i][0].total_cmp(&self.pos[j][0]));
+        let mut pairs = Vec::new();
+        for i in 1..before {
+            let p = self.pos[i];
+            if (p[k] - at).abs() <= tol {
+                continue;
+            }
+            let mut m = p;
+            m[k] = 2.0 * at - p[k];
+            let from = order.partition_point(|&j| self.pos[j][0] < m[0] - tol);
+            let found = order[from..].iter().copied().take_while(|&j| self.pos[j][0] <= m[0] + tol).find(|&j| j != i && (self.pos[j][1] - m[1]).abs() <= tol);
+            if let Some(j) = found.filter(|&j| i < j) {
+                pairs.push((i, j));
+            }
+        }
+        for (i, j) in pairs {
+            let n = self.next("k");
+            self.constraints.push(json!({"id": format!("k{n}"), "l": l, "p": i, "q": j, "type": "symmetric"}));
+        }
+        Some(id)
+    }
+
+    /// Makes the curves `entities` became construction.
+    fn construction(&mut self, entities: &[usize]) {
+        for e in entities {
+            for id in self.of_entity.get(e).cloned().unwrap_or_default() {
+                if let Some(c) = self.curves.iter_mut().find(|c| c["id"] == id.as_str()) {
+                    c["construction"] = json!(true);
+                }
+            }
+        }
+    }
+
     fn line(&mut self, a: Point, b: Point, construction: bool) -> Option<String> {
         if (a[0] - b[0]).abs() < 1e-6 && (a[1] - b[1]).abs() < 1e-6 {
             return None;
@@ -1727,6 +1855,15 @@ impl Sketch {
                 (Some("coincident"), Some(p), Some(q)) => ties.push((None, p, q)),
                 (Some("distance_x"), Some(p), Some(q)) => ties.push((Some(0), p, q)),
                 (Some("distance_y"), Some(p), Some(q)) => ties.push((Some(1), p, q)),
+                // Points held mirrored about a level or upright line (a turned part's centre
+                // line): their levels across it go with each other and with the line's, so one
+                // hold places them all and a diameter moves both sides.
+                (Some("symmetric"), Some(p), Some(q)) if k["l"].as_u64().and_then(|l| held.get(&(l as usize))).is_some() => {
+                    let l = k["l"].as_u64().unwrap() as usize;
+                    let ax = held[&l];
+                    ties.push((Some(ax), p, q));
+                    ties.push((Some(ax), p, self.curves[l]["a"].as_u64().unwrap() as usize));
+                }
                 // A point held on a level or upright line is at that line's level; where along
                 // it is its own.
                 (Some("point_on_curve"), Some(p), None) if k["c"].as_u64().and_then(|c| held.get(&(c as usize))).is_some() => {

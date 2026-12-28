@@ -1,0 +1,19 @@
+{
+  "entry": "drawing",
+  "description": "The one-view turned shaft printed as a PDF, its diameters' marks as text: symmetrical about its centre line, with its diameters measured across it, so its half is turned about the centre line.",
+  "file": "drawings/pdf/turned-shaft.pdf",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 59659.89168922137
+      }
+    },
+    "reply": {
+      "loss_report": {
+        "summary": "Made the part from its one view, turned about its centre line and placed 6 dimensions."
+      }
+    },
+    "tolerance": 1e-06
+  }
+}

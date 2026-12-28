@@ -170,6 +170,8 @@ impl Report {
         });
         let summary = if let (true, Some((t, from))) = (built.solid, &thickness) {
             format!("Made the part from its one view as a plate {t} thick ({from}){done_text}.")
+        } else if built.solid && built.turned {
+            format!("Made the part from its one view, turned about its centre line{done_text}.")
         } else if built.solid {
             if layout.roles_given {
                 format!("Made the part from its {} views{done_text} (views as chosen).", list(&names))
@@ -283,6 +285,9 @@ impl Report {
         if !built.solid && problem.is_none() && layout.views.len() == 1 && layout.thickness.is_none() {
             item("info", "One view", file.into(), "If the part is a plate, give its thickness when you open the drawing (or write one on it, such as \"6 MM PLATE\") and it is made as a solid.".into(), "one-view");
         }
+        if built.solid && built.turned {
+            item("info", "Turned", file.into(), "The one view is a turned part's side view: symmetrical about its centre line, with diameters measured across it. Its half on one side is turned a full circle about the centre line. Diameters stay either side of the centre line when changed.".into(), "turned");
+        }
         if let (true, Some((t, from))) = (built.solid, &thickness) {
             item("info", "Thickness", file.into(), format!("{t} ({from}): the one view is the plate's top face, extruded this thick. The parameter `thickness` changes it."), "thickness");
         }
@@ -356,7 +361,7 @@ impl Report {
             message.push('.');
             item("info", "Hole notes", text.clone(), message, "hole-note");
         }
-        if found.unsure > 0 {
+        if found.unsure > 0 && !built.turned {
             item("info", "Shapes not cut", file.into(), format!("{} inside the views have nothing in the other views showing how deep they go, so they were not cut.", plural(found.unsure, "closed shape")), "cut-unsure");
         }
         if built.solid && found.unused_hidden > 0 {
