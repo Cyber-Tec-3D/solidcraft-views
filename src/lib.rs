@@ -221,7 +221,8 @@ impl Guest for Importer {
             if !corners.is_empty() {
                 let expected = layout.part_size().map(|v| v.map(|v| v * scale));
                 let mut trial = design::build(stem, &sharp, &sharp_layout, scale, true, &found.cuts);
-                if trial.cuts == built.cuts && check(&trial.design, expected).is_ok() {
+                let sharp_volume = check(&trial.design, expected);
+                if trial.cuts == built.cuts && sharp_volume.is_ok() {
                     if let Ok(listing) = list_edges(&trial.design) {
                         let edges = fillets::edges(&listing);
                         let biggest = layout.part_size().iter().flatten().fold(0.0f64, |a, b| a.max(*b));
@@ -251,7 +252,13 @@ impl Guest for Importer {
                         }
                         if !made.is_empty() {
                             if let (Ok(after), Ok(before)) = (check(&trial.design, expected), check(&built.design, expected)) {
-                                if (after - before).abs() <= 0.005 * before {
+                                // A turned part's round end edge, drawn chamfered or round in a
+                                // side view: the drawn corner, cut straight through, takes off
+                                // less than the ring it really is. There, the size to match is
+                                // the sharp part's less the rings.
+                                let rings: f64 = made.iter().filter_map(|m| m.ring.map(|r| fillets::ring_volume(m.chamfer, m.size, r))).sum();
+                                let turned = rings > 0.0 && sharp_volume.as_ref().is_ok_and(|&v| (after - (v - rings)).abs() <= 0.005 * before);
+                                if (after - before).abs() <= 0.005 * before || turned {
                                     trial.fillets = made.iter().map(|m| (m.chamfer, m.size, partly.contains(&m.name))).collect();
                                     trial.placed.extend(made.iter().filter_map(|m| m.dim));
                                     built = trial;

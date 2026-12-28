@@ -148,20 +148,28 @@ pub fn sharpen(drawing: &Drawing, layout: &Layout, cuts: &[Cut], scale: f64) -> 
                 continue;
             }
             let (m0, m1) = (ends_at(&sharp, ca, c), ends_at(&sharp, cb, c));
-            let ([(l0, a0, far0)], [(l1, a1, far1)]) = (m0.as_slice(), m1.as_slice()) else { continue };
-            let (l0, a0, far0, l1, a1, far1) = (*l0, *a0, *far0, *l1, *a1, *far1);
-            if l0 == l1 {
-                continue;
-            }
+            // The two edges the chamfer joins, one at each end, square to each other. A line
+            // at an end besides its edge must run along the other edge's way: the chamfer's edge
+            // with the face beside it, seen side-on (a turned part's chamfered end drawn as a
+            // line across it where the chamfer starts).
+            let along = |m: &[(usize, bool, Point)], skip: usize, end: Point, d: Point| {
+                m.iter().filter(|e| e.0 != skip).all(|&(_, _, far)| {
+                    let v = [far[0] - end[0], far[1] - end[1]];
+                    (v[0] * d[1] - v[1] * d[0]).abs() <= 0.02 * v[0].hypot(v[1]) * d[0].hypot(d[1])
+                })
+            };
+            let pick = m0.iter().flat_map(|e0| m1.iter().map(move |e1| (*e0, *e1))).find(|&((l0, _, far0), (l1, _, far1))| {
+                let (d0, d1) = ([ca[0] - far0[0], ca[1] - far0[1]], [cb[0] - far1[0], cb[1] - far1[1]]);
+                let (n0, n1) = (d0[0].hypot(d0[1]), d1[0].hypot(d1[1]));
+                l0 != l1
+                    && n0 >= 2.0 * len
+                    && n1 >= 2.0 * len
+                    && (d0[0] * d1[0] + d0[1] * d1[1]).abs() <= 0.02 * n0 * n1
+                    && along(&m0, l0, ca, d1)
+                    && along(&m1, l1, cb, d0)
+            });
+            let Some(((l0, a0, far0), (l1, a1, far1))) = pick else { continue };
             let (d0, d1) = ([ca[0] - far0[0], ca[1] - far0[1]], [cb[0] - far1[0], cb[1] - far1[1]]);
-            let (n0, n1) = (d0[0].hypot(d0[1]), d1[0].hypot(d1[1]));
-            if n0 < 2.0 * len || n1 < 2.0 * len {
-                continue;
-            }
-            // Square to each other.
-            if (d0[0] * d1[0] + d0[1] * d1[1]).abs() > 0.02 * n0 * n1 {
-                continue;
-            }
             let cross = d0[0] * d1[1] - d0[1] * d1[0];
             let w = [far1[0] - far0[0], far1[1] - far0[1]];
             let t = (w[0] * d1[1] - w[1] * d1[0]) / cross;
@@ -270,11 +278,13 @@ fn split_polylines(drawing: &mut Drawing, layout: &mut Layout, cuts: &[Cut]) {
     }
 }
 
-/// A straight edge of the solid: its ends and middle, mm.
+/// An edge of the solid: its ends and middle, mm.
 pub struct Edge {
     pub start: [f64; 3],
     pub end: [f64; 3],
     pub mid: [f64; 3],
+    /// Not straight: its middle off the line between its ends (a piece of a circle).
+    pub curved: bool,
     /// SolidCraft's name for it (the faces it joins), which follows it when sizes change.
     pub name: Option<String>,
 }
@@ -295,7 +305,7 @@ pub fn edges(listing: &Value) -> Vec<Edge> {
                     let half = [(start[0] + end[0]) / 2.0, (start[1] + end[1]) / 2.0, (start[2] + end[2]) / 2.0];
                     let off = (0..3).map(|k| (half[k] - mid[k]).powi(2)).sum::<f64>().sqrt();
                     let len = e["length"].as_f64()?;
-                    (len > 0.0 && off <= 1e-6 * len.max(1.0)).then_some(Edge { start, end, mid, name: e["name"].as_str().map(str::to_string) })
+                    (len > 0.0).then_some(Edge { start, end, mid, curved: off > 1e-6 * len.max(1.0), name: e["name"].as_str().map(str::to_string) })
                 })
                 .collect()
         })
@@ -316,6 +326,8 @@ pub struct Made {
     pub chamfer: bool,
     pub size: f64,
     pub dim: Option<usize>,
+    /// On a turned part's round end edge: the edge's radius (mm), for the ring it takes off.
+    pub ring: Option<f64>,
 }
 
 pub fn add(design: &mut Value, fillets: &[Fillet], edges: &[Edge], radii: &[(Role, f64, String)], scale: f64, tol: f64, round: impl Fn(f64) -> f64) -> Vec<Made> {
@@ -331,7 +343,7 @@ pub fn add(design: &mut Value, fillets: &[Fillet], edges: &[Edge], radii: &[(Rol
             .iter()
             .filter(|e| {
                 let runs_along = (0..3).filter(|&k| k != d).all(|k| (e.start[k] - e.end[k]).abs() <= tol);
-                runs_along && (e.start[d] - e.end[d]).abs() > tol && (e.mid[a0] - at[0]).abs() <= tol && (e.mid[a1] - at[1]).abs() <= tol
+                !e.curved && runs_along && (e.start[d] - e.end[d]).abs() > tol && (e.mid[a0] - at[0]).abs() <= tol && (e.mid[a1] - at[1]).abs() <= tol
             })
             .collect();
         // One corner line: the edges in line with the one nearest the corner (a scan's corner
@@ -342,15 +354,23 @@ pub fn add(design: &mut Value, fillets: &[Fillet], edges: &[Edge], radii: &[(Rol
             Some(n) => found.into_iter().filter(|e| (e.mid[a0] - n.mid[a0]).hypot(e.mid[a1] - n.mid[a1]) <= 1e-3 * tol.max(1.0) + 1e-6).collect(),
             None => found,
         };
+        // No straight edge there: a turned part's end, its corner going round the axis. The
+        // round edges in the plane across the corner's line (on the view's first axis, at the
+        // corner) on a circle whose top or bottom is the corner: the edge seen side-on.
+        let (found, ring) = if found.is_empty() { round_edges(edges, a0, a1, at, tol) } else { (found, None) };
         // Each by its point and, so the fillet keeps to it when sizes change, its name.
         if found.is_empty() || found.iter().any(|e| e.name.is_none()) {
             continue;
         }
         let picks: Vec<[f64; 3]> = found.iter().map(|e| e.mid).collect();
         let names: Vec<&str> = found.iter().filter_map(|e| e.name.as_deref()).collect();
+        // (Both ends of a turned part's side view see the same round edge: once is enough.)
+        if ring.is_some() && features.iter().any(|f: &Value| f["edge_names"].as_array().is_some_and(|a| a.iter().any(|n| n.as_str().is_some_and(|n| names.contains(&n))))) {
+            continue;
+        }
         let radius = round(f.radius * scale);
         let n = 1 + made.iter().filter(|m| m.chamfer == f.chamfer).count();
-        made.push(Made { name: format!("{} {n}", if f.chamfer { "Chamfer" } else { "Fillet" }), chamfer: f.chamfer, size: radius, dim: f.dim });
+        made.push(Made { name: format!("{} {n}", if f.chamfer { "Chamfer" } else { "Fillet" }), chamfer: f.chamfer, size: radius, dim: f.dim, ring });
         if f.chamfer {
             features.push(json!({
                 "distance": crate::design::number(radius),
@@ -386,6 +406,53 @@ pub fn add(design: &mut Value, fillets: &[Fillet], edges: &[Edge], radii: &[(Rol
     made
 }
 
+/// The curved edges lying in the plane where axis `a0` is `at[0]` on circles round an axis
+/// along `a0` whose top or bottom (on axis `a1`) is `at[1]`: a turned part's end edge, which a
+/// view along the third axis sees as the corner `at`. Only when every one of them is on the
+/// same circle (a corner of one end, not two circles that happen to touch it).
+fn round_edges(edges: &[Edge], a0: usize, a1: usize, at: [f64; 2], tol: f64) -> (Vec<&Edge>, Option<f64>) {
+    let a2 = 3 - a0 - a1;
+    // The circle through an edge's three points, in the plane across a0: centre (a1, a2), radius.
+    let circle = |e: &Edge| -> Option<([f64; 2], f64)> {
+        let p = [[e.start[a1], e.start[a2]], [e.mid[a1], e.mid[a2]], [e.end[a1], e.end[a2]]];
+        let (ax, ay, bx, by, cx, cy) = (p[0][0], p[0][1], p[1][0], p[1][1], p[2][0], p[2][1]);
+        let den = 2.0 * (ax * (by - cy) + bx * (cy - ay) + cx * (ay - by));
+        if den.abs() < 1e-12 {
+            return None;
+        }
+        let sq = |x: f64, y: f64| x * x + y * y;
+        let ux = (sq(ax, ay) * (by - cy) + sq(bx, by) * (cy - ay) + sq(cx, cy) * (ay - by)) / den;
+        let uy = (sq(ax, ay) * (cx - bx) + sq(bx, by) * (ax - cx) + sq(cx, cy) * (bx - ax)) / den;
+        Some(([ux, uy], (ax - ux).hypot(ay - uy)))
+    };
+    let mut circles: Vec<([f64; 2], f64)> = Vec::new();
+    let found: Vec<&Edge> = edges
+        .iter()
+        .filter(|e| e.curved && [e.start, e.mid, e.end].iter().all(|p| (p[a0] - at[0]).abs() <= tol))
+        .filter(|e| match circle(e) {
+            Some((c, r)) if ((c[0] + r) - at[1]).abs() <= tol || ((c[0] - r) - at[1]).abs() <= tol => {
+                circles.push((c, r));
+                true
+            }
+            _ => false,
+        })
+        .collect();
+    let same = circles.windows(2).all(|w| (w[0].0[0] - w[1].0[0]).hypot(w[0].0[1] - w[1].0[1]) <= tol && (w[0].1 - w[1].1).abs() <= tol);
+    match circles.first() {
+        Some(&(_, r)) if same => (found, Some(r)),
+        _ => (Vec::new(), None),
+    }
+}
+
+/// The volume a 45-degree chamfer of `size` (or a round of that radius) takes off a turned
+/// part's end edge of radius `ring`: its corner's cross-section turned round the axis, at the
+/// distance of the section's centroid.
+pub fn ring_volume(chamfer: bool, size: f64, ring: f64) -> f64 {
+    use std::f64::consts::PI;
+    let (area, inset) = if chamfer { (size * size / 2.0, size / 3.0) } else { ((1.0 - PI / 4.0) * size * size, size * (10.0 - 3.0 * PI) / (3.0 * (4.0 - PI))) };
+    area * 2.0 * PI * (ring - inset)
+}
+
 /// The highest dN parameter name the design uses (0 for none).
 fn design_params(design: &Value) -> u64 {
     let mut most = 0;
@@ -411,6 +478,33 @@ fn design_params(design: &Value) -> u64 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_turned_ends_chamfer_takes_off_a_cone_frustums_ring() {
+        // A 2 x 45 chamfer on a 20 pin's end: the cylinder's 2 mm less the frustum 20 to 16.
+        use std::f64::consts::PI;
+        let frustum = PI * 2.0 / 3.0 * (100.0 + 80.0 + 64.0);
+        assert!((ring_volume(true, 2.0, 10.0) - (PI * 100.0 * 2.0 - frustum)).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_turned_ends_corner_finds_the_round_edge_it_is_seen_as() {
+        // The end of a pin along X at x = 50, 20 across round (10, 10) in Y and Z, in two
+        // halves; a smaller circle (a bore, 8 across) in the same plane, and the pin's other end.
+        let arc = |x: f64, r: f64, a: f64, name: &str| {
+            let at = |t: f64| [x, 10.0 + r * t.cos(), 10.0 + r * t.sin()];
+            Edge { start: at(a), mid: at(a + PI / 2.0), end: at(a + PI), curved: true, name: Some(name.into()) }
+        };
+        use std::f64::consts::PI;
+        let edges = vec![arc(50.0, 10.0, 0.0, "a"), arc(50.0, 10.0, PI, "b"), arc(50.0, 4.0, 0.0, "bore"), arc(0.0, 10.0, 0.0, "other")];
+        // The front view (X across, Z up) sees the end's top corner at (50, 20).
+        let (found, ring) = round_edges(&edges, 0, 2, [50.0, 20.0], 1e-3);
+        let names: Vec<&str> = found.iter().filter_map(|e| e.name.as_deref()).collect();
+        assert_eq!(names, vec!["a", "b"]);
+        assert!(ring.is_some_and(|r| (r - 10.0).abs() < 1e-9));
+        // Nothing round there at (50, 17).
+        assert!(round_edges(&edges, 0, 2, [50.0, 17.0], 1e-3).0.is_empty());
+    }
+
     use super::*;
     use crate::dxf::{Entity, Layer, Units};
     use crate::map::HashMap;
@@ -521,7 +615,7 @@ mod tests {
     fn a_fillet_takes_the_edges_at_its_corner_along_the_line_of_sight() {
         // The plate's corner seen in the top view: the edge from (100, 50, 0) to (100, 50, 6); the
         // top face's edges beside it are left alone. Its R10 is the dimension's.
-        let edge = |s: [f64; 3], e: [f64; 3], name: &str| Edge { start: s, end: e, mid: [(s[0] + e[0]) / 2.0, (s[1] + e[1]) / 2.0, (s[2] + e[2]) / 2.0], name: Some(name.into()) };
+        let edge = |s: [f64; 3], e: [f64; 3], name: &str| Edge { start: s, end: e, mid: [(s[0] + e[0]) / 2.0, (s[1] + e[1]) / 2.0, (s[2] + e[2]) / 2.0], curved: false, name: Some(name.into()) };
         let edges = vec![edge([100.0, 50.0, 0.0], [100.0, 50.0, 6.0], "a|b"), edge([100.0, 0.0, 6.0], [100.0, 50.0, 6.0], "b|top"), edge([0.0, 50.0, 0.0], [0.0, 50.0, 6.0], "c|d")];
         let mut design = json!({"features": [], "next_id": 7, "params": [{"name": "d4", "expr": "10"}]});
         let fillets = [Fillet { role: Role::Top, chamfer: false, corner: [100.0, 50.0], radius: 10.0, dim: None }];

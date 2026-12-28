@@ -1,0 +1,19 @@
+{
+  "entry": "drawing",
+  "description": "A turned pin, one end chamfered and the other rounded, each drawn with a line across where it starts: the end view's smaller circle is the ends' edge, not a hole, and the chamfer and round go round the pin's end edges.",
+  "file": "drawings/real/turned-pin.dxf",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 15539.151302393057
+      }
+    },
+    "reply": {
+      "loss_report": {
+        "summary": "Made the part from its front and left views, filleted 1 corner and chamfered 1 corner (first-angle, assumed)."
+      }
+    },
+    "tolerance": 1e-06
+  }
+}

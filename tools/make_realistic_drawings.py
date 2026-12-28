@@ -1337,6 +1337,23 @@ def stepped_shaft():
     return doc
 
 
+def turned_pin():
+    """A pin turned 20 across and 50 long, as a lathe drawing has it: one end chamfered 2 x 45,
+    the other rounded R2, each drawn in the side view with a line across where the chamfer or
+    round starts; the end view two circles, the pin's 20 and its ends' 16 (where the chamfer
+    and the round meet the end faces). The 16 is no hole: nothing in the side view runs along
+    the pin at its width. Volume: pi 10^2 50 less the chamfer's and the round's rings."""
+    doc, msp = setup(layers=[("CENTRE", "CENTER", 1)])
+    line(msp, (22, 40), (68, 40)); line(msp, (68, 40), (70, 42)); line(msp, (70, 42), (70, 58))
+    line(msp, (70, 58), (68, 60)); line(msp, (68, 60), (22, 60)); line(msp, (20, 58), (20, 42))
+    msp.add_arc((22, 42), 2, 180, 270); msp.add_arc((22, 58), 2, 90, 180)
+    line(msp, (68, 40), (68, 60)); line(msp, (22, 40), (22, 60))
+    msp.add_circle((110, 50), 10); msp.add_circle((110, 50), 8)
+    line(msp, (15, 50), (125, 50), layer="CENTRE")
+    line(msp, (110, 37), (110, 63), layer="CENTRE")
+    return doc
+
+
 DRAWINGS = {
     "counterbored-block": counterbored_block,
     "fraction-block": fraction_block,
@@ -1378,6 +1395,7 @@ DRAWINGS = {
     "slotted-plate": slotted_plate,
     "noted-sheet": noted_sheet,
     "stepped-shaft": stepped_shaft,
+    "turned-pin": turned_pin,
     "misread-thickness": misread_thickness,
 }
 
