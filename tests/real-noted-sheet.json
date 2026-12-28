@@ -1,0 +1,19 @@
+{
+  "entry": "drawing",
+  "description": "A sheet-metal plate in one view, its material noted as a bare \"3 MM\" beside its part number (as whitequark's sheets note \"2 мм\"): made 3 thick (before, only the front view could be used).",
+  "file": "drawings/real/noted-sheet.dxf",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 17698.407105255377
+      }
+    },
+    "reply": {
+      "loss_report": {
+        "summary": "Made the part from its one view as a plate 3 mm thick (from the note on the drawing), cut 2 holes and placed 2 dimensions."
+      }
+    },
+    "tolerance": 1e-06
+  }
+}

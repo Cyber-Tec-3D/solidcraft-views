@@ -1106,13 +1106,35 @@ fn dist(a: Point, b: Point) -> f64 {
 /// converted from that unit.
 pub fn thickness_note(drawing: &Drawing) -> Option<f64> {
     let to_mm = drawing.units.to_mm().unwrap_or(1.0);
-    drawing.entities.iter().find_map(|e| match &e.shape {
+    let noted = drawing.entities.iter().find_map(|e| match &e.shape {
         Shape::Text { text, .. } => thickness_in(text).map(|(v, mm)| match mm {
             Some(mm) => v * mm / to_mm,
             None => v,
         }),
         _ => None,
+    });
+    // Else a note that is a length alone, "2 MM" (a sheet's material, as "2 мм" is written on
+    // whitequark's sheets), if it is the only one: a dimension's number is the dimension's.
+    noted.or_else(|| {
+        let bare: Vec<f64> = drawing.entities.iter().filter_map(|e| match &e.shape {
+            Shape::Text { text, .. } => bare_mm(text),
+            _ => None,
+        }).collect();
+        match bare[..] {
+            [v] => Some(v / to_mm),
+            _ => None,
+        }
     })
+}
+
+/// "2 MM", "2MM", "1.5 mm": a length in millimetres and nothing else.
+fn bare_mm(text: &str) -> Option<f64> {
+    let t = text.trim().to_ascii_uppercase();
+    let n = t.strip_suffix("MM")?.trim_end();
+    if n.is_empty() || !n.chars().all(|c| c.is_ascii_digit() || c == '.' || c == ',') {
+        return None;
+    }
+    n.replace(',', ".").parse::<f64>().ok().filter(|v| *v > 0.0)
 }
 
 /// The thickness a note gives, and the millimetres per unit it names, if it names one.
@@ -1513,6 +1535,11 @@ mod tests {
     fn thickness_notes() {
         let t = |s: &str| thickness_in(s);
         assert_eq!(t("6 MM PLATE"), Some((6.0, Some(1.0))));
+        // A length alone, as a sheet's material is noted: "2 MM" (only the one on the drawing).
+        assert_eq!(bare_mm("2 MM"), Some(2.0));
+        assert_eq!(bare_mm("1,5mm"), Some(1.5));
+        assert_eq!(bare_mm("M3 2 MM"), None);
+        assert_eq!(bare_mm("MM"), None);
         assert_eq!(t("MATERIAL: MILD STEEL, THK 8"), Some((8.0, None)));
         assert_eq!(t("THICKNESS: 2.5 MM"), Some((2.5, Some(1.0))));
         assert_eq!(t("T=10"), Some((10.0, None)));

@@ -512,6 +512,21 @@ def slotted_plate():
     return doc
 
 
+def noted_sheet():
+    """A sheet-metal plate drawn in one view, its material noted as a bare "3 MM" beside the
+    part number (as whitequark's sheets note "2 мм"): 100 x 60 with two 8 mm holes, made 3 thick.
+    Volume: 100 x 60 x 3 less the holes."""
+    doc, msp = setup(layers=[("OBJECT", "CONTINUOUS", 7)])
+    box_lines(msp, 0, 0, 100, 60, "OBJECT")
+    for x in (20, 80):
+        msp.add_circle((x, 30), 4, dxfattribs={"layer": "OBJECT"})
+    dim(msp, (0, -12), (0, 0), (100, 0))
+    dim(msp, (-12, 0), (0, 0), (0, 60), angle=90)
+    msp.add_text("BRACKET-07", dxfattribs={"height": 3.5, "insert": (0, 80)})
+    msp.add_text("3 MM", dxfattribs={"height": 3.5, "insert": (60, 80)})
+    return doc
+
+
 def projection_symbol(msp, x, y, third=True, layer="0", k=1.0):
     """The ISO 5456-2 projection symbol at (x, y), 10 mm high (times k, for a drawing printed at
     1:k, so it prints 10 mm): the end view (two circles) on the side of the cone's narrow end for
@@ -1326,6 +1341,7 @@ DRAWINGS = {
     "noted-holes-block": noted_holes_block,
     "bushed-block": bushed_block,
     "slotted-plate": slotted_plate,
+    "noted-sheet": noted_sheet,
 }
 
 

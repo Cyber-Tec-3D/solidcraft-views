@@ -95,7 +95,8 @@ are often drawn as one view with the thickness in a note. When the drawing has o
 thickness, the view is taken as the plate's top face (on the Top plane, XY) and extruded that
 thick, with every hole and shape inside it cut through. The thickness comes from **Thickness
 (mm)** in the import form, or else from a note on the drawing: "6 MM PLATE", "THK 6", "6 THK",
-"THICKNESS: 6", "T=6", "PL6", "1/4\" THK". It is a parameter of its own, `thickness`, which the
+"THICKNESS: 6", "T=6", "PL6", "1/4\" THK", or a length alone, "2 MM", if the drawing has only the one
+(a sheet's material, as whitequark's sheets note it). It is a parameter of its own, `thickness`, which the
 extrude and the through cuts follow. (A scan's words are not read, only its numbers, so give a
 scan's thickness in the form.)
 
