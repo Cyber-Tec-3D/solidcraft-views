@@ -286,7 +286,7 @@ impl Report {
             item("info", "One view", file.into(), "If the part is a plate, give its thickness when you open the drawing (or write one on it, such as \"6 MM PLATE\") and it is made as a solid.".into(), "one-view");
         }
         if built.solid && built.turned {
-            item("info", "Turned", file.into(), "The one view is a turned part's side view: symmetrical about its centre line, with diameters measured across it. Its half on one side is turned a full circle about the centre line. Diameters stay either side of the centre line when changed.".into(), "turned");
+            item("info", "Turned", file.into(), "The one view is a turned part's side view: symmetrical about its centre line, with diameters measured across it. Its half on one side is turned a full circle about the centre line, less any bore its hidden lines draw along it. Diameters stay either side of the centre line when changed.".into(), "turned");
         }
         if let (true, Some((t, from))) = (built.solid, &thickness) {
             item("info", "Thickness", file.into(), format!("{t} ({from}): the one view is the plate's top face, extruded this thick. The parameter `thickness` changes it."), "thickness");

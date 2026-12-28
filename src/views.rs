@@ -1364,8 +1364,8 @@ fn name_views(layout: &mut Layout, tol: f64) {
 }
 
 /// A one-view drawing's centre line that the view is a turned part's side view about: a centre
-/// line level or upright across the whole view, inside it, the view's lines symmetrical about
-/// it, and a diameter ("Ø") measured across it, from a point to its mirror. Its ends are moved
+/// line level or upright across the whole view, inside it, the view's lines (visible and
+/// hidden) symmetrical about it, and a diameter ("Ø") measured across it, from a point to its mirror. Its ends are moved
 /// past the view's, so it runs through all the part's end faces.
 fn turned_axis(drawing: &Drawing, view: &View) -> Option<[Point; 2]> {
     let [lo, hi] = view.extent;
@@ -1375,7 +1375,7 @@ fn turned_axis(drawing: &Drawing, view: &View) -> Option<[Point; 2]> {
     let mut ends: Vec<Point> = view
         .entities
         .iter()
-        .filter(|&&i| drawing.entities[i].style == Style::Solid)
+        .filter(|&&i| matches!(drawing.entities[i].style, Style::Solid | Style::Hidden))
         .flat_map(|&i| geom::segments(&drawing.entities[i].shape))
         .flat_map(|s| [s[0], s[s.len() - 1]])
         .collect();

@@ -1,0 +1,19 @@
+{
+  "entry": "drawing",
+  "description": "A bush turned in two steps drawn in one view alone, its blind bore in hidden lines along the centre line with its diameter and depth dimensioned: the bore is left out of what is turned.",
+  "file": "drawings/real/turned-bush.dxf",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 36191.14736935442
+      }
+    },
+    "reply": {
+      "loss_report": {
+        "summary": "Made the part from its one view, turned about its centre line and placed 6 dimensions."
+      }
+    },
+    "tolerance": 1e-06
+  }
+}

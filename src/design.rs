@@ -137,9 +137,10 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
             let placement = Placement { extent: steps[k].placement.extent, role: Role::Front, scale };
             let view = layout.view(Role::Front).expect("the front view");
             let tol = 1e-3 * (geom::width(view.extent).max(geom::height(view.extent))) * scale + 1e-6;
-            if let Some((pick, inner)) = turn_picks(drawing, view, [p, q]) {
+            if let Some((pick, inner, hidden)) = turn_picks(drawing, view, [p, q]) {
                 if let Some(axis) = steps[k].sketch.turn_about(placement.place(p), placement.place(q), tol) {
-                    steps[k].sketch.construction(&inner);
+                    steps[k].sketch.construction(&inner, true);
+                    steps[k].sketch.construction(&hidden, false);
                     turn = Some((axis, vec![placement.place(pick)]));
                 }
             }
@@ -671,19 +672,25 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
 }
 
 /// How to turn a turned part's view about its centre line `axis` (drawing units): a point to
-/// pick its half by, just to one side of the centre line midway between the end faces (the
-/// first and last lines crossing it), and the lines crossing it between them (the steps' and
-/// chamfers' edges), which are made construction so the half is one region. None where fewer
-/// than two lines cross it (a bore along it: not turned).
-fn turn_picks(drawing: &Drawing, view: &crate::views::View, axis: [Point; 2]) -> Option<(Point, Vec<usize>)> {
+/// pick its half by, to one side of the centre line midway between the end faces (the first and
+/// last visible lines crossing it), in the material there (past a bore's hidden wall, if the
+/// first line above the centre line is one); the visible lines crossing it between them (the
+/// steps' and chamfers' edges), which are made construction so the half is one region; and the
+/// hidden lines, made real so a bore drawn hidden along the centre line is a region of its own,
+/// left out. None where fewer than two lines cross it, or nothing is above it there.
+fn turn_picks(drawing: &Drawing, view: &crate::views::View, axis: [Point; 2]) -> Option<(Point, Vec<usize>, Vec<usize>)> {
     let [p, q] = axis;
     let (k, at) = if (p[1] - q[1]).abs() < (p[0] - q[0]).abs() { (1, p[1]) } else { (0, p[0]) };
     let along = 1 - k;
     let half = (if k == 1 { geom::height(view.extent) } else { geom::width(view.extent) }) / 2.0;
     let tol = 1e-3 * 2.0 * half + 1e-9;
     let mut cross: Vec<(f64, usize)> = Vec::new();
+    let mut hidden: Vec<usize> = Vec::new();
     for &i in &view.entities {
         let e = &drawing.entities[i];
+        if e.style == Style::Hidden {
+            hidden.push(i);
+        }
         if e.style != Style::Solid {
             continue;
         }
@@ -710,10 +717,38 @@ fn turn_picks(drawing: &Drawing, view: &crate::views::View, axis: [Point; 2]) ->
             inner.push(i);
         }
     }
+    // Up from the centre line midway: the lines met, nearest first, visible or hidden.
+    let mid = (lo + hi) / 2.0;
+    let mut up: Vec<(f64, bool)> = Vec::new();
+    for &i in &view.entities {
+        let e = &drawing.entities[i];
+        if !matches!(e.style, Style::Solid | Style::Hidden) {
+            continue;
+        }
+        for seg in geom::segments(&e.shape) {
+            for w in seg.windows(2) {
+                let (a0, a1) = (w[0][along] - mid, w[1][along] - mid);
+                if (a0 > 0.0 && a1 > 0.0) || (a0 < 0.0 && a1 < 0.0) || (a1 - a0).abs() < 1e-12 {
+                    continue;
+                }
+                let t = -a0 / (a1 - a0);
+                let h = w[0][k] + t * (w[1][k] - w[0][k]) - at;
+                if h > tol {
+                    up.push((h, e.style == Style::Hidden));
+                }
+            }
+        }
+    }
+    up.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let height = match up.as_slice() {
+        [(h0, true), (h1, _), ..] => (h0 + h1) / 2.0,
+        [(h0, false), ..] => h0 / 2.0,
+        _ => return None,
+    };
     let mut c = [0.0; 2];
-    c[along] = (lo + hi) / 2.0;
-    c[k] = at + 0.05 * half;
-    Some((c, inner))
+    c[along] = mid;
+    c[k] = at + height;
+    Some((c, inner, hidden))
 }
 
 /// Which way a sketch's axis runs against the world axis it shows: the Front plane's sketch y is
@@ -1725,12 +1760,12 @@ impl Sketch {
         Some(id)
     }
 
-    /// Makes the curves `entities` became construction.
-    fn construction(&mut self, entities: &[usize]) {
+    /// Makes the curves `entities` became construction, or not.
+    fn construction(&mut self, entities: &[usize], construction: bool) {
         for e in entities {
             for id in self.of_entity.get(e).cloned().unwrap_or_default() {
                 if let Some(c) = self.curves.iter_mut().find(|c| c["id"] == id.as_str()) {
-                    c["construction"] = json!(true);
+                    c["construction"] = json!(construction);
                 }
             }
         }
