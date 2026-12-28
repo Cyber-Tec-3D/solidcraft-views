@@ -1,0 +1,8 @@
+{
+  "entry": "drawing",
+  "description": "A washer's face drawn alone with diameters measured across its centre line and no thickness: symmetrical as a turned part's side view is, but with no straight sides along the centre line, so it is not turned into a ball; the report asks for a thickness.",
+  "file": "drawings/real/disc-face.dxf",
+  "expect": {
+    "reply": {"loss_report": {"summary": "Only the front view could be used, so it is in the design as a sketch."}}
+  }
+}

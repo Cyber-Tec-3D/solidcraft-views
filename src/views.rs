@@ -1365,7 +1365,7 @@ fn name_views(layout: &mut Layout, tol: f64) {
 
 /// A one-view drawing's centre line that the view is a turned part's side view about: a centre
 /// line level or upright across the whole view, inside it, the view's lines (visible and
-/// hidden) symmetrical about it, and a diameter ("Ø") measured across it, from a point to its mirror. Its ends are moved
+/// hidden) symmetrical about it, straight sides along it (not a disc's face view), and a diameter ("Ø") measured across it, from a point to its mirror. Its ends are moved
 /// past the view's, so it runs through all the part's end faces.
 fn turned_axis(drawing: &Drawing, view: &View) -> Option<[Point; 2]> {
     let [lo, hi] = view.extent;
@@ -1407,6 +1407,16 @@ fn turned_axis(drawing: &Drawing, view: &View) -> Option<[Point; 2]> {
             q
         };
         if !ends.iter().all(|&p| has(mirror(p))) {
+            continue;
+        }
+        // A turned part's side view has straight sides along the centre line, off it (a
+        // cylinder's outline seen side-on); a disc's face view, symmetrical too, has none.
+        let sides = view.entities.iter().any(|&i| {
+            let e = &drawing.entities[i];
+            let Shape::Line { a, b } = e.shape else { return false };
+            e.style == Style::Solid && (a[k] - b[k]).abs() <= tol && (a[k] - at).abs() > 10.0 * tol && (a[along] - b[along]).abs() >= 0.05 * (hi[along] - lo[along])
+        });
+        if !sides {
             continue;
         }
         // A diameter measured across it, end to mirrored end.
@@ -1834,6 +1844,12 @@ mod tests {
         assert!(l.turned());
         let [a, b] = l.turned.unwrap();
         assert!((a[1] - 50.0).abs() < 1e-9 && (b[1] - 50.0).abs() < 1e-9 && a[0] < 10.0 && b[0] > 85.0);
+        // A washer's face, symmetrical with a diameter across its centre line, has no straight
+        // sides along it: not turned.
+        let face = dxf::read(&std::fs::read(format!("{}/tests/drawings/real/disc-face.dxf", env!("CARGO_MANIFEST_DIR"))).unwrap()).unwrap();
+        let mut fl = find(&face, None);
+        fl.set_thickness(&face, None);
+        assert!(!fl.turned());
         // Without the "Ø" marks, the same outline could be a flat plate: not turned.
         let mut plain = d.clone();
         for e in &mut plain.entities {
