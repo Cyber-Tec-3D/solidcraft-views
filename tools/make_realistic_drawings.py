@@ -1318,6 +1318,25 @@ def bushed_block():
     return doc
 
 
+def stepped_shaft():
+    """A shaft turned in three steps, as a lathe drawing has it: its side view the stepped
+    outline (30 across for 20, 40 across for 30, 20 across for 25) with the steps' edges drawn
+    across it, and its end view three circles, one centre line through both views. The middle
+    step is the largest, so both ends' steps are round bosses, the smaller one inside the
+    other's circle. Volume: pi (15^2 20 + 20^2 30 + 10^2 25)."""
+    doc, msp = setup(layers=[("CENTRE", "CENTER", 1)])
+    outline = [(10, 35), (30, 35), (30, 30), (60, 30), (60, 40), (85, 40),
+               (85, 60), (60, 60), (60, 70), (30, 70), (30, 65), (10, 65)]
+    for a, b in zip(outline, outline[1:] + outline[:1]):
+        line(msp, a, b)
+    line(msp, (30, 35), (30, 65)); line(msp, (60, 40), (60, 60))
+    for r in (20, 15, 10):
+        msp.add_circle((130, 50), r)
+    line(msp, (5, 50), (150, 50), layer="CENTRE")
+    line(msp, (130, 27), (130, 73), layer="CENTRE")
+    return doc
+
+
 DRAWINGS = {
     "counterbored-block": counterbored_block,
     "fraction-block": fraction_block,
@@ -1358,6 +1377,7 @@ DRAWINGS = {
     "bushed-block": bushed_block,
     "slotted-plate": slotted_plate,
     "noted-sheet": noted_sheet,
+    "stepped-shaft": stepped_shaft,
     "misread-thickness": misread_thickness,
 }
 
