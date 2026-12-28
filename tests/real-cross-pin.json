@@ -1,6 +1,6 @@
 {
   "entry": "drawing",
-  "description": "A pin drawn in one view alone with a cross hole seen side-on as a circle on its centre line: the pin is turned and the hole cut through it from side to side.",
+  "description": "A pin drawn in one view alone with a cross hole seen side-on as a circle on its centre line: the pin is turned and the hole cut through it from side to side, its place along the pin following its dimension.",
   "file": "drawings/real/cross-pin.dxf",
   "expect": {
     "model": {
@@ -11,7 +11,7 @@
     },
     "reply": {
       "loss_report": {
-        "summary": "Made the part from its one view, turned about its centre line, cut 1 hole and placed 3 dimensions."
+        "summary": "Made the part from its one view, turned about its centre line, cut 1 hole and placed 4 dimensions."
       }
     },
     "tolerance": 1e-06
