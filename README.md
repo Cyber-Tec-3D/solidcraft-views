@@ -17,9 +17,25 @@ combine commands, so the result is a normal timeline you can edit. No AI: classi
 and geometry only. See [the feature request](https://github.com/tangency-labs/solidcraft/issues/24322)
 for the whole idea.
 
+## Gallery
+
+Some of the parts it makes from the drawings in this repository's tests (all made by the scripts in
+[`tools/`](tools)). Left: the drawing as it was given. Right: the part as SolidCraft shows it.
+
+| Drawing | Part |
+| --- | --- |
+| ![countersunk-block drawing](docs/gallery/countersunk-block-drawing.jpg)<br>A DXF in first-angle projection: three views, a counterbore and a countersink read from the hole note, and a 3 mm chamfer. | ![countersunk-block part](docs/gallery/countersunk-block-part.jpg) |
+| ![broken-dims-bracket drawing](docs/gallery/broken-dims-bracket-drawing.jpg)<br>A PDF printed as Creo prints, each dimension line in two halves around its number: an L bracket with its holes and inside round, all 11 dimensions found. | ![broken-dims-bracket part](docs/gallery/broken-dims-bracket-part.jpg) |
+| ![textbook-bracket drawing](docs/gallery/textbook-bracket-drawing.jpg)<br>A scanned textbook sheet (89 dpi JPEG): the views found among the pictorial, title block and notes, the boss made round. | ![textbook-bracket part](docs/gallery/textbook-bracket-part.jpg) |
+| ![photo-plate drawing](docs/gallery/photo-plate-drawing.jpg)<br>A phone photo of a printed drawing, taken at an angle: straightened from its corner marks, made a plate as thick as given when opening it (6 mm). | ![photo-plate part](docs/gallery/photo-plate-part.jpg) |
+| ![slotted-plate drawing](docs/gallery/slotted-plate-drawing.jpg)<br>A waterjet plate drawn with hidden lines off: the slots and the window cut through. | ![slotted-plate part](docs/gallery/slotted-plate-part.jpg) |
+| ![boss-plate drawing](docs/gallery/boss-plate-drawing.jpg)<br>A DXF plate with a boss, three views and seven dimensions. | ![boss-plate part](docs/gallery/boss-plate-part.jpg) |
+| ![blocks-and-curves drawing](docs/gallery/blocks-and-curves-drawing.jpg)<br>A plate drawn with blocks and curves: its rounded corner filleted and its oval cut. | ![blocks-and-curves part](docs/gallery/blocks-and-curves-part.jpg) |
+| ![eared-dims drawing](docs/gallery/eared-dims-drawing.jpg)<br>A scanned sheet: a block with two pierced ears, eight dimensions read off the scan. | ![eared-dims part](docs/gallery/eared-dims-part.jpg) |
+
 ## What it does now
 
-Version 0.32.0 opens a DXF, DWG, vector PDF or scanned drawing as a part, driven by the drawing's dimensions. Open it with **File › Open** or drag it onto
+It opens a DXF, DWG, vector PDF or scanned drawing as a part, driven by the drawing's dimensions. Open it with **File › Open** or drag it onto
 SolidCraft (or use **Plugins › Model from Views › Drawing views** if SolidCraft's own DXF reader
 takes File › Open), choose the projection if the drawing doesn't make it clear, and it opens as a
 new design with:
