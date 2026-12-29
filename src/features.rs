@@ -68,6 +68,9 @@ pub struct Cut {
     /// A circle no line of the drawing draws, its centre (on the view) and diameter: a
     /// counterbore or countersink only a note gives. The cut's loop is this circle.
     pub circle: Option<(Point, f64)>,
+    /// The thread a hole's note gives it ("M6", "M6x1", "10-24 UNC", or "tapped" for a tap of
+    /// no size): the hole is cut at its drawn size, the thread marked on it.
+    pub thread: Option<String>,
 }
 
 pub struct Found {
@@ -238,6 +241,7 @@ pub fn find(drawing: &Drawing, layout: &Layout) -> Found {
                     }
                 }
             }
+            let thread = note.filter(|(_, part)| matches!(part, crate::callouts::Part::Hole)).and_then(|(c, _)| c.thread.clone());
             let note = note.map(|(c, _)| c);
             if let Some(c) = note {
                 match notes.iter_mut().find(|n| n.0 == c.text) {
@@ -314,7 +318,7 @@ pub fn find(drawing: &Drawing, layout: &Layout) -> Found {
                         (Kind::Hole { diameter }, Some(c)) => noted_only(view, &found, &entities, *diameter, c, extent, depth_size, tol),
                         _ => None,
                     };
-                    cuts.push(Cut { role: view.role, entities, kind, depth, through, taper: 0.0, inner, circle: None });
+                    cuts.push(Cut { role: view.role, entities, kind, depth, through, taper: 0.0, inner, circle: None, thread });
                     cuts.extend(extra);
                 }
                 _ if end_face => {}
@@ -524,6 +528,7 @@ fn around_bosses(drawing: &Drawing, used: &[&View], bosses: &[Boss], cuts: &[Cut
             // The bosses' circles.
             inner: group.iter().map(|&j| bosses[j].entities.clone()).collect(),
             circle: None,
+            thread: None,
         });
     }
     out
@@ -626,6 +631,7 @@ fn countersink(
             through: false,
             taper,
             circle: None,
+            thread: None,
         };
         return Some((cut, ids));
     }
@@ -658,7 +664,7 @@ fn noted_countersink(view: &View, found: &[(Vec<usize>, Kind, Extent)], entities
     let far = matches!(view.role, Role::Top | Role::Right);
     let (entities, taper, start, depth) = if far { (inner_entities, half, inner, [depth_size - h, depth_size]) } else { (entities.to_vec(), -half, outer, [0.0, h]) };
     let start_extent = [[centre[0] - start / 2.0, centre[1] - start / 2.0], [centre[0] + start / 2.0, centre[1] + start / 2.0]];
-    Some(Cut { inner: inside(found, start_extent, tol), role: view.role, entities, kind: Kind::Countersink { diameter: outer, angle }, depth, through: false, taper, circle: None })
+    Some(Cut { inner: inside(found, start_extent, tol), role: view.role, entities, kind: Kind::Countersink { diameter: outer, angle }, depth, through: false, taper, circle: None, thread: None })
 }
 
 /// The counterbore or countersink a hole's note gives ("Ø6.6 THRU ⌴Ø11 ↧6.8", "⌵Ø12 X 90°")
@@ -682,7 +688,7 @@ fn noted_only(view: &View, found: &[(Vec<usize>, Kind, Extent)], entities: &[usi
     if let Some((d, Some(deep))) = note.counterbore {
         if d > hole + tol && !drawn(d) && deep > tol && deep < depth_size - tol {
             let depth = if far { [depth_size - deep, depth_size] } else { [0.0, deep] };
-            return Some(Cut { role: view.role, entities: Vec::new(), kind: Kind::Hole { diameter: d }, depth, through: false, taper: 0.0, inner: vec![entities.to_vec()], circle: Some((centre, d)) });
+            return Some(Cut { role: view.role, entities: Vec::new(), kind: Kind::Hole { diameter: d }, depth, through: false, taper: 0.0, inner: vec![entities.to_vec()], circle: Some((centre, d)), thread: None });
         }
     }
     if let Some((d, angle)) = note.countersink {
@@ -694,9 +700,9 @@ fn noted_only(view: &View, found: &[(Vec<usize>, Kind, Extent)], entities: &[usi
             // it narrows from a circle of the countersink's size.
             let kind = Kind::Countersink { diameter: d, angle };
             return Some(if far {
-                Cut { role: view.role, entities: entities.to_vec(), kind, depth: [depth_size - h, depth_size], through: false, taper: half, inner: Vec::new(), circle: None }
+                Cut { role: view.role, entities: entities.to_vec(), kind, depth: [depth_size - h, depth_size], through: false, taper: half, inner: Vec::new(), circle: None, thread: None }
             } else {
-                Cut { role: view.role, entities: Vec::new(), kind, depth: [0.0, h], through: false, taper: -half, inner: vec![entities.to_vec()], circle: Some((centre, d)) }
+                Cut { role: view.role, entities: Vec::new(), kind, depth: [0.0, h], through: false, taper: -half, inner: vec![entities.to_vec()], circle: Some((centre, d)), thread: None }
             });
         }
     }

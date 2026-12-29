@@ -49,6 +49,10 @@ pub struct Built {
     pub corners: Vec<usize>,
     /// Made by turning its one view about its centre line (a turned part).
     pub turned: bool,
+    /// Threaded holes (their notes' threads): the thread and a point on the hole's wall (mm).
+    pub threads: Vec<(String, [f64; 3])>,
+    /// The threads marked on the part, and those the app could not mark (why).
+    pub threads_marked: Vec<(String, Option<String>)>,
 }
 
 /// One view's sketch to write, and the extrude after it.
@@ -192,12 +196,31 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
     // Two views make a solid between them; one view does with a thickness, or turned.
     let solid = extrudes.len() >= 2 || (extrudes.len() == 1 && (layout.flat() || turn.is_some()));
     let mut made = if solid { crossing.len() } else { 0 };
+    let mut threads: Vec<(String, [f64; 3])> = Vec::new();
     if solid {
         let mut counts: HashMap<&str, u32> = HashMap::default();
         // (A turned part's one view shows no holes or pockets to cut: its inner lines are its
         // steps' edges.)
         for cut in cuts.iter().filter(|_| turn.is_none()) {
             let Some(k) = steps.iter().position(|s| s.role == cut.role) else { continue };
+            // A hole a note says is threaded: a point on its wall, halfway down, where the thread
+            // is marked once the part is built.
+            if let (Some(thread), Kind::Hole { diameter }, Some(view), Some((shown, along))) = (&cut.thread, &cut.kind, layout.view(cut.role), crate::features::axes(cut.role)) {
+                let centre = cut.circle.map(|(c, _)| c).or_else(|| {
+                    cut.entities.iter().find_map(|&e| match drawing.entities[e].shape {
+                        Shape::Circle { centre, .. } => Some(centre),
+                        _ => None,
+                    })
+                });
+                if let Some(c) = centre {
+                    let w = crate::features::world(view, [c[0] + diameter / 2.0, c[1]]);
+                    let mut at = [0.0; 3];
+                    at[shown[0].index()] = w[0] * scale;
+                    at[shown[1].index()] = w[1] * scale;
+                    at[along.index()] = (cut.depth[0] + cut.depth[1]) / 2.0 * scale;
+                    threads.push((thread.clone(), at));
+                }
+            }
             // A circle no line draws (a counterbore only a note gives): drawn on the view's
             // sketch for this cut.
             let drawn_circle: Vec<String> = cut
@@ -742,7 +765,7 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
         "reserved_body_names": if outline.is_empty() { json!([]) } else { json!([body_name(name)]) },
         "units": "mm",
     });
-    Built { design, sketched, solid, cuts: made, placed, unplaced, params: dim_params, linked: linked + linked_sizes, fillets: Vec::new(), radii, corners, turned: solid && turn.is_some() }
+    Built { design, sketched, solid, cuts: made, placed, unplaced, params: dim_params, linked: linked + linked_sizes, fillets: Vec::new(), radii, corners, turned: solid && turn.is_some(), threads, threads_marked: Vec::new() }
 }
 
 /// How to turn a turned part's view about its centre line `axis` (drawing units): a point to
@@ -2116,6 +2139,17 @@ mod tests {
         let l = views::find(&d, None);
         let cuts = crate::features::find(&d, &l).cuts;
         build(name.trim_end_matches(".dxf"), &d, &l, 1.0, true, &cuts)
+    }
+
+    #[test]
+    fn a_tapped_holes_thread_is_marked_on_its_wall() {
+        // The noted block's "M6 TAP THRU": the 6 mm hole at (30, 20) on the top, through the
+        // 20 high block; the thread goes on its wall, halfway down.
+        let b = built("real/noted-holes-block.dxf");
+        assert_eq!(b.threads.len(), 1);
+        let (thread, at) = &b.threads[0];
+        assert_eq!(thread, "M6");
+        assert!((at[0] - 33.0).abs() < 1e-6 && (at[1] - 20.0).abs() < 1e-6 && (at[2] - 10.0).abs() < 1e-6, "{at:?}");
     }
 
     #[test]
