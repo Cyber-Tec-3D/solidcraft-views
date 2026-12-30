@@ -259,8 +259,15 @@ pub fn sharpen(drawing: &Drawing, layout: &Layout, cuts: &[Cut], scale: f64) -> 
 pub fn corner_note(drawing: &Drawing) -> Option<f64> {
     drawing.entities.iter().find_map(|e| match &e.shape {
         Shape::Text { text, .. } => corner_radius(text),
+        // A radius dimension on one corner marked "TYP" (typical): every corner like it.
+        Shape::Dimension { kind: DimensionKind::Radius, value, text: Some(t), .. } if typical(t) => crate::design::dimension_value(*value, Some(t)).filter(|r| *r > 0.0),
         _ => None,
     })
+}
+
+/// Whether a dimension's text marks it typical: "R5 TYP", "R5 TYP.", "R5 (TYP)", "R5 TYPICAL".
+fn typical(text: &str) -> bool {
+    crate::callouts::plain(text).to_uppercase().split(|c: char| !c.is_ascii_alphabetic()).any(|w| w == "TYP" || w == "TYPICAL")
 }
 
 /// What a note for all corners gives as their radius (see `corner_note`).
@@ -531,6 +538,7 @@ fn design_params(design: &Value) -> u64 {
 mod tests {
     #[test]
     fn a_note_for_all_corners_gives_their_radius() {
+        use super::{corner_radius, typical};
         let note = corner_radius;
         assert_eq!(note("ALL CORNERS R5"), Some(5.0));
         assert_eq!(note("ALL SHARP CORNERS R2.5"), Some(2.5));
@@ -538,6 +546,8 @@ mod tests {
         assert_eq!(note("RADIUS ALL CORNERS 4mm"), Some(4.0));
         assert_eq!(note("BREAK ALL SHARP EDGES"), None);
         assert_eq!(note("CORNERS SQUARE"), None);
+        assert!(typical("R5 TYP") && typical("<> TYP.") && typical("R5 (TYP)") && typical("R5 TYPICAL"));
+        assert!(!typical("R5") && !typical("TYPE A"));
     }
 
     #[test]
