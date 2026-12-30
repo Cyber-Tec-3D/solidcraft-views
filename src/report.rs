@@ -306,6 +306,11 @@ impl Report {
                 item("info", "Bends", format!("Bend {}", n + 1), format!("Folded {way} {}°{radius} along its bend line, as the note \"{}\" says. The flat pattern is the drawing's.", round(b.angle), b.note), "bend");
             }
         }
+        // A note rounding every corner, on a part folded as sheet metal: not done there yet.
+        if let (true, Some((chamfer, size))) = (built.folds > 0, crate::fillets::corner_note(drawing)) {
+            let what = if chamfer { format!("chamfers every corner {}", self.size(&[size])) } else { format!("rounds every corner to radius {}", self.size(&[size])) };
+            item("dropped", "Corners not rounded", file.into(), format!("The drawing's note {what}, but the corners of a part made as sheet metal are not rounded yet: they are left sharp."), "corners-sheet");
+        }
         if layout.unnoted_bends > 0 && layout.flat() {
             item("dropped", "Bends not folded", file.into(), format!("{} with no note saying which way and how far it bends (\"UP 90°\", \"DOWN 45° R2\"): left flat.", plural(layout.unnoted_bends, "bend line")), "bend-unnoted");
         }
@@ -729,6 +734,25 @@ mod tests {
         assert_eq!(fillets.len(), 2);
         assert!(fillets[0].contains("Only along part of the corner"), "{fillets:?}");
         assert!(!fillets[1].contains("Only along"), "{fillets:?}");
+    }
+
+    #[test]
+    fn a_corner_note_on_sheet_metal_says_the_corners_are_left_sharp() {
+        let mut d = drawing("real/flat-bracket.dxf");
+        let mut layout = crate::views::find(&d, None);
+        layout.set_thickness(&d, None);
+        let found = crate::features::find(&d, &layout);
+        let codes = |d: &Drawing, layout: &crate::views::Layout| -> Vec<String> {
+            let built = crate::design::build("bracket", d, layout, 1.0, true, &found.cuts);
+            assert!(built.folds > 0);
+            let reply = report(d).loss_report("bracket.dxf", d, layout, &built, &found, None, None);
+            reply["items"].as_array().unwrap().iter().filter(|i| i["code"] == "corners-sheet").map(|i| i["message"].as_str().unwrap().to_string()).collect()
+        };
+        assert!(codes(&d, &layout).is_empty());
+        d.entities.push(dxf::Entity { shape: crate::dxf::Shape::Text { at: [0.0, 74.0], text: "ALL CORNERS R5".into() }, layer: "0".into(), style: crate::dxf::Style::Solid });
+        let said = codes(&d, &layout);
+        assert_eq!(said.len(), 1);
+        assert!(said[0].contains("radius 5 mm") && said[0].contains("left sharp"), "{said:?}");
     }
 
     #[test]
