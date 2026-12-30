@@ -1,0 +1,19 @@
+{
+  "entry": "drawing",
+  "description": "The turned bush as a simple CAD program exports it: its centre line on a layer named CENTER and its bore on one named HIDDEN, both left continuous. The layers' names say what the lines are, so it is turned and bored.",
+  "file": "drawings/real/plain-layers-bush.dxf",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 36191.14736935442
+      }
+    },
+    "reply": {
+      "loss_report": {
+        "summary": "Made the part from its one view, turned about its centre line and placed 6 dimensions."
+      }
+    },
+    "tolerance": 1e-06
+  }
+}

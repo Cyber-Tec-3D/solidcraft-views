@@ -44,7 +44,9 @@ new design with:
 
 - a sketch for each view on the plane it shows: the front on the Front plane (XZ), the top on Top
   (XY), the side on Right (YZ). Visible edges are sketch curves; hidden and centre lines are
-  construction lines, shown but not part of profiles;
+  construction lines, shown but not part of profiles. Lines are told apart by their linetype,
+  or, on a layer left continuous, by the layer's name ("CENTER", "CENTRE", "CL", "HIDDEN"), as
+  simple CAD programs export them;
 - the front extruded through the part's depth, and the top and side views each extruded through
   the part and intersected with it. What is left is the solid all the views agree on;
 - its holes and pockets cut from their outlines in the view's sketch, named "Hole 1", "Pocket 1"
