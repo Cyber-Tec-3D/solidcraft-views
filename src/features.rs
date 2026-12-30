@@ -359,6 +359,9 @@ pub fn find(drawing: &Drawing, layout: &Layout) -> Found {
                         noted.push((cuts.len(), c.text.clone(), c.count, view.role));
                     }
                     cuts.push(Cut { role: view.role, entities, kind, depth, through, taper: 0.0, inner, circle: None, thread, pattern: None });
+                    if let (Some(c), Some(_)) = (note, &extra) {
+                        noted.push((cuts.len(), c.text.clone(), c.count, view.role));
+                    }
                     cuts.extend(extra);
                 }
                 _ if end_face => {}
@@ -392,16 +395,30 @@ pub fn find(drawing: &Drawing, layout: &Layout) -> Found {
         let u = t.to_uppercase();
         ["EQ SP", "EQ. SP", "EQUI", "EQUALLY", "PCD", "P.C.D", "BCD", "B.C.D", "PITCH"].iter().any(|k| u.contains(k))
     };
+    let centre_of = |i: usize| {
+        cuts[i].circle.map(|(c, _)| c).or_else(|| {
+            cuts[i].entities.iter().find_map(|&e| match drawing.entities[e].shape {
+                Shape::Circle { centre, .. } => Some(centre),
+                _ => None,
+            })
+        })
+    };
+    let mut patterned: Vec<(usize, usize, Point)> = Vec::new();
     for (i, text, count, role) in &noted {
         let Some(n) = count.filter(|&n| n >= 2) else { continue };
-        if !pitched(text) || noted.iter().filter(|(_, t, _, _)| t == text).count() != 1 {
+        // The only hole drawn for its note: every cut of the note (a counterbore's with its
+        // hole's) on the one centre.
+        let Some(own) = centre_of(*i) else { continue };
+        let same: Vec<usize> = noted.iter().filter(|(_, t, _, _)| t == text).map(|(j, _, _, _)| *j).collect();
+        if !pitched(text) || !same.iter().all(|&j| centre_of(j).is_some_and(|c| (c[0] - own[0]).hypot(c[1] - own[1]) <= tol)) {
             continue;
         }
         let Some(view) = used.iter().find(|v| v.role == *role) else { continue };
-        let Some((hole, r)) = cuts[*i].entities.iter().find_map(|&e| match drawing.entities[e].shape {
+        let drawn = cuts[*i].entities.iter().find_map(|&e| match drawing.entities[e].shape {
             Shape::Circle { centre, radius } => Some((centre, radius)),
             _ => None,
-        }) else { continue };
+        });
+        let Some((hole, r)) = cuts[*i].circle.map(|(c, d)| (c, d / 2.0)).or(drawn) else { continue };
         let pcd = pcd_value(text);
         let circles: Vec<(Point, f64, bool)> = view
             .entities
@@ -418,8 +435,11 @@ pub fn find(drawing: &Drawing, layout: &Layout) -> Found {
             .map(|(c, _, _)| *c)
             .or_else(|| pcd.and_then(|d| circles.iter().find(|(c, _, _)| (off(*c) - d / 2.0).abs() <= tol.max(0.01 * d)).map(|(c, _, _)| *c)));
         if let Some(c) = centre.filter(|c| off(*c) > tol) {
-            cuts[*i].pattern = Some((n, c));
+            patterned.push((*i, n, c));
         }
+    }
+    for (i, n, c) in patterned {
+        cuts[i].pattern = Some((n, c));
     }
 
     // A turned part's one view: its circles centred on the centre line are holes across it (cut
@@ -1250,6 +1270,14 @@ mod tests {
         let f = find(&d, &l);
         let patterned: Vec<(usize, Point)> = f.cuts.iter().filter_map(|c| c.pattern).collect();
         assert_eq!(patterned, vec![(6, [60.0, 60.0])]);
+        // A counterbored one: the hole and its counterbore, both.
+        let path = format!("{}/tests/drawings/real/pcd-counterbored-flange.dxf", env!("CARGO_MANIFEST_DIR"));
+        let d = dxf::read(&std::fs::read(path).unwrap()).unwrap();
+        let mut l = views::find(&d, None);
+        l.set_thickness(&d, None);
+        let f = find(&d, &l);
+        let patterned: Vec<(usize, Point)> = f.cuts.iter().filter_map(|c| c.pattern).collect();
+        assert_eq!(patterned, vec![(6, [60.0, 60.0]), (6, [60.0, 60.0])]);
     }
 
     #[test]
