@@ -253,7 +253,7 @@ pub fn sharpen(drawing: &Drawing, layout: &Layout, cuts: &[Cut], scale: f64) -> 
         }
         // A turned part's ends drawn sharp with a note to chamfer them ("1 X 45° BOTH ENDS"): the
         // corners of each end face, where it meets the outside, chamfered that size round.
-        if let (Some([p, q]), Some(c)) = (layout.turned, end_note(drawing)) {
+        if let (Some([p, q]), Some((chamfer, c))) = (layout.turned, end_note(drawing)) {
             let len = dist(p, q);
             if len > tol {
                 let u = [(q[0] - p[0]) / len, (q[1] - p[1]) / len];
@@ -288,7 +288,7 @@ pub fn sharpen(drawing: &Drawing, layout: &Layout, cuts: &[Cut], scale: f64) -> 
                         if out.iter().any(|f: &Fillet| f.role == view.role && dist(f.corner, on_part) <= tol) {
                             continue;
                         }
-                        out.push(Fillet { role: view.role, chamfer: true, corner: on_part, radius: c, dim: None, noted: true });
+                        out.push(Fillet { role: view.role, chamfer, corner: on_part, radius: c, dim: None, noted: true });
                     }
                 }
             }
@@ -341,18 +341,38 @@ fn corner_chamfer(text: &str) -> Option<f64> {
     chamfer_size(text, "CORNER")
 }
 
-/// A note chamfering a turned part's ends, drawn sharp: "1 X 45° BOTH ENDS", "CHAMFER BOTH ENDS
-/// 0.5", "C1 BOTH ENDS", "1X45 CHAMFER ENDS". Its size, along each edge (drawing units).
-pub fn end_note(drawing: &Drawing) -> Option<f64> {
+/// A note chamfering or rounding a turned part's ends, drawn sharp: "1 X 45° BOTH ENDS",
+/// "CHAMFER BOTH ENDS 0.5", "C1 BOTH ENDS", "1X45 CHAMFER ENDS"; "R1 BOTH ENDS", "RADIUS 2 BOTH
+/// ENDS". Whether a chamfer, and its size (drawing units).
+pub fn end_note(drawing: &Drawing) -> Option<(bool, f64)> {
     drawing.entities.iter().find_map(|e| match &e.shape {
-        Shape::Text { text, .. } => end_chamfer(text),
+        Shape::Text { text, .. } => end_chamfer(text).map(|c| (true, c)).or_else(|| end_round(text).map(|r| (false, r))),
         _ => None,
     })
 }
 
+fn ends(text: &str) -> bool {
+    crate::callouts::plain(text).to_uppercase().split(|c: char| !c.is_ascii_alphabetic()).any(|w| w == "END" || w == "ENDS")
+}
+
 fn end_chamfer(text: &str) -> Option<f64> {
+    ends(text).then(|| chamfer_size(text, "END")).flatten()
+}
+
+/// "R1 BOTH ENDS", "RAD 1 BOTH ENDS", "RADIUS 2 ENDS": the round's radius.
+fn end_round(text: &str) -> Option<f64> {
     let t = crate::callouts::plain(text).to_uppercase();
-    t.split(|c: char| !c.is_ascii_alphabetic()).any(|w| w == "END" || w == "ENDS").then(|| chamfer_size(text, "END")).flatten()
+    if !ends(text) || t.chars().count() > 60 || t.contains("CHAMF") || t.contains("45") {
+        return None;
+    }
+    let words: Vec<&str> = t.split(|c: char| c.is_whitespace() || c == ',' || c == ':').filter(|w| !w.is_empty()).collect();
+    let number = |w: &str| w.trim_end_matches("MM").parse::<f64>().ok().filter(|v| *v > 0.0);
+    words.iter().enumerate().find_map(|(i, w)| {
+        if let Some(rest) = w.strip_prefix('R').filter(|r| r.chars().next().is_some_and(|c| c.is_ascii_digit() || c == '.')) {
+            return number(rest);
+        }
+        ["R", "RAD", "RADIUS"].contains(w).then(|| words.get(i + 1).and_then(|n| number(n))).flatten()
+    })
 }
 
 /// The size of a chamfer a short note gives that mentions `word`: "5 X 45°", "5X45", "C2", or
@@ -639,7 +659,7 @@ fn design_params(design: &Value) -> u64 {
 mod tests {
     #[test]
     fn a_note_for_all_corners_gives_their_radius() {
-        use super::{corner_chamfer, corner_radius, end_chamfer, typical};
+        use super::{corner_chamfer, corner_radius, end_chamfer, end_round, typical};
         let note = corner_radius;
         assert_eq!(note("ALL CORNERS R5"), Some(5.0));
         assert_eq!(note("ALL SHARP CORNERS R2.5"), Some(2.5));
@@ -661,6 +681,11 @@ mod tests {
         assert_eq!(end_chamfer("1 X 45° CHAMFER"), None);
         assert_eq!(end_chamfer("BREAK SHARP EDGES"), None);
         assert_eq!(end_chamfer("THREAD ENDS M8"), None);
+        assert_eq!(end_round("R1 BOTH ENDS"), Some(1.0));
+        assert_eq!(end_round("RADIUS 2 BOTH ENDS"), Some(2.0));
+        assert_eq!(end_round("RAD 0.5 ENDS"), Some(0.5));
+        assert_eq!(end_round("1 X 45° BOTH ENDS"), None);
+        assert_eq!(end_round("R1 TYP"), None);
         assert!(!typical("R5") && !typical("TYPE A"));
     }
 
