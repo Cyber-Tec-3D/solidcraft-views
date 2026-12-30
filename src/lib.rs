@@ -16,6 +16,7 @@ mod dwg;
 mod dxf;
 mod features;
 mod fillets;
+mod gear;
 mod geom;
 mod glyphs;
 mod manual;
@@ -143,6 +144,9 @@ impl Guest for Importer {
         // disagree are set aside so they cannot pull the sketch out of shape.
         let drawn = if is_dxf { read_at_scale(&mut drawing, scale) } else { None };
         let mut layout = views::find(&drawing, setting);
+        // A gear drawn as circles with a note of its teeth: its teeth drawn in. (The views stay
+        // as found from the tip circle, so the gear's size lines up with its other views.)
+        let gear = gear::teeth(&mut drawing, &layout);
         // A scan's sizes, rounded to the step the drawing is dimensioned in, and its views found
         // again from them.
         if from_scan.is_some() || from_photo.is_some() {
@@ -312,6 +316,9 @@ impl Guest for Importer {
             report::dxf_scale_items(&mut reply, &file.name, found, *given);
         }
         report::section_items(&mut reply, &layout, &sections);
+        if let Some(g) = &gear {
+            report::gear_items(&mut reply, &file.name, g, scale_mm(&drawing));
+        }
         report::choice_items(&mut reply, &file.name, &drawing, units.filter(|_| !is_dxf), chosen_units);
         Ok(reply.to_string())
     }
@@ -575,6 +582,11 @@ fn thread_errors(design: &Value, failing: &[String]) -> Vec<(String, String)> {
         .unwrap_or_default()
 }
 
+/// Millimetres per drawing unit.
+fn scale_mm(drawing: &dxf::Drawing) -> f64 {
+    drawing.units.to_mm().unwrap_or(1.0)
+}
+
 fn failing_features(design: &Value) -> Result<Vec<String>, String> {
     let text = design.to_string();
     for chunk in text.as_bytes().chunks(CHUNK) {
@@ -728,6 +740,7 @@ mod print_reports {
                 let is_dxf = from_scan.is_none() && from_pdf.is_none() && from_photo.is_none();
                 let drawn = if is_dxf { read_at_scale(&mut drawing, None) } else { None };
                 let mut layout = views::find(&drawing, None);
+                let _gear = gear::teeth(&mut drawing, &layout);
                 if from_scan.is_some() || from_photo.is_some() {
                     let step = scan::step(0.5, drawing.precision);
                     scan::round_views(&mut drawing, &layout, step);
