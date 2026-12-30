@@ -1470,6 +1470,24 @@ def threaded_shaft():
     return doc
 
 
+def pocket_note_block():
+    """A block 60 x 40 x 20, third-angle, drawn simply: its top view shows a pocket 30 x 16 with
+    R4 corners, its front view no hidden lines for it. The note "6 DEEP" on a leader into the
+    pocket says how deep it goes (without it the pocket is left uncut). Volume: the block less
+    the pocket, (30 x 16 - (4 - pi) 4^2) x 6."""
+    doc, msp = setup()
+    box_lines(msp, 0, 0, 60, 20)                      # front
+    box_lines(msp, 0, 40, 60, 80)                     # top, above it
+    rounded_lines(msp, 15, 52, 45, 68, 4)
+    msp.add_mtext("6 DEEP", dxfattribs={"char_height": 2.5, "insert": (66, 92)})
+    msp.add_leader([(38, 63), (62, 91), (65, 91)])
+    dim(msp, (0, -8), (0, 0), (60, 0), layer="0")
+    dim(msp, (-8, 0), (0, 0), (0, 20), angle=90, layer="0")
+    dim(msp, (-8, 40), (0, 40), (0, 80), angle=90, layer="0")
+    msp.add_text("THIRD ANGLE PROJECTION", height=2.5).set_placement((0, -20))
+    return doc
+
+
 DRAWINGS = {
     "counterbored-block": counterbored_block,
     "fraction-block": fraction_block,
@@ -1517,6 +1535,7 @@ DRAWINGS = {
     "turned-section-bush": turned_section_bush,
     "disc-face": disc_face,
     "threaded-shaft": threaded_shaft,
+    "pocket-note-block": pocket_note_block,
     "turned-bush": turned_bush,
     "misread-thickness": misread_thickness,
 }

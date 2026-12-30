@@ -1,0 +1,19 @@
+{
+  "entry": "drawing",
+  "description": "A block whose top view shows a pocket the front view draws no hidden lines for; the note \"6 DEEP\" on a leader into it says how deep it goes, so it is cut 6 deep from the top (without the note it is left uncut).",
+  "file": "drawings/real/pocket-note-block.dxf",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 45202.40710525538
+      }
+    },
+    "reply": {
+      "loss_report": {
+        "summary": "Made the part from its front and top views, cut 1 cutout and placed 3 dimensions (third-angle, as the drawing says)."
+      }
+    },
+    "tolerance": 1e-06
+  }
+}
