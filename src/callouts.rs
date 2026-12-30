@@ -246,6 +246,13 @@ fn read(text: &str) -> Option<Callout> {
             }
         }
     }
+    // "10 DP" (the number before it, "DP" a word of its own, as "6 DEEP" has it). A tapped
+    // hole's note can give the thread's depth and the drill's ("M6 TAP 10 DP, DRILL Ø5 15 DP"):
+    // the hole is the drill's, the deeper.
+    if c.depth.is_none() {
+        let words: Vec<&str> = upper.split(|ch: char| ch.is_whitespace() || ch == ',').filter(|w| !w.is_empty()).collect();
+        c.depth = words.windows(2).filter_map(|p| (p[1] == "DP" || p[1] == "DP.").then(|| p[0].parse::<f64>().ok()).flatten().filter(|v| *v > 0.0)).reduce(f64::max);
+    }
     if c.depth.is_none() {
         if let Some(i) = upper.find("DEEP") {
             let before = upper[..i].trim_end().trim_end_matches("MM").trim_end();
@@ -258,6 +265,8 @@ fn read(text: &str) -> Option<Callout> {
     c.through = ["THRU", "THROUGH", "THRO'"].iter().any(|k| upper.contains(k)) && !upper.contains("ONE SIDE");
     // A thread: "M3", "M3x0.5", "M10" (a word of its own), "10-24 UNC", or a tap.
     for w in s.split([' ', ',', '(', ')']) {
+        // (A tolerance class after a dash, "M6x1.0-6H", is not part of the size.)
+        let w = w.split('-').next().unwrap_or(w);
         let w2 = w.to_uppercase();
         if let Some(rest) = w2.strip_prefix('M') {
             if rest.chars().next().is_some_and(|ch| ch.is_ascii_digit()) && rest.chars().all(|ch| ch.is_ascii_digit() || ch == '.' || ch == 'X') {
@@ -429,6 +438,12 @@ mod tests {
         let c = parse("DRILL Ø6 4 PLCS").unwrap();
         assert_eq!((c.count, c.diameter), (Some(4), Some(6.0)));
         assert_eq!(parse("4 OFF M6 TAPPED").unwrap().count, Some(4));
+        // A thread's tolerance class, and a depth before "DP".
+        let c = parse("M6x1.0-6H ↧12").unwrap();
+        assert_eq!((c.thread.as_deref(), c.depth), (Some("M6x1.0"), Some(12.0)));
+        assert_eq!(parse("M8-6H THRU").unwrap().thread.as_deref(), Some("M8"));
+        let c = parse("M6 TAP 10 DP, DRILL Ø5 15 DP").unwrap();
+        assert_eq!((c.thread.as_deref(), c.depth), (Some("M6"), Some(15.0)));
     }
 
     #[test]
