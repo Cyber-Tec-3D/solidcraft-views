@@ -1,0 +1,19 @@
+{
+  "entry": "drawing",
+  "description": "A plate with one corner drawn rounded R4 and dimensioned \"R4 TYP\", the other three drawn sharp: \"TYP\" says every corner is the same, so all four are filleted R4.",
+  "file": "drawings/real/typ-corner-plate.dxf",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 11789.150444078461
+      }
+    },
+    "reply": {
+      "loss_report": {
+        "summary": "Made the part from its one view as a plate 3 mm thick (from the note on the drawing), cut 2 holes, filleted 4 corners and placed 3 dimensions."
+      }
+    },
+    "tolerance": 1e-06
+  }
+}

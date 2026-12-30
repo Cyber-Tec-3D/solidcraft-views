@@ -1634,6 +1634,26 @@ def corner_note_plate():
     return doc
 
 
+def typ_corner_plate():
+    """A plate drawn in one view, 80 x 50 with two 6 mm holes and "THK 3": one corner drawn
+    rounded R4 with its radius dimension "R4 TYP", the other three drawn sharp. "TYP" (typical)
+    says every corner is the same: all four are filleted R4. Volume: (80 x 50 - 2 pi 3^2) x 3
+    less (1 - pi/4) 4^2 x 3 at each corner."""
+    doc, msp = setup(layers=[("OBJECT", "CONTINUOUS", 7)])
+    line(msp, (0, 0), (80, 0), layer="OBJECT")
+    line(msp, (80, 0), (80, 46), layer="OBJECT")
+    msp.add_arc((76, 46), 4, 0, 90, dxfattribs={"layer": "OBJECT"})
+    line(msp, (76, 50), (0, 50), layer="OBJECT")
+    line(msp, (0, 50), (0, 0), layer="OBJECT")
+    for x in (20, 60):
+        msp.add_circle((x, 25), 3, dxfattribs={"layer": "OBJECT"})
+    msp.add_radius_dim(center=(76, 46), radius=4, angle=45, override={"dimtxt": 2.5}, text="<> TYP", dxfattribs={"layer": "0"}).render()
+    dim(msp, (0, -12), (0, 0), (80, 0))
+    dim(msp, (-12, 0), (0, 0), (0, 50), angle=90)
+    msp.add_text("THK 3", dxfattribs={"height": 3.5, "insert": (0, 70)})
+    return doc
+
+
 DRAWINGS = {
     "counterbored-block": counterbored_block,
     "fraction-block": fraction_block,
@@ -1689,6 +1709,7 @@ DRAWINGS = {
     "pcd-tapped-flange": pcd_tapped_flange,
     "pcd-counterbored-flange": pcd_counterbored_flange,
     "corner-note-plate": corner_note_plate,
+    "typ-corner-plate": typ_corner_plate,
     "turned-bush": turned_bush,
     "misread-thickness": misread_thickness,
 }
