@@ -34,6 +34,7 @@ Some of the parts it makes from the drawings in this repository's tests (all mad
 | ![eared-dims drawing](docs/gallery/eared-dims-drawing.jpg)<br>A scanned sheet: a block with two pierced ears, eight dimensions read off the scan. | ![eared-dims part](docs/gallery/eared-dims-part.jpg) |
 | ![turned-shaft drawing](docs/gallery/turned-shaft-drawing.jpg)<br>A lathe drawing of one view alone: a shaft in three steps, its diameters across the centre line, turned about it (its chamfered end too). | ![turned-shaft part](docs/gallery/turned-shaft-part.jpg) |
 | ![cross-pin drawing](docs/gallery/cross-pin-drawing.jpg)<br>A pin drawn in one view with a cross hole seen side-on: turned, and the hole cut through it. | ![cross-pin part](docs/gallery/cross-pin-part.jpg) |
+| ![flat-bracket drawing](docs/gallery/flat-bracket-drawing.jpg)<br>A laser cutting drawing's flat pattern, its bend lines noted "UP 90° R2" and "DOWN 90° R2": folded as sheet metal into a Z bracket. | ![flat-bracket part](docs/gallery/flat-bracket-part.jpg) |
 
 ## What it does now
 

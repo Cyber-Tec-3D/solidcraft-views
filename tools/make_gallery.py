@@ -30,6 +30,7 @@ PICKS = [
     ("eared-dims", "scan-eared-dims", "scan/eared-dims.jpg"),
     ("turned-shaft", "real-turned-shaft", "real/turned-shaft.dxf"),
     ("cross-pin", "real-cross-pin", "real/cross-pin.dxf"),
+    ("flat-bracket", "real-flat-bracket", "real/flat-bracket.dxf"),
 ]
 
 
