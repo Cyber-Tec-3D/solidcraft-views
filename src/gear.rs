@@ -38,13 +38,20 @@ pub fn note(drawing: &Drawing) -> Option<(usize, Option<f64>, f64, String)> {
         let forward = words.get(k + 1).and_then(|w| number(w));
         if back { forward.or_else(|| k.checked_sub(1).and_then(|i| number(&words[i]))) } else { forward }
     };
-    let teeth = after("TEETH", true).or_else(|| after("Z", false)).filter(|&z| z >= 6.0 && z <= 400.0 && z.fract() == 0.0)? as usize;
+    // "20 TEETH", "TEETH 20", "Z=20", "20T", "20 T".
+    let t_count = || words.iter().enumerate().find_map(|(k, w)| match w.strip_suffix('T') {
+        Some(n) if !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()) => n.parse::<f64>().ok(),
+        Some("") => k.checked_sub(1).and_then(|i| words[i].parse::<f64>().ok()),
+        _ => None,
+    });
+    let teeth = after("TEETH", true).or_else(|| after("Z", false)).or_else(t_count).filter(|&z| z >= 6.0 && z <= 400.0 && z.fract() == 0.0)? as usize;
     let module = if text.contains("CIRCULAR PITCH") {
         after("PITCH", false).map(|p| p / std::f64::consts::PI)
     } else if text.contains("DIAMETRAL PITCH") || words.iter().any(|w| w == "DP") {
         after("PITCH", false).or_else(|| after("DP", false)).filter(|&p| p > 0.0).map(|p| 1.0 / p)
     } else {
-        after("MODULE", false).or_else(|| after("MOD", false))
+        // ("M=2", "M 2": a word of its own, the count found beside it.)
+        after("MODULE", false).or_else(|| after("MOD", false)).or_else(|| after("M", false))
     };
     let named = module.is_some() || text.contains("INVOLUTE") || text.contains("GEAR");
     if !named {
@@ -55,10 +62,11 @@ pub fn note(drawing: &Drawing) -> Option<(usize, Option<f64>, f64, String)> {
         .position(|w| w == "ANGLE")
         .filter(|&k| k > 0 && words[k - 1] == "PRESSURE")
         .and_then(|k| words.get(k + 1).and_then(|w| number(w)))
+        .or_else(|| after("PA", false).or_else(|| after("P.A.", false)))
         .filter(|&a| (10.0..=35.0).contains(&a))
         .unwrap_or(20.0);
     // The note as said: the texts that speak of the gear.
-    let keys = ["TEETH", "MODULE", "MOD", "PITCH", "PRESSURE", "INVOLUTE", "GEAR", "DP", "Z="];
+    let keys = ["TEETH", "MODULE", "MOD", "PITCH", "PRESSURE", "INVOLUTE", "GEAR", "DP", "Z=", "Z ", "M=", "T "];
     let said: Vec<String> = drawing
         .entities
         .iter()
@@ -193,6 +201,17 @@ mod tests {
         // Not a gear's note.
         assert!(note(&drawing_with(&["4x Ø6 THRU", "20 HOLES"])).is_none());
         assert!(note(&drawing_with(&["TEETH 20"])).is_none());
+        // Short forms: "Z=20 M=2", "20T MOD 1.5", "DP 12 24T", "PA 14.5°".
+        let n = note(&drawing_with(&["Z=20", "M=2"])).unwrap();
+        assert_eq!((n.0, n.1, n.2), (20, Some(2.0), 20.0));
+        let n = note(&drawing_with(&["20T MOD 1.5"])).unwrap();
+        assert_eq!((n.0, n.1), (20, Some(1.5)));
+        let n = note(&drawing_with(&["DP 12 24T", "PA 14.5°"])).unwrap();
+        assert_eq!((n.0, n.2), (24, 14.5));
+        assert!((n.1.unwrap() - 1.0 / 12.0).abs() < 1e-9);
+        // A thread and a count are not a gear.
+        assert!(note(&drawing_with(&["M 6", "4 HOLES"])).is_none());
+        assert!(note(&drawing_with(&["2 OFF M8 x 20T BOLT"])).is_none_or(|n| n.1.is_none()));
     }
 
     #[test]

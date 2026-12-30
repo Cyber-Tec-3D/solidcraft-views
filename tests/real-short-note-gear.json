@@ -1,0 +1,19 @@
+{
+  "entry": "drawing",
+  "description": "A spur gear whose note is written short, \"Z=24\" and \"M=1.5\": made with its 24 involute teeth, the same part as \"MODULE 1.5 / 24 TEETH\" makes (before, it was a plain disc).",
+  "file": "drawings/real/short-note-gear.dxf",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 9558.261576493436
+      }
+    },
+    "reply": {
+      "loss_report": {
+        "summary": "Made the part from its front and right views, cut 1 hole and placed 2 dimensions (third-angle, as the drawing says)."
+      }
+    },
+    "tolerance": 1e-06
+  }
+}
