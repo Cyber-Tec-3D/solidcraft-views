@@ -93,8 +93,8 @@ fn parts(upper: &str) -> (Option<usize>, Option<usize>) {
         }
         best
     };
-    let cbore = find(&["⌴", "COUNTERBORE", "C'BORE", "C-BORE", "CBORE", "SPOTFACE", "S'FACE", "SPOT FACE"], &["SF", "CB"]);
-    let csink = find(&["⌵", "COUNTERSINK", "C'SINK", "CSINK", "C-SINK"], &["CSK"]);
+    let cbore = find(&["⌴", "COUNTERBORE", "C'BORE", "C-BORE", "C/BORE", "CBORE", "SPOTFACE", "S'FACE", "S/FACE", "SPOT FACE"], &["SF", "CB", "C/B"]);
+    let csink = find(&["⌵", "COUNTERSINK", "COUNTERSUNK", "C'SINK", "CSINK", "C-SINK", "C/SINK", "C'SUNK", "C/SUNK", "CSUNK"], &["CSK"]);
     (cbore, csink)
 }
 
@@ -178,21 +178,50 @@ fn read(text: &str) -> Option<Callout> {
     let hole_end = [cb, cs].into_iter().flatten().min().unwrap_or(upper.len());
     let part_end = |start: usize| [cb, cs].into_iter().flatten().filter(|&i| i > start).min().unwrap_or(upper.len());
     let diameter_in = |t: &str| t.find('Ø').and_then(|i| number_at(&t[i + 'Ø'.len_utf8()..])).map(|(v, _)| v);
+    let before_number = |t: &str, i: usize| -> Option<f64> {
+        let before = t[..i].trim_end().trim_end_matches("MM").trim_end();
+        let n: String = before.chars().rev().take_while(|ch| ch.is_ascii_digit() || *ch == '.').collect::<Vec<_>>().into_iter().rev().collect();
+        n.parse().ok()
+    };
     let depth_in = |t: &str| {
         t.find('↧').and_then(|i| number_at(&t[i + '↧'.len_utf8()..])).map(|(v, _)| v).or_else(|| ["DEPTH", "DP", "DEEP"].iter().find_map(|k| {
             let i = t.find(k)?;
             if *k == "DEEP" {
-                let before = t[..i].trim_end().trim_end_matches("MM").trim_end();
-                let n: String = before.chars().rev().take_while(|ch| ch.is_ascii_digit() || *ch == '.').collect::<Vec<_>>().into_iter().rev().collect();
-                n.parse().ok()
+                before_number(t, i)
             } else {
-                number_at(&t[i + k.len()..]).map(|(v, _)| v)
+                // "DP 6.8", or "6.8 DP".
+                number_at(&t[i + k.len()..]).map(|(v, _)| v).or_else(|| before_number(t, i))
             }
         }))
     };
+    // A counterbore's or countersink's size written before its word ("Ø11 C'BORE"): the last
+    // diameter of the hole's part, when it is not the hole's own (its first).
+    let size_before = |i: usize| -> Option<f64> {
+        let hole = &upper[..i];
+        let marks: Vec<usize> = hole.match_indices('Ø').map(|(j, _)| j).collect();
+        let &last = marks.last().filter(|_| marks.len() >= 2)?;
+        let after = &hole[last + 'Ø'.len_utf8()..];
+        let (v, used) = number_at(after)?;
+        // Nothing but the number between it and the word.
+        after[used..].trim().is_empty().then_some(v)
+    };
+    // A counterbore's depth after its size, "Ø11 X 6.8".
+    let by_x = |t: &str| -> Option<f64> {
+        let j = t.find('Ø')?;
+        let (_, len) = number_at(&t[j + 'Ø'.len_utf8()..])?;
+        let rest = t[j + 'Ø'.len_utf8() + len..].trim_start();
+        let rest = rest.strip_prefix('X').or_else(|| rest.strip_prefix('×'))?;
+        let (v, used) = number_at(rest)?;
+        (!rest[used..].trim_start().starts_with('°')).then_some(v)
+    };
     if let Some(i) = cb {
         let t = &upper[i..part_end(i)];
-        c.counterbore = diameter_in(t).map(|d| (d, depth_in(t)));
+        c.counterbore = diameter_in(t).or_else(|| size_before(i)).map(|d| (d, depth_in(t).or_else(|| by_x(t)).or_else(|| {
+            // "Ø11 CBORE X 6.8": the depth after the word.
+            let rest = t.trim_start_matches(|ch: char| !ch.is_whitespace()).trim_start();
+            let rest = rest.strip_prefix('X').or_else(|| rest.strip_prefix('×'))?;
+            number_at(rest).map(|(v, _)| v)
+        })));
     }
     if let Some(i) = cs {
         let t = &upper[i..part_end(i)];
@@ -200,7 +229,7 @@ fn read(text: &str) -> Option<Callout> {
             let n: String = t[..j].trim_end().chars().rev().take_while(|ch| ch.is_ascii_digit() || *ch == '.').collect::<Vec<_>>().into_iter().rev().collect();
             n.parse().ok()
         });
-        c.countersink = diameter_in(t).map(|d| (d, angle));
+        c.countersink = diameter_in(t).or_else(|| size_before(i)).map(|d| (d, angle));
     }
     let s = s[..hole_end.min(s.len())].to_string();
     let upper = upper[..hole_end.min(upper.len())].to_string();
@@ -444,6 +473,21 @@ mod tests {
         assert_eq!(parse("M8-6H THRU").unwrap().thread.as_deref(), Some("M8"));
         let c = parse("M6 TAP 10 DP, DRILL Ø5 15 DP").unwrap();
         assert_eq!((c.thread.as_deref(), c.depth), (Some("M6"), Some(15.0)));
+        // Counterbores and countersinks written other ways.
+        let c = parse("Ø6.6 THRU, C'BORE Ø11 x 6.8 DP").unwrap();
+        assert_eq!((c.diameter, c.counterbore), (Some(6.6), Some((11.0, Some(6.8)))));
+        let c = parse("Ø6.6 THRU C/BORE Ø11 X 6.5 DEEP").unwrap();
+        assert_eq!((c.depth, c.through, c.counterbore), (None, true, Some((11.0, Some(6.5)))));
+        let c = parse("Ø6.6 DRILL THRU, Ø11 C'BORE 6.8 DEEP").unwrap();
+        assert_eq!((c.diameter, c.counterbore), (Some(6.6), Some((11.0, Some(6.8)))));
+        let c = parse("Ø6.6 THRU, Ø11 CBORE x 6.8").unwrap();
+        assert_eq!(c.counterbore, Some((11.0, Some(6.8))));
+        let c = parse("Ø5.5 THRO' C'SUNK Ø10").unwrap();
+        assert_eq!((c.diameter, c.countersink), (Some(5.5), Some((10.0, None))));
+        let c = parse("Ø9 THRU, SPOTFACE Ø18 x 1 DP").unwrap();
+        assert_eq!(c.counterbore, Some((18.0, Some(1.0))));
+        // A countersink's angle after X is no depth.
+        assert_eq!(parse("Ø6.6 THRU ⌵Ø12 X 90°").unwrap().countersink, Some((12.0, Some(90.0))));
     }
 
     #[test]
