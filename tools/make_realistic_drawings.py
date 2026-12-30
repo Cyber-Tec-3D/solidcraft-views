@@ -1379,6 +1379,25 @@ def turned_shaft():
     return doc
 
 
+def end_chamfer_shaft():
+    """A shaft turned in two steps drawn in one view alone, 30 across for 40 and 20 across for
+    30, its ends drawn sharp with the note "1 X 45° BOTH ENDS": each end's outer edge is
+    chamfered 1. Volume: pi (15^2 40 + 10^2 30) less each chamfer's ring, the triangle 1 x 1
+    turned at its centroid's radius: 2 pi (r - 1/3) / 2 for r = 15 and 10."""
+    doc, msp = setup(layers=[("CENTRE", "CENTER", 1)])
+    outline = [(10, 35), (50, 35), (50, 40), (80, 40), (80, 60), (50, 60), (50, 65), (10, 65)]
+    for a, b in zip(outline, outline[1:] + outline[:1]):
+        line(msp, a, b)
+    line(msp, (50, 40), (50, 60))
+    line(msp, (5, 50), (85, 50), layer="CENTRE")
+    dim(msp, (10, 20), (10, 35), (50, 35), layer="0")
+    dim(msp, (10, 14), (10, 35), (80, 40), layer="0")
+    dim(msp, (4, 35), (10, 35), (10, 65), angle=90, text="%%c<>", layer="0")
+    dim(msp, (90, 40), (80, 40), (80, 60), angle=90, text="%%c<>", layer="0")
+    msp.add_text("1 X 45%%d BOTH ENDS", dxfattribs={"height": 2.5, "insert": (10, 80)})
+    return doc
+
+
 def turned_bush():
     """A bush turned in two steps, drawn in one view alone with its blind bore in hidden lines:
     30 across for 40, 20 across for 30, the bore 8 across and 30 deep from the wide end, its
@@ -1760,6 +1779,7 @@ DRAWINGS = {
     "typ-corner-plate": typ_corner_plate,
     "chamfer-corner-plate": chamfer_corner_plate,
     "spur-gear": spur_gear,
+    "end-chamfer-shaft": end_chamfer_shaft,
     "turned-bush": turned_bush,
     "misread-thickness": misread_thickness,
 }
