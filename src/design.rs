@@ -1062,6 +1062,17 @@ pub fn dimension_value(measured: Option<f64>, text: Option<&str>) -> Option<f64>
             t = t[skip..].trim_start().to_string();
         }
     }
+    // A count in words in front: "4 OFF Ø6", "4 HOLES Ø6", "2 PLCS R3", the size after it.
+    let lower = t.to_lowercase();
+    let digits = lower.chars().take_while(|c| c.is_ascii_digit()).count();
+    if digits > 0 {
+        let rest = lower[digits..].trim_start();
+        let word: String = rest.chars().take_while(|c| c.is_ascii_alphabetic()).collect();
+        let after = rest[word.len()..].trim_start_matches(|c: char| c == '.' || c == ' ' || c == '-');
+        if ["off", "holes", "hole", "plcs", "plc", "places", "pl"].contains(&word.as_str()) && after.chars().any(|c| c.is_ascii_digit()) {
+            t = t[t.len() - after.len()..].to_string();
+        }
+    }
     // (A fraction, "3/8", or limits, "25.1/24.9", are read whole.)
     let start = t.find(|c: char| c.is_ascii_digit() || c == '.');
     match start.and_then(|i| crate::geom::number_at(&t[i..])) {
@@ -2697,6 +2708,14 @@ mod tests {
         assert_eq!(dimension_value(Some(0.37), Some("4X %%c.375 THRU")), Some(0.375));
         assert_eq!(dimension_value(Some(4.9), Some("6 x Ø5")), Some(5.0));
         assert_eq!(dimension_value(Some(4.9), Some("6× R5")), Some(5.0));
+        // A count in words: "OFF", "HOLES", "PLCS".
+        assert_eq!(dimension_value(Some(5.9), Some("4 OFF %%c6")), Some(6.0));
+        assert_eq!(dimension_value(Some(5.9), Some("4 HOLES Ø6")), Some(6.0));
+        assert_eq!(dimension_value(Some(2.9), Some("2 PLCS R3")), Some(3.0));
+        assert_eq!(dimension_value(Some(9.9), Some("3 OFF 10")), Some(10.0));
+        // A number and a word that is no count keep the number.
+        assert_eq!(dimension_value(Some(9.9), Some("10 OFFSET")), Some(10.0));
+        assert_eq!(dimension_value(Some(9.9), Some("4 OFF")), Some(4.0));
         assert_eq!(dimension_value(Some(2.9), Some("%%c3.000 B.C.")), Some(3.0));
         assert_eq!(dimension_value(Some(10.9), Some("%%c11 \\X4 DEEP")), Some(11.0));
         assert_eq!(dimension_value(Some(29.0), Some("{\\fArial;30}")), Some(30.0));
