@@ -76,6 +76,9 @@ pub struct View {
     pub extent: Extent,
     /// Indexes into the drawing's entities.
     pub entities: Vec<usize>,
+    /// Entities that are the view's outline though they lie inside its extent: a gear's teeth,
+    /// drawn in from its tip circle (the extent stays the circle's).
+    pub outline: Vec<usize>,
 }
 
 #[derive(Debug, Clone)]
@@ -255,7 +258,7 @@ pub fn find(drawing: &Drawing, setting: Option<Projection>) -> Layout {
                 continue;
             }
             index_of_root.insert(i, views.len());
-            views.push(View { role: Role::Other, extent: groups[i].extent(), entities: groups[i].entities.clone() });
+            views.push(View { role: Role::Other, extent: groups[i].extent(), entities: groups[i].entities.clone(), outline: Vec::new() });
         } else if let Some(&v) = index_of_root.get(&r) {
             let view = &mut views[v];
             view.entities.extend(&groups[i].entities);

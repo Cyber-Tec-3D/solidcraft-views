@@ -993,7 +993,7 @@ fn loops(drawing: &Drawing, view: &View, tol: f64) -> Vec<(Vec<usize>, Kind, Ext
     let mut open: Vec<(usize, Point, Point)> = Vec::new();
     for &i in &view.entities {
         let entity = &drawing.entities[i];
-        if entity.style != Style::Solid {
+        if entity.style != Style::Solid || view.outline.contains(&i) {
             continue;
         }
         let segs = geom::segments(&entity.shape);

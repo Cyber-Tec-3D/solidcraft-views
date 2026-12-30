@@ -146,7 +146,7 @@ impl Guest for Importer {
         let mut layout = views::find(&drawing, setting);
         // A gear drawn as circles with a note of its teeth: its teeth drawn in. (The views stay
         // as found from the tip circle, so the gear's size lines up with its other views.)
-        let gear = gear::teeth(&mut drawing, &layout);
+        let gear = gear::teeth(&mut drawing, &mut layout);
         // A scan's sizes, rounded to the step the drawing is dimensioned in, and its views found
         // again from them.
         if from_scan.is_some() || from_photo.is_some() {
@@ -740,7 +740,7 @@ mod print_reports {
                 let is_dxf = from_scan.is_none() && from_pdf.is_none() && from_photo.is_none();
                 let drawn = if is_dxf { read_at_scale(&mut drawing, None) } else { None };
                 let mut layout = views::find(&drawing, None);
-                let _gear = gear::teeth(&mut drawing, &layout);
+                let _gear = gear::teeth(&mut drawing, &mut layout);
                 if from_scan.is_some() || from_photo.is_some() {
                     let step = scan::step(0.5, drawing.precision);
                     scan::round_views(&mut drawing, &layout, step);
