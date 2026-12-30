@@ -1,0 +1,19 @@
+{
+  "entry": "drawing",
+  "description": "A shaft drawn in one view alone with \"M20\" on a leader to its 20 step: turned, the thread marked on that step as a cosmetic thread (the solid unchanged by it).",
+  "file": "drawings/real/threaded-shaft.dxf",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 28636.664235022163
+      }
+    },
+    "reply": {
+      "loss_report": {
+        "summary": "Made the part from its one view, turned about its centre line and placed 3 dimensions."
+      }
+    },
+    "tolerance": 1e-06
+  }
+}
