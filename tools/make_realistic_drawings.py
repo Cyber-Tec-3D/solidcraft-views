@@ -1621,6 +1621,25 @@ def flat_bracket():
     return doc
 
 
+def radius_sign_bracket():
+    """A sheet metal bracket drawn as its flat pattern with its bend radii written with a sign,
+    as some CAD programs export them: a 100 x 60 blank, 3 thick, two 8 mm holes, bend lines
+    across it 20 from each end noted "BEND UP 90° R=4" and "BEND DOWN 90° IR=4". Both are
+    folded with the 4 inside radius they give, not the sheet's default."""
+    doc, msp = setup(layers=[("OBJECT", "CONTINUOUS", 7), ("CENTRE", "CENTER", 1)])
+    box_lines(msp, 0, 0, 100, 60, "OBJECT")
+    for x in (40, 60):
+        msp.add_circle((x, 30), 4, dxfattribs={"layer": "OBJECT"})
+    line(msp, (20, 0), (20, 60), layer="CENTRE")
+    line(msp, (80, 0), (80, 60), layer="CENTRE")
+    msp.add_text("BEND UP 90%%d R=4", dxfattribs={"height": 2.5, "insert": (21, 62)})
+    msp.add_text("BEND DOWN 90%%d IR=4", dxfattribs={"height": 2.5, "insert": (81, 62)})
+    dim(msp, (0, -12), (0, 0), (100, 0))
+    dim(msp, (-12, 0), (0, 0), (0, 60), angle=90)
+    msp.add_text("THK 3", dxfattribs={"height": 3.5, "insert": (0, 80)})
+    return doc
+
+
 def flat_channel():
     """A sheet metal channel drawn as its flat pattern: a 120 x 80 blank with four 5 mm holes,
     two bend lines as centre lines 20 in from each long side, no note on either, and in the
@@ -1950,6 +1969,7 @@ DRAWINGS = {
     "pocket-note-block": pocket_note_block,
     "plain-layers-bush": plain_layers_bush,
     "flat-bracket": flat_bracket,
+    "radius-sign-bracket": radius_sign_bracket,
     "flat-channel": flat_channel,
     "pcd-flange": pcd_flange,
     "pcd-tapped-flange": pcd_tapped_flange,
