@@ -481,10 +481,12 @@ fn section_label(text: &str) -> Option<char> {
     }
 }
 
-/// Whether a layer's name says it holds dimensions, text or other annotation.
+/// Whether a layer's name says it holds dimensions, text or other annotation, or marks etched or
+/// engraved on the part (a laser cutting drawing's part number or bend marks), which are not cut.
 fn annotation_layer(name: &str) -> bool {
     let n = name.to_ascii_uppercase();
-    n.contains("DIM") || n.contains("ANNO") || n.contains("HATCH") || n.contains("NOTE") || n == "TEXT" || n.contains("LEADER")
+    let marks = n.split(|c: char| !c.is_ascii_alphabetic()).any(|w| w.starts_with("ETCH") || w.starts_with("ENGRAV") || w.starts_with("SCRIB") || w == "MARKING" || w == "MARKINGS");
+    n.contains("DIM") || n.contains("ANNO") || n.contains("HATCH") || n.contains("NOTE") || n == "TEXT" || n.contains("LEADER") || marks
 }
 
 /// Whether `inner` lies wholly outside a round outline, though inside the box around it: the
@@ -1610,6 +1612,15 @@ mod tests {
         assert_eq!(section_label(&plain_text("A-B")), None);
         assert_eq!(section_label(&plain_text("DETAIL A")), None);
         assert_eq!(plain_text("\\A1;SECTION A-A\\Pscale 1:1"), "SECTION A-A SCALE 1:1");
+    }
+    #[test]
+    fn etching_layers_are_marks_not_the_part() {
+        for name in ["ETCH", "Etching", "LASER-ETCH", "ENGRAVE", "Engraving", "SCRIBE", "MARKING"] {
+            assert!(annotation_layer(name), "{name}");
+        }
+        for name in ["0", "OBJECT", "CUT", "MARK-1", "OUTLINE", "SKETCH"] {
+            assert!(!annotation_layer(name), "{name}");
+        }
     }
     use crate::dxf;
 

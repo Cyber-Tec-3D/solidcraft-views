@@ -220,8 +220,9 @@ being the part's edge. A box cut from two views (a corner step shows in both) is
 at an angle are not recognised yet; the report counts hidden lines it did not use.
 
 Dimensions, text and other annotation are set aside: entities on layers whose names say so
-(DIM, ANNO, NOTE, TEXT, HATCH, LEADER), and any group of lines with no closed outline, such as a
-dimension exploded into plain lines. Typed dimension texts are read as drafters write them:
+(DIM, ANNO, NOTE, TEXT, HATCH, LEADER), marks etched or engraved on the part (layers named ETCH,
+ENGRAVE, SCRIBE or MARKING, as laser cutting files have them), and any group of lines with no
+closed outline, such as a dimension exploded into plain lines. Typed dimension texts are read as drafters write them:
 "2X Ø8 THRU" is 8, "4X Ø.375" is 0.375, "Ø3.000 B.C." is 3.
 
 How it places dimensions: each goes on the sketch of the view it is drawn on, between the points

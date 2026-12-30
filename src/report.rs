@@ -319,7 +319,7 @@ impl Report {
         }
         if layout.annotation > 0 {
             let (what, verb) = if layout.annotation == 1 { ("1 line or curve", "is") } else { (&*format!("{} lines and curves", layout.annotation), "are") };
-            item("info", "Annotation set aside", file.into(), format!("{what} on dimension or text layers, or in groups with no closed outline (such as dimensions drawn as plain lines), {verb} not part of the part."), "annotation");
+            item("info", "Annotation set aside", file.into(), format!("{what} on dimension, text or etching layers, or in groups with no closed outline (such as dimensions drawn as plain lines), {verb} not part of the part."), "annotation");
         }
         if layout.loose > 0 {
             item("info", "Centre lines set aside", file.into(), format!("{} of centre lines belong to no view.", plural(layout.loose, "group")), "loose-centre-lines");
