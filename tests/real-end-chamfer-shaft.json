@@ -1,0 +1,19 @@
+{
+  "entry": "drawing",
+  "description": "A shaft turned in two steps drawn in one view, its ends drawn sharp with the note \"1 X 45° BOTH ENDS\": each end's outer edge is chamfered 1.",
+  "file": "drawings/real/end-chamfer-shaft.dxf",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 37622.666421840164
+      }
+    },
+    "reply": {
+      "loss_report": {
+        "summary": "Made the part from its one view, turned about its centre line, chamfered 2 corners and placed 4 dimensions."
+      }
+    },
+    "tolerance": 1e-06
+  }
+}

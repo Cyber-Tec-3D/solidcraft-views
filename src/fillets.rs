@@ -251,6 +251,48 @@ pub fn sharpen(drawing: &Drawing, layout: &Layout, cuts: &[Cut], scale: f64) -> 
                 out.push(Fillet { role: view.role, chamfer, corner: on_part, radius: r, dim: None, noted: true });
             }
         }
+        // A turned part's ends drawn sharp with a note to chamfer them ("1 X 45° BOTH ENDS"): the
+        // corners of each end face, where it meets the outside, chamfered that size round.
+        if let (Some([p, q]), Some(c)) = (layout.turned, end_note(drawing)) {
+            let len = dist(p, q);
+            if len > tol {
+                let u = [(q[0] - p[0]) / len, (q[1] - p[1]) / len];
+                let along = |x: Point| (x[0] - p[0]) * u[0] + (x[1] - p[1]) * u[1];
+                let segs: Vec<[Point; 2]> = lines.iter().filter(|l| !in_cuts.contains(l)).filter_map(|&l| match sharp.entities[l].shape { Shape::Line { a, b } => Some([a, b]), _ => None }).collect();
+                let ends: Vec<Point> = segs.iter().flatten().copied().collect();
+                let (s0, s1) = ends.iter().fold((f64::MAX, f64::MIN), |(lo, hi), &x| (lo.min(along(x)), hi.max(along(x))));
+                for seg in &segs {
+                    // An end face: a line square to the axis at either end of the part.
+                    let (a, b) = (along(seg[0]), along(seg[1]));
+                    if (a - b).abs() > tol || ((a - s0).abs() > tol && (a - s1).abs() > tol) {
+                        continue;
+                    }
+                    for &x in seg {
+                        if ends.iter().filter(|&&e| dist(e, x) <= tol).count() != 2 {
+                            continue;
+                        }
+                        // Its outer corner: the line meeting it there runs along the axis, off the end.
+                        let meets = segs.iter().filter(|o| *o != seg).find_map(|o| if dist(o[0], x) <= tol { Some(o[1]) } else if dist(o[1], x) <= tol { Some(o[0]) } else { None });
+                        let Some(far) = meets else { continue };
+                        let d = [far[0] - x[0], far[1] - x[1]];
+                        let n = d[0].hypot(d[1]);
+                        if n <= c || (d[0] * u[0] + d[1] * u[1]).abs() < 0.98 * n {
+                            continue;
+                        }
+                        let [lo, hi] = view.extent;
+                        let on_part = match view.role {
+                            Role::Bottom => [x[0] - lo[0], hi[1] - x[1]],
+                            Role::Left => [hi[0] - x[0], x[1] - lo[1]],
+                            _ => [x[0] - lo[0], x[1] - lo[1]],
+                        };
+                        if out.iter().any(|f: &Fillet| f.role == view.role && dist(f.corner, on_part) <= tol) {
+                            continue;
+                        }
+                        out.push(Fillet { role: view.role, chamfer: true, corner: on_part, radius: c, dim: None, noted: true });
+                    }
+                }
+            }
+        }
     }
     (sharp, layout, out)
 }
@@ -296,8 +338,28 @@ fn corner_radius(text: &str) -> Option<f64> {
 /// What a note for all corners gives as their chamfer, the distance along each edge: "5 X 45°",
 /// "5X45", "CHAMFER … 3", "C2" (see `corner_note`).
 fn corner_chamfer(text: &str) -> Option<f64> {
+    chamfer_size(text, "CORNER")
+}
+
+/// A note chamfering a turned part's ends, drawn sharp: "1 X 45° BOTH ENDS", "CHAMFER BOTH ENDS
+/// 0.5", "C1 BOTH ENDS", "1X45 CHAMFER ENDS". Its size, along each edge (drawing units).
+pub fn end_note(drawing: &Drawing) -> Option<f64> {
+    drawing.entities.iter().find_map(|e| match &e.shape {
+        Shape::Text { text, .. } => end_chamfer(text),
+        _ => None,
+    })
+}
+
+fn end_chamfer(text: &str) -> Option<f64> {
+    let t = crate::callouts::plain(text).to_uppercase();
+    t.split(|c: char| !c.is_ascii_alphabetic()).any(|w| w == "END" || w == "ENDS").then(|| chamfer_size(text, "END")).flatten()
+}
+
+/// The size of a chamfer a short note gives that mentions `word`: "5 X 45°", "5X45", "C2", or
+/// "CHAMFER … 3".
+fn chamfer_size(text: &str, word: &str) -> Option<f64> {
     let t = crate::callouts::plain(text).to_uppercase().replace('×', "X").replace("DEG", "°");
-    if !t.contains("CORNER") || t.chars().count() > 60 {
+    if !t.contains(word) || t.chars().count() > 60 {
         return None;
     }
     let number = |w: &str| -> Option<f64> {
@@ -507,6 +569,12 @@ fn round_edges(edges: &[Edge], a0: usize, a1: usize, at: [f64; 2], tol: f64) -> 
     let circle = |e: &Edge| -> Option<([f64; 2], f64)> {
         let p = [[e.start[a1], e.start[a2]], [e.mid[a1], e.mid[a2]], [e.end[a1], e.end[a2]]];
         let (ax, ay, bx, by, cx, cy) = (p[0][0], p[0][1], p[1][0], p[1][1], p[2][0], p[2][1]);
+        // A whole circle (a revolved part's edge) starts and ends at one point, its middle
+        // across from it.
+        if (ax - cx).hypot(ay - cy) <= 1e-9 * (1.0 + ax.abs() + ay.abs()) {
+            let r = (ax - bx).hypot(ay - by) / 2.0;
+            return (r > 1e-9).then_some(([(ax + bx) / 2.0, (ay + by) / 2.0], r));
+        }
         let den = 2.0 * (ax * (by - cy) + bx * (cy - ay) + cx * (ay - by));
         if den.abs() < 1e-12 {
             return None;
@@ -571,7 +639,7 @@ fn design_params(design: &Value) -> u64 {
 mod tests {
     #[test]
     fn a_note_for_all_corners_gives_their_radius() {
-        use super::{corner_chamfer, corner_radius, typical};
+        use super::{corner_chamfer, corner_radius, end_chamfer, typical};
         let note = corner_radius;
         assert_eq!(note("ALL CORNERS R5"), Some(5.0));
         assert_eq!(note("ALL SHARP CORNERS R2.5"), Some(2.5));
@@ -586,6 +654,13 @@ mod tests {
         assert_eq!(corner_chamfer("ALL CORNERS C2"), Some(2.0));
         assert_eq!(corner_chamfer("ALL CORNERS R5"), None);
         assert_eq!(note("ALL CORNERS 5 X 45°"), None);
+        assert_eq!(end_chamfer("1 X 45° BOTH ENDS"), Some(1.0));
+        assert_eq!(end_chamfer("CHAMFER BOTH ENDS 0.5"), Some(0.5));
+        assert_eq!(end_chamfer("C1 BOTH ENDS"), Some(1.0));
+        assert_eq!(end_chamfer("1X45 CHAMFER ENDS"), Some(1.0));
+        assert_eq!(end_chamfer("1 X 45° CHAMFER"), None);
+        assert_eq!(end_chamfer("BREAK SHARP EDGES"), None);
+        assert_eq!(end_chamfer("THREAD ENDS M8"), None);
         assert!(!typical("R5") && !typical("TYPE A"));
     }
 
@@ -614,6 +689,11 @@ mod tests {
         assert!(ring.is_some_and(|r| (r - 10.0).abs() < 1e-9));
         // Nothing round there at (50, 17).
         assert!(round_edges(&edges, 0, 2, [50.0, 17.0], 1e-3).0.is_empty());
+        // A revolved part's end: one whole circle, starting and ending at its top.
+        let whole = vec![Edge { start: [50.0, 10.0, 20.0], mid: [50.0, 10.0, 0.0], end: [50.0, 10.0, 20.0], curved: true, name: Some("whole".into()) }];
+        let (found, ring) = round_edges(&whole, 0, 2, [50.0, 20.0], 1e-3);
+        assert_eq!(found.len(), 1);
+        assert!(ring.is_some_and(|r| (r - 10.0).abs() < 1e-9));
     }
 
     use super::*;
