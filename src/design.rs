@@ -244,6 +244,8 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
     let solid = extrudes.len() >= 2 || (extrudes.len() == 1 && (layout.flat() || turn.is_some()));
     let mut made = if solid { crossing.len() } else { 0 };
     let mut threads: Vec<(String, [f64; 3])> = if solid { turned_threads } else { Vec::new() };
+    // Cuts patterned round a pitch circle: the cut's name, how many in all, the axis.
+    let mut patterns: Vec<(String, usize, [f64; 3], [f64; 3])> = Vec::new();
     if solid {
         let mut counts: HashMap<&str, u32> = HashMap::default();
         // (A turned part's one view shows no holes or pockets to cut: its inner lines are its
@@ -340,6 +342,17 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
             };
             let n = counts.entry(what).or_insert(0);
             *n += 1;
+            // Equally spaced on a pitch circle, the others not drawn: patterned round its centre.
+            if let (Some((count, centre)), Some(view), Some((shown, along))) = (cut.pattern, layout.view(cut.role), axes(cut.role)) {
+                let w = crate::features::world(view, centre);
+                let mut origin = [0.0; 3];
+                origin[shown[0].index()] = w[0] * scale;
+                origin[shown[1].index()] = w[1] * scale;
+                let mut dir = [0.0; 3];
+                dir[along.index()] = 1.0;
+                patterns.push((format!("{what} {n}"), count, origin, dir));
+                made += count - 1;
+            }
             extrudes.push(Extrude {
                 taper: cut.taper,
                 name: format!("{what} {n}"),
@@ -848,6 +861,20 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
         let sketch_id = sketch_ids[extrudes[e].step];
         write_extrude(&extrudes[e], sketch_id, &mut next_id, &mut next_param, &mut features, &mut linked);
     }
+    for (n, (cut, count, origin, dir)) in patterns.iter().enumerate() {
+        let Some(id) = features.iter().find(|f| f["name"] == cut.as_str()).and_then(|f| f["id"].as_u64()) else { continue };
+        features.push(json!({
+            "features": [id],
+            "id": next_id,
+            "name": format!("Pitch circle {}", n + 1),
+            "param_names": [format!("d{}", next_param + 1), format!("d{}", next_param + 2)],
+            "pattern": {"angle": "360 deg", "axis": dir, "count": count.to_string(), "origin": origin, "type": "circular"},
+            "suppressed": false,
+            "type": "pattern",
+        }));
+        next_param += 2;
+        next_id += 1;
+    }
 
     let mut design = json!({
         "features": features,
@@ -862,7 +889,7 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
     // A sheet metal part's rule: the plate's thickness, and a bend radius of the thickness for
     // the bends whose notes give none.
     let folds = sheet.as_ref().map_or(0, |(_, b)| b.len());
-    if let Some((_, bends)) = &sheet {
+    if sheet.is_some() {
         let radius = "thickness";
         design["sheet"] = json!({"active": "Sheet", "rules": [{
             "bend_radius": radius,

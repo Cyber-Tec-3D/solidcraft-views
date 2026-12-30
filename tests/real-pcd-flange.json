@@ -1,0 +1,19 @@
+{
+  "entry": "drawing",
+  "description": "A round flange drawn in one view with only one of its bolt holes drawn and the note \"6x Ø8 EQ SP ON 70 PCD\": the hole is cut and patterned six times round the pitch circle's centre.",
+  "file": "drawings/real/pcd-flange.dxf",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 68455.30392172158
+      }
+    },
+    "reply": {
+      "loss_report": {
+        "summary": "Made the part from its one view as a plate 10 mm thick (from the note on the drawing), cut 7 holes and placed 2 dimensions."
+      }
+    },
+    "tolerance": 1e-06
+  }
+}

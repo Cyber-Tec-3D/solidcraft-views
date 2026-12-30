@@ -1549,6 +1549,28 @@ def flat_channel():
     return doc
 
 
+def pcd_flange():
+    """A round flange drawn in one view, as flange drawings save drawing every bolt hole: 100
+    across with a 30 bore, its pitch circle drawn as a centre line 70 across, and only one of its
+    bolt holes drawn, the note "6x Ø8 EQ SP ON 70 PCD" on a leader to it; "THK 10". The bolt
+    hole is cut and patterned six times round the pitch circle's centre. Volume:
+    pi (50^2 - 15^2 - 6 x 4^2) x 10."""
+    doc, msp = setup(layers=[("OBJECT", "CONTINUOUS", 7), ("CENTRE", "CENTER", 1)])
+    c = (60, 60)
+    msp.add_circle(c, 50, dxfattribs={"layer": "OBJECT"})
+    msp.add_circle(c, 15, dxfattribs={"layer": "OBJECT"})
+    msp.add_circle(c, 35, dxfattribs={"layer": "CENTRE"})
+    msp.add_circle((95, 60), 4, dxfattribs={"layer": "OBJECT"})
+    line(msp, (5, 60), (115, 60), layer="CENTRE")
+    line(msp, (60, 5), (60, 115), layer="CENTRE")
+    msp.add_mtext("6x %%c8 EQ SP ON 70 PCD", dxfattribs={"char_height": 2.5, "insert": (112, 92)})
+    msp.add_leader([(97, 63), (110, 91), (112, 91)])
+    diameter(msp, c, 50, angle=135)
+    diameter(msp, c, 15, angle=225)
+    msp.add_text("THK 10", dxfattribs={"height": 3.5, "insert": (0, 125)})
+    return doc
+
+
 DRAWINGS = {
     "counterbored-block": counterbored_block,
     "fraction-block": fraction_block,
@@ -1600,6 +1622,7 @@ DRAWINGS = {
     "plain-layers-bush": plain_layers_bush,
     "flat-bracket": flat_bracket,
     "flat-channel": flat_channel,
+    "pcd-flange": pcd_flange,
     "turned-bush": turned_bush,
     "misread-thickness": misread_thickness,
 }

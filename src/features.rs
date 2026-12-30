@@ -71,6 +71,9 @@ pub struct Cut {
     /// The thread a hole's note gives it ("M6", "M6x1", "10-24 UNC", or "tapped" for a tap of
     /// no size): the hole is cut at its drawn size, the thread marked on it.
     pub thread: Option<String>,
+    /// A hole its note says is one of several equally spaced on a pitch circle ("6x Ø8 EQ SP ON
+    /// 50 PCD") where fewer are drawn: how many in all and the circle's centre (on the view).
+    pub pattern: Option<(usize, Point)>,
 }
 
 pub struct Found {
@@ -92,6 +95,15 @@ pub fn axes(role: Role) -> Option<([Axis; 2], Axis)> {
         Role::Right | Role::Left => Some(([Axis::Y, Axis::Z], Axis::X)),
         Role::Other => None,
     }
+}
+
+/// The pitch circle's diameter a note gives: "ON 50 PCD", "PCD 50", "ON Ø50 PCD", "50 BCD".
+fn pcd_value(text: &str) -> Option<f64> {
+    let u = crate::callouts::plain(text).to_uppercase().replace("P.C.D.", "PCD").replace("P.C.D", "PCD").replace("B.C.D.", "PCD").replace("B.C.D", "PCD").replace("BCD", "PCD");
+    let words: Vec<String> = u.split_whitespace().map(|w| w.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '.' && c != 'Ø').to_string()).collect();
+    let k = words.iter().position(|w| w == "PCD")?;
+    let number = |w: &String| w.trim_start_matches('Ø').parse::<f64>().ok();
+    [k.wrapping_sub(1), k + 1].iter().filter_map(|&i| words.get(i)).find_map(number).filter(|&d| d > 0.0)
 }
 
 /// Whether `p` lies within `x` (to `tol`).
@@ -132,6 +144,8 @@ pub fn find(drawing: &Drawing, layout: &Layout) -> Found {
     let mut unsure = 0;
     let callouts = crate::callouts::find(drawing);
     let depth_notes = crate::callouts::depth_notes(drawing);
+    // The holes cut with a note: the cut, the note, the count it gives and the view.
+    let mut noted: Vec<(usize, String, Option<usize>, Role)> = Vec::new();
     let mut notes: Vec<(String, usize, bool)> = Vec::new();
     let mut bosses: Vec<Boss> = Vec::new();
     // The box each cut takes, on the part's three axes.
@@ -341,7 +355,10 @@ pub fn find(drawing: &Drawing, layout: &Layout) -> Found {
                         (Kind::Hole { diameter }, Some(c)) => noted_only(view, &found, &entities, *diameter, c, extent, depth_size, tol),
                         _ => None,
                     };
-                    cuts.push(Cut { role: view.role, entities, kind, depth, through, taper: 0.0, inner, circle: None, thread });
+                    if let Some(c) = note {
+                        noted.push((cuts.len(), c.text.clone(), c.count, view.role));
+                    }
+                    cuts.push(Cut { role: view.role, entities, kind, depth, through, taper: 0.0, inner, circle: None, thread, pattern: None });
                     cuts.extend(extra);
                 }
                 _ if end_face => {}
@@ -366,6 +383,44 @@ pub fn find(drawing: &Drawing, layout: &Layout) -> Found {
     }
     bosses.extend(outline_bosses(drawing, &used, &size, tol));
     cuts.extend(around_bosses(drawing, &used, &bosses, &cuts, tol));
+
+    // Holes equally spaced on a pitch circle where the drawing draws only one ("6x Ø8 EQ SP ON
+    // 50 PCD"): patterned round the circle's centre, the centre of a circle through the hole
+    // (the pitch circle drawn as a centre line) or else of a circle in the view the hole lies
+    // the note's PCD from.
+    let pitched = |t: &str| {
+        let u = t.to_uppercase();
+        ["EQ SP", "EQ. SP", "EQUI", "EQUALLY", "PCD", "P.C.D", "BCD", "B.C.D", "PITCH"].iter().any(|k| u.contains(k))
+    };
+    for (i, text, count, role) in &noted {
+        let Some(n) = count.filter(|&n| n >= 2) else { continue };
+        if !pitched(text) || noted.iter().filter(|(_, t, _, _)| t == text).count() != 1 {
+            continue;
+        }
+        let Some(view) = used.iter().find(|v| v.role == *role) else { continue };
+        let Some((hole, r)) = cuts[*i].entities.iter().find_map(|&e| match drawing.entities[e].shape {
+            Shape::Circle { centre, radius } => Some((centre, radius)),
+            _ => None,
+        }) else { continue };
+        let pcd = pcd_value(text);
+        let circles: Vec<(Point, f64, bool)> = view
+            .entities
+            .iter()
+            .filter_map(|&e| match drawing.entities[e].shape {
+                Shape::Circle { centre, radius } if radius > 2.0 * r => Some((centre, radius, drawing.entities[e].style == Style::Centre)),
+                _ => None,
+            })
+            .collect();
+        let off = |c: Point| (c[0] - hole[0]).hypot(c[1] - hole[1]);
+        let centre = circles
+            .iter()
+            .find(|(c, radius, centre_line)| *centre_line && (off(*c) - radius).abs() <= tol)
+            .map(|(c, _, _)| *c)
+            .or_else(|| pcd.and_then(|d| circles.iter().find(|(c, _, _)| (off(*c) - d / 2.0).abs() <= tol.max(0.01 * d)).map(|(c, _, _)| *c)));
+        if let Some(c) = centre.filter(|c| off(*c) > tol) {
+            cuts[*i].pattern = Some((n, c));
+        }
+    }
 
     // A turned part's one view: its circles centred on the centre line are holes across it (cut
     // through, side to side); its other closed shapes are its steps, nothing to cut.
@@ -552,6 +607,7 @@ fn around_bosses(drawing: &Drawing, used: &[&View], bosses: &[Boss], cuts: &[Cut
             inner: group.iter().map(|&j| bosses[j].entities.clone()).collect(),
             circle: None,
             thread: None,
+            pattern: None,
         });
     }
     out
@@ -655,6 +711,7 @@ fn countersink(
             taper,
             circle: None,
             thread: None,
+            pattern: None,
         };
         return Some((cut, ids));
     }
@@ -687,7 +744,7 @@ fn noted_countersink(view: &View, found: &[(Vec<usize>, Kind, Extent)], entities
     let far = matches!(view.role, Role::Top | Role::Right);
     let (entities, taper, start, depth) = if far { (inner_entities, half, inner, [depth_size - h, depth_size]) } else { (entities.to_vec(), -half, outer, [0.0, h]) };
     let start_extent = [[centre[0] - start / 2.0, centre[1] - start / 2.0], [centre[0] + start / 2.0, centre[1] + start / 2.0]];
-    Some(Cut { inner: inside(found, start_extent, tol), role: view.role, entities, kind: Kind::Countersink { diameter: outer, angle }, depth, through: false, taper, circle: None, thread: None })
+    Some(Cut { inner: inside(found, start_extent, tol), role: view.role, entities, kind: Kind::Countersink { diameter: outer, angle }, depth, through: false, taper, circle: None, thread: None, pattern: None })
 }
 
 /// The counterbore or countersink a hole's note gives ("Ø6.6 THRU ⌴Ø11 ↧6.8", "⌵Ø12 X 90°")
@@ -711,7 +768,7 @@ fn noted_only(view: &View, found: &[(Vec<usize>, Kind, Extent)], entities: &[usi
     if let Some((d, Some(deep))) = note.counterbore {
         if d > hole + tol && !drawn(d) && deep > tol && deep < depth_size - tol {
             let depth = if far { [depth_size - deep, depth_size] } else { [0.0, deep] };
-            return Some(Cut { role: view.role, entities: Vec::new(), kind: Kind::Hole { diameter: d }, depth, through: false, taper: 0.0, inner: vec![entities.to_vec()], circle: Some((centre, d)), thread: None });
+            return Some(Cut { role: view.role, entities: Vec::new(), kind: Kind::Hole { diameter: d }, depth, through: false, taper: 0.0, inner: vec![entities.to_vec()], circle: Some((centre, d)), thread: None, pattern: None });
         }
     }
     if let Some((d, angle)) = note.countersink {
@@ -723,9 +780,9 @@ fn noted_only(view: &View, found: &[(Vec<usize>, Kind, Extent)], entities: &[usi
             // it narrows from a circle of the countersink's size.
             let kind = Kind::Countersink { diameter: d, angle };
             return Some(if far {
-                Cut { role: view.role, entities: entities.to_vec(), kind, depth: [depth_size - h, depth_size], through: false, taper: half, inner: Vec::new(), circle: None, thread: None }
+                Cut { role: view.role, entities: entities.to_vec(), kind, depth: [depth_size - h, depth_size], through: false, taper: half, inner: Vec::new(), circle: None, thread: None, pattern: None }
             } else {
-                Cut { role: view.role, entities: Vec::new(), kind, depth: [0.0, h], through: false, taper: -half, inner: vec![entities.to_vec()], circle: Some((centre, d)), thread: None }
+                Cut { role: view.role, entities: Vec::new(), kind, depth: [0.0, h], through: false, taper: -half, inner: vec![entities.to_vec()], circle: Some((centre, d)), thread: None, pattern: None }
             });
         }
     }
@@ -1174,6 +1231,25 @@ mod tests {
             .collect();
         rounds.sort_by(|a, b| a.0.total_cmp(&b.0));
         assert_eq!(rounds, vec![(20.0, vec![15.0]), (30.0, vec![])]);
+    }
+
+    #[test]
+    fn a_pitch_circles_diameter_is_read_from_its_note() {
+        assert_eq!(pcd_value("6x Ø8 EQ SP ON 70 PCD"), Some(70.0));
+        assert_eq!(pcd_value("4 HOLES Ø6 ON P.C.D. 50"), Some(50.0));
+        assert_eq!(pcd_value("8x M6 ON Ø120 BCD"), Some(120.0));
+        assert_eq!(pcd_value("6x Ø8 EQ SP"), None);
+    }
+
+    #[test]
+    fn a_hole_drawn_once_on_its_pitch_circle_is_patterned() {
+        let path = format!("{}/tests/drawings/real/pcd-flange.dxf", env!("CARGO_MANIFEST_DIR"));
+        let d = dxf::read(&std::fs::read(path).unwrap()).unwrap();
+        let mut l = views::find(&d, None);
+        l.set_thickness(&d, None);
+        let f = find(&d, &l);
+        let patterned: Vec<(usize, Point)> = f.cuts.iter().filter_map(|c| c.pattern).collect();
+        assert_eq!(patterned, vec![(6, [60.0, 60.0])]);
     }
 
     #[test]
