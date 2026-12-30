@@ -1488,6 +1488,24 @@ def pocket_note_block():
     return doc
 
 
+def plain_layers_bush():
+    """The turned bush (two steps, its blind bore in hidden lines) as a simple CAD program
+    exports it: its centre line on a layer named "CENTER" and its bore on one named "HIDDEN",
+    both layers left with the continuous linetype. The layers' names say what the lines are, so
+    it is turned and bored as the bush with proper linetypes is. Volume: pi (15^2 40 +
+    10^2 30) less the bore, pi 4^2 30."""
+    doc = turned_bush()
+    for name in ("CENTRE", "HIDDEN"):
+        if name in doc.layers:
+            doc.layers.remove(name)
+    doc.layers.add("CENTER", linetype="CONTINUOUS", color=1)
+    doc.layers.add("HIDDEN", linetype="CONTINUOUS", color=2)
+    for e in doc.modelspace():
+        if e.dxf.layer == "CENTRE":
+            e.dxf.layer = "CENTER"
+    return doc
+
+
 DRAWINGS = {
     "counterbored-block": counterbored_block,
     "fraction-block": fraction_block,
@@ -1536,6 +1554,7 @@ DRAWINGS = {
     "disc-face": disc_face,
     "threaded-shaft": threaded_shaft,
     "pocket-note-block": pocket_note_block,
+    "plain-layers-bush": plain_layers_bush,
     "turned-bush": turned_bush,
     "misread-thickness": misread_thickness,
 }

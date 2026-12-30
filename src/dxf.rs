@@ -95,6 +95,21 @@ impl Style {
         }
     }
 
+    /// The style a layer's name gives its lines: "CENTER", "CENTRE", "Centerline", "CL" for
+    /// centre lines, "HIDDEN" for hidden ones. Not "AXIS" or "AXES": some programs keep part
+    /// lines on such a layer.
+    pub fn from_layer_name(layer: &str) -> Option<Style> {
+        let n = layer.to_ascii_uppercase();
+        let words: Vec<&str> = n.split(|c: char| !c.is_ascii_alphanumeric()).filter(|w| !w.is_empty()).collect();
+        if n.contains("CENTER") || n.contains("CENTRE") || words.contains(&"CL") {
+            Some(Style::Centre)
+        } else if n.contains("HIDDEN") {
+            Some(Style::Hidden)
+        } else {
+            None
+        }
+    }
+
     pub fn name(&self) -> &str {
         match self {
             Style::Solid => "solid",
@@ -1331,7 +1346,12 @@ fn style_of(record: &Record, layer: &str, layers: &HashMap<String, Layer>) -> St
     let own = record.text(6).filter(|t| !t.eq_ignore_ascii_case("BYLAYER") && !t.eq_ignore_ascii_case("BYBLOCK"));
     match own {
         Some(linetype) => Style::from_linetype(linetype),
-        None => Style::from_linetype(layers.get(layer).map(|l| l.linetype.as_str()).unwrap_or("CONTINUOUS")),
+        None => match Style::from_linetype(layers.get(layer).map(|l| l.linetype.as_str()).unwrap_or("CONTINUOUS")) {
+            // A layer named for centre lines or hidden lines whose linetype was left
+            // continuous (as simple CAD programs leave it): what its name says.
+            Style::Solid => Style::from_layer_name(layer).unwrap_or(Style::Solid),
+            style => style,
+        },
     }
 }
 
@@ -2011,6 +2031,13 @@ mod tests {
 
     #[test]
     fn linetype_names_from_different_programs() {
+        assert_eq!(Style::from_layer_name("CENTER"), Some(Style::Centre));
+        assert_eq!(Style::from_layer_name("Centre lines"), Some(Style::Centre));
+        assert_eq!(Style::from_layer_name("CL"), Some(Style::Centre));
+        assert_eq!(Style::from_layer_name("hidden"), Some(Style::Hidden));
+        assert_eq!(Style::from_layer_name("CLAMP"), None);
+        assert_eq!(Style::from_layer_name("AXES"), None);
+        assert_eq!(Style::from_layer_name("0"), None);
         assert_eq!(Style::from_linetype("Continuous"), Style::Solid);
         assert_eq!(Style::from_linetype("HIDDEN2"), Style::Hidden);
         assert_eq!(Style::from_linetype("DASHED"), Style::Hidden);
