@@ -524,6 +524,9 @@ def noted_sheet():
     dim(msp, (-12, 0), (0, 0), (0, 60), angle=90)
     msp.add_text("BRACKET-07", dxfattribs={"height": 3.5, "insert": (0, 80)})
     msp.add_text("3 MM", dxfattribs={"height": 3.5, "insert": (60, 80)})
+    return doc
+
+
 def misread_thickness():
     """A plate 80 x 50, 10 thick, front and top views (third-angle), its thickness printed "14"
     (mistyped) beside 80 and 50 that agree, and a 10 mm hole. Printed without a scale note, its
@@ -1276,6 +1279,7 @@ def note_rows_block():
     dim(msp, (-8, 0), (0, 0), (0, 20), angle=90, layer="0")
     dim(msp, (-8, 40), (0, 40), (0, 80), angle=90, layer="0")
     msp.add_text("THIRD ANGLE PROJECTION", height=2.5).set_placement((0, -20))
+    return doc
 
 
 def fraction_block():
