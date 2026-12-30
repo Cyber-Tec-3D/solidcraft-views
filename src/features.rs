@@ -256,6 +256,8 @@ pub fn find(drawing: &Drawing, layout: &Layout) -> Found {
                             }
                             None => notes.push((c.text.clone(), 1, true)),
                         }
+                        // (Patterned with its hole if the note says the holes go round a pitch circle.)
+                        noted.push((cuts.len(), c.text.clone(), c.count, view.role));
                         cuts.push(cut);
                         continue;
                     }
@@ -1278,6 +1280,14 @@ mod tests {
         let f = find(&d, &l);
         let patterned: Vec<(usize, Point)> = f.cuts.iter().filter_map(|c| c.pattern).collect();
         assert_eq!(patterned, vec![(6, [60.0, 60.0]), (6, [60.0, 60.0])]);
+        // A countersunk one: the hole and its countersink, both.
+        let path = format!("{}/tests/drawings/real/pcd-countersunk-flange.dxf", env!("CARGO_MANIFEST_DIR"));
+        let d = dxf::read(&std::fs::read(path).unwrap()).unwrap();
+        let mut l = views::find(&d, None);
+        l.set_thickness(&d, None);
+        let f = find(&d, &l);
+        let patterned: Vec<(bool, usize)> = f.cuts.iter().filter_map(|c| c.pattern.map(|(n, _)| (matches!(c.kind, Kind::Countersink { .. }), n))).collect();
+        assert_eq!(patterned, vec![(false, 6), (true, 6)]);
     }
 
     #[test]

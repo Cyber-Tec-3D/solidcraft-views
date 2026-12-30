@@ -1638,6 +1638,29 @@ def pcd_counterbored_flange():
     return doc
 
 
+def pcd_countersunk_flange():
+    """The round flange with countersunk bolt holes, one drawn as its two circles (6.6 and 12),
+    the note "6x Ø6.6 THRU ⌵Ø12 X 90° EQ SP ON 70 PCD" on a leader to it. The hole and its
+    countersink are both patterned six times round the pitch circle. Volume:
+    pi (50^2 - 15^2) x 10 less six holes, each pi 3.3^2 x 10 and its cone from 12 down to 6.6
+    (2.7 deep) less the hole's part of it."""
+    doc, msp = setup(layers=[("OBJECT", "CONTINUOUS", 7), ("CENTRE", "CENTER", 1)])
+    c = (60, 60)
+    msp.add_circle(c, 50, dxfattribs={"layer": "OBJECT"})
+    msp.add_circle(c, 15, dxfattribs={"layer": "OBJECT"})
+    msp.add_circle(c, 35, dxfattribs={"layer": "CENTRE"})
+    msp.add_circle((95, 60), 3.3, dxfattribs={"layer": "OBJECT"})
+    msp.add_circle((95, 60), 6, dxfattribs={"layer": "OBJECT"})
+    line(msp, (5, 60), (115, 60), layer="CENTRE")
+    line(msp, (60, 5), (60, 115), layer="CENTRE")
+    msp.add_mtext("6x %%c6.6 THRU \\U+2335%%c12 X 90%%d EQ SP ON 70 PCD", dxfattribs={"char_height": 2.5, "insert": (112, 92)})
+    msp.add_leader([(96.5, 62.5), (110, 91), (112, 91)])
+    diameter(msp, c, 50, angle=135)
+    diameter(msp, c, 15, angle=225)
+    msp.add_text("THK 10", dxfattribs={"height": 3.5, "insert": (0, 125)})
+    return doc
+
+
 def corner_note_plate():
     """A plate drawn in one view with sharp corners, as laser cutting drawings often are: an
     L-shaped outline 100 x 70 (a 40 x 30 notch off one corner) with two 8 mm holes, "THK 5" and
@@ -1775,6 +1798,7 @@ DRAWINGS = {
     "pcd-flange": pcd_flange,
     "pcd-tapped-flange": pcd_tapped_flange,
     "pcd-counterbored-flange": pcd_counterbored_flange,
+    "pcd-countersunk-flange": pcd_countersunk_flange,
     "corner-note-plate": corner_note_plate,
     "typ-corner-plate": typ_corner_plate,
     "chamfer-corner-plate": chamfer_corner_plate,

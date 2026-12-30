@@ -125,7 +125,7 @@ impl Report {
             Source::Assumed => "assumed",
         };
         let holes: usize = found.cuts.iter().filter(|c| matches!(c.kind, Kind::Hole { .. })).map(|c| c.pattern.map_or(1, |(n, _)| n)).sum();
-        let sinks = found.cuts.iter().filter(|c| matches!(c.kind, Kind::Countersink { .. })).count();
+        let sinks: usize = found.cuts.iter().filter(|c| matches!(c.kind, Kind::Countersink { .. })).map(|c| c.pattern.map_or(1, |(n, _)| n)).sum();
         let pockets = found.cuts.iter().filter(|c| matches!(c.kind, Kind::Pocket { .. })).count();
         let cutouts = found.cuts.iter().filter(|c| matches!(c.kind, Kind::Cutout { .. })).count();
         let bosses: usize = boss_list(found).len();
