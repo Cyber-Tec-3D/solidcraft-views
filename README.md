@@ -113,6 +113,13 @@ new design with:
   corners R15, the block taller with its pocket staying at the top, or the countersink 120°,
   and the solid follows.
 
+**A spur gear drawn the conventional way.** A gear's face drawn as its tip circle (with its pitch
+circle as a centre line) and a note of its teeth ("MODULE 2, 20 TEETH, PRESSURE ANGLE 20°", or a
+circular or diametral pitch, as "CIRCULAR PITCH .300, NO. OF TEETH 15") has the tip circle drawn
+again as the teeth's standard involute outline (addendum one module, dedendum 1.25 modules; the
+module worked out from the tip circle, so the units do not matter), so the gear is made with its
+teeth. The report gives the teeth, module and pressure angle.
+
 **A note for all corners.** A plate drawn with sharp corners and a note for them all ("ALL CORNERS
 R5", "CORNER RAD 3") has each corner of its outline (inside corners too, not its cut-outs')
 filleted that radius through its thickness, each fillet's radius a parameter. A radius dimension

@@ -1,0 +1,19 @@
+{
+  "entry": "drawing",
+  "description": "A spur gear drawn the conventional way (its tip circle, its pitch circle as a centre line, a bore) with the note \"MODULE 2 / 20 TEETH / PRESSURE ANGLE 20°\": the tip circle is drawn as 20 standard involute teeth, so the gear is made with its teeth.",
+  "file": "drawings/real/spur-gear.dxf",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 13983.088188894973
+      }
+    },
+    "reply": {
+      "loss_report": {
+        "summary": "Made the part from its front and right views, cut 1 hole and placed 2 dimensions (third-angle, as the drawing says)."
+      }
+    },
+    "tolerance": 1e-06
+  }
+}

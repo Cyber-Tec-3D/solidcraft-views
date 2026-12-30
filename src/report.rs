@@ -765,6 +765,19 @@ mod tests {
     }
 }
 
+/// A gear's teeth drawn in from its note.
+pub fn gear_items(reply: &mut Value, file: &str, g: &crate::gear::Gear, mm: f64) {
+    let Some(items) = reply["items"].as_array_mut() else { return };
+    let message = format!(
+        "{} teeth, module {} mm, pressure angle {}° (from the note \"{}\"): the tip circle is drawn as the teeth's standard involute outline (addendum one module, dedendum 1.25), so the part is made with its teeth. The tip circle's diameter dimension is not on the teeth.",
+        g.teeth,
+        (g.module * mm * 1000.0).round() / 1000.0,
+        g.pressure_angle,
+        g.note
+    );
+    items.push(json!({"code": "gear", "message": message, "severity": "info", "subject": file, "title": "Gear teeth"}));
+}
+
 /// The sections and half sections read, by the view each is.
 pub fn section_items(reply: &mut Value, layout: &crate::views::Layout, sections: &[crate::sections::HalfSection]) {
     for s in sections {

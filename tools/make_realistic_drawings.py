@@ -1654,6 +1654,33 @@ def typ_corner_plate():
     return doc
 
 
+def spur_gear():
+    """A spur gear drawn the conventional way, third-angle: its face (front view) as its tip
+    circle (44 across) with its pitch circle (40) as a centre line and a 10 bore, its side
+    (right view) as a 44 x 12 block with the bore in hidden lines, and the note "MODULE 2 /
+    20 TEETH / PRESSURE ANGLE 20°". The tip circle is drawn as 20 standard involute teeth, so the
+    part is made with its teeth. Volume: the teeth's outline (as gear.rs draws it) less the bore,
+    x 12."""
+    doc, msp = setup(layers=[("OBJECT", "CONTINUOUS", 7), ("CENTRE", "CENTER", 1), ("HIDDEN", "HIDDEN", 2)])
+    c = (40, 40)
+    msp.add_circle(c, 22, dxfattribs={"layer": "OBJECT"})
+    msp.add_circle(c, 20, dxfattribs={"layer": "CENTRE"})
+    msp.add_circle(c, 5, dxfattribs={"layer": "OBJECT"})
+    line(msp, (14, 40), (66, 40), layer="CENTRE")
+    line(msp, (40, 14), (40, 66), layer="CENTRE")
+    box_lines(msp, 90, 18, 102, 62, "OBJECT")
+    line(msp, (90, 35), (102, 35), layer="HIDDEN")
+    line(msp, (90, 45), (102, 45), layer="HIDDEN")
+    line(msp, (85, 40), (107, 40), layer="CENTRE")
+    dim(msp, (90, 10), (90, 18), (102, 18), layer="0")
+    diameter(msp, c, 5, angle=225)
+    msp.add_text("MODULE 2", dxfattribs={"height": 3.0, "insert": (0, 90)})
+    msp.add_text("20 TEETH", dxfattribs={"height": 3.0, "insert": (0, 85)})
+    msp.add_text("PRESSURE ANGLE 20%%d", dxfattribs={"height": 3.0, "insert": (0, 80)})
+    msp.add_text("THIRD ANGLE PROJECTION", dxfattribs={"height": 2.5, "insert": (0, 0)})
+    return doc
+
+
 DRAWINGS = {
     "counterbored-block": counterbored_block,
     "fraction-block": fraction_block,
@@ -1710,6 +1737,7 @@ DRAWINGS = {
     "pcd-counterbored-flange": pcd_counterbored_flange,
     "corner-note-plate": corner_note_plate,
     "typ-corner-plate": typ_corner_plate,
+    "spur-gear": spur_gear,
     "turned-bush": turned_bush,
     "misread-thickness": misread_thickness,
 }
