@@ -35,6 +35,8 @@ Some of the parts it makes from the drawings in this repository's tests (all mad
 | ![turned-shaft drawing](docs/gallery/turned-shaft-drawing.jpg)<br>A lathe drawing of one view alone: a shaft in three steps, its diameters across the centre line, turned about it (its chamfered end too). | ![turned-shaft part](docs/gallery/turned-shaft-part.jpg) |
 | ![cross-pin drawing](docs/gallery/cross-pin-drawing.jpg)<br>A pin drawn in one view with a cross hole seen side-on: turned, and the hole cut through it. | ![cross-pin part](docs/gallery/cross-pin-part.jpg) |
 | ![flat-bracket drawing](docs/gallery/flat-bracket-drawing.jpg)<br>A laser cutting drawing's flat pattern, its bend lines noted "UP 90° R2" and "DOWN 90° R2": folded as sheet metal into a Z bracket. | ![flat-bracket part](docs/gallery/flat-bracket-part.jpg) |
+| ![pcd-counterbored-flange drawing](docs/gallery/pcd-counterbored-flange-drawing.jpg)<br>A flange with one counterbored bolt hole drawn and "6x Ø6.6 THRU ⌴Ø11 ↧6.8 EQ SP ON 70 PCD": hole and counterbore patterned round the pitch circle. | ![pcd-counterbored-flange part](docs/gallery/pcd-counterbored-flange-part.jpg) |
+| ![corner-note-plate drawing](docs/gallery/corner-note-plate-drawing.jpg)<br>A plate drawn with sharp corners and "ALL CORNERS R5": every corner filleted, the inside one too. | ![corner-note-plate part](docs/gallery/corner-note-plate-part.jpg) |
 
 ## What it does now
 
