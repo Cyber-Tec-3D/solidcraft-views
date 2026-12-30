@@ -376,7 +376,7 @@ impl Report {
             }
             let count = crate::callouts::parse(text).and_then(|c| c.count);
             if let Some(n) = count.filter(|&n| found.cuts.iter().any(|c| c.pattern.is_some_and(|(m, _)| m == n))) {
-                message.push_str(&format!(", and patterned {n} times round its pitch circle (only {holes} drawn)"));
+                message.push_str(&format!(", and patterned {n} times round its pitch circle (the drawing draws one)"));
             }
             if let Some(t) = thread {
                 match built.threads_marked.iter().find(|(m, _)| *m == t) {
