@@ -259,7 +259,16 @@ impl Guest for Importer {
                                 // the sharp part's less the rings.
                                 let rings: f64 = made.iter().filter_map(|m| m.ring.map(|r| fillets::ring_volume(m.chamfer, m.size, r))).sum();
                                 let turned = rings > 0.0 && sharp_volume.as_ref().is_ok_and(|&v| (after - (v - rings)).abs() <= 0.005 * before);
-                                if (after - before).abs() <= 0.005 * before || turned {
+                                // Corners a note rounds, drawn sharp (a plate's, so its edges run
+                                // through its thickness, up Z): each fillet takes off (or, in an
+                                // inside corner, adds) at most its corner's sliver that deep.
+                                let noted: f64 = made
+                                    .iter()
+                                    .filter(|m| m.noted)
+                                    .map(|m| (1.0 - std::f64::consts::FRAC_PI_4) * m.size * m.size * expected[2].unwrap_or(0.0))
+                                    .sum();
+                                let by_note = noted > 0.0 && (after - before).abs() <= noted + 0.005 * before;
+                                if (after - before).abs() <= 0.005 * before || turned || by_note {
                                     trial.fillets = made.iter().map(|m| (m.chamfer, m.size, partly.contains(&m.name))).collect();
                                     trial.placed.extend(made.iter().filter_map(|m| m.dim));
                                     built = trial;

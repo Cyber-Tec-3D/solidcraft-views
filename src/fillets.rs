@@ -29,6 +29,8 @@ pub struct Fillet {
     /// The radius dimension that gave it (a round too small to trace, drawn as a sharp corner
     /// with its R's leader on it), if one did: entity index.
     pub dim: Option<usize>,
+    /// Given by a note for all the corners ("ALL CORNERS R5"), the corner drawn sharp.
+    pub noted: bool,
 }
 
 fn dist(a: Point, b: Point) -> f64 {
@@ -116,7 +118,7 @@ pub fn sharpen(drawing: &Drawing, layout: &Layout, cuts: &[Cut], scale: f64) -> 
                 Role::Left => [hi[0] - corner[0], corner[1] - lo[1]],
                 _ => [corner[0] - lo[0], corner[1] - lo[1]],
             };
-            out.push(Fillet { role: view.role, chamfer: false, corner: on_part, radius, dim: None });
+            out.push(Fillet { role: view.role, chamfer: false, corner: on_part, radius, dim: None, noted: false });
         }
         // Chamfers: a straight line between two others that meet it at its ends alone, square to
         // each other, cutting their corner off at 45 degrees (as far along each), and short
@@ -195,7 +197,7 @@ pub fn sharpen(drawing: &Drawing, layout: &Layout, cuts: &[Cut], scale: f64) -> 
                 Role::Left => [hi[0] - corner[0], corner[1] - lo[1]],
                 _ => [corner[0] - lo[0], corner[1] - lo[1]],
             };
-            out.push(Fillet { role: view.role, chamfer: true, corner: on_part, radius: (s0 + s1) / 2.0, dim: None });
+            out.push(Fillet { role: view.role, chamfer: true, corner: on_part, radius: (s0 + s1) / 2.0, dim: None, noted: false });
         }
         // Rounds too small to trace: a sharp corner of the outline that a radius dimension's
         // leader points at (a dimension whose centre and tip are both that corner).
@@ -226,10 +228,57 @@ pub fn sharpen(drawing: &Drawing, layout: &Layout, cuts: &[Cut], scale: f64) -> 
             if out.iter().any(|f: &Fillet| f.role == view.role && dist(f.corner, on_part) <= tol) {
                 continue;
             }
-            out.push(Fillet { role: view.role, chamfer: false, corner: on_part, radius: r / scale, dim: Some(i) });
+            out.push(Fillet { role: view.role, chamfer: false, corner: on_part, radius: r / scale, dim: Some(i), noted: false });
+        }
+        // A plate's corners drawn sharp with a note for them all ("ALL CORNERS R5"): each
+        // corner of its outline where two of its lines meet, filleted that radius.
+        if let (true, Some(r)) = (layout.flat(), corner_note(drawing)) {
+            let [lo, hi] = view.extent;
+            let ends: Vec<Point> = lines.iter().filter(|l| !in_cuts.contains(l)).filter_map(|&l| match sharp.entities[l].shape { Shape::Line { a, b } => Some([a, b]), _ => None }).flatten().collect();
+            for &p in &ends {
+                if ends.iter().filter(|&&q| dist(p, q) <= tol).count() != 2 {
+                    continue;
+                }
+                let on_part = match view.role {
+                    Role::Bottom => [p[0] - lo[0], hi[1] - p[1]],
+                    Role::Left => [hi[0] - p[0], p[1] - lo[1]],
+                    _ => [p[0] - lo[0], p[1] - lo[1]],
+                };
+                if out.iter().any(|f: &Fillet| f.role == view.role && dist(f.corner, on_part) <= tol) {
+                    continue;
+                }
+                out.push(Fillet { role: view.role, chamfer: false, corner: on_part, radius: r, dim: None, noted: true });
+            }
         }
     }
     (sharp, layout, out)
+}
+
+/// A note giving every corner's radius: "ALL CORNERS R5", "CORNERS R3", "ALL SHARP CORNERS R2",
+/// "CORNER RAD 5", "RADIUS ALL CORNERS 5". Drawing units.
+pub fn corner_note(drawing: &Drawing) -> Option<f64> {
+    drawing.entities.iter().find_map(|e| match &e.shape {
+        Shape::Text { text, .. } => corner_radius(text),
+        _ => None,
+    })
+}
+
+/// What a note for all corners gives as their radius (see `corner_note`).
+fn corner_radius(text: &str) -> Option<f64> {
+    {
+        let t = crate::callouts::plain(text).to_uppercase();
+        if !t.contains("CORNER") || t.chars().count() > 60 {
+            return None;
+        }
+        let words: Vec<&str> = t.split(|c: char| c.is_whitespace() || c == ',' || c == ':').filter(|w| !w.is_empty()).collect();
+        let number = |w: &str| w.trim_end_matches("MM").parse::<f64>().ok();
+        words.iter().enumerate().find_map(|(i, w)| {
+            if let Some(rest) = w.strip_prefix('R').filter(|r| !r.is_empty()) {
+                return number(rest);
+            }
+            (["R", "RAD", "RADIUS", "RADII"].contains(w)).then(|| words.get(i + 1).and_then(|n| number(n))).flatten()
+        }).or_else(|| (t.contains("RAD")).then(|| words.iter().rev().find_map(|w| number(w))).flatten()).filter(|&r| r > 0.0)
+    }
 }
 
 /// An outline drawn as one polyline, split into its lines and arcs, so its corners can be found:
@@ -326,6 +375,8 @@ pub struct Made {
     pub chamfer: bool,
     pub size: f64,
     pub dim: Option<usize>,
+    /// From a note for all the corners.
+    pub noted: bool,
     /// On a turned part's round end edge: the edge's radius (mm), for the ring it takes off.
     pub ring: Option<f64>,
 }
@@ -370,7 +421,7 @@ pub fn add(design: &mut Value, fillets: &[Fillet], edges: &[Edge], radii: &[(Rol
         }
         let radius = round(f.radius * scale);
         let n = 1 + made.iter().filter(|m| m.chamfer == f.chamfer).count();
-        made.push(Made { name: format!("{} {n}", if f.chamfer { "Chamfer" } else { "Fillet" }), chamfer: f.chamfer, size: radius, dim: f.dim, ring });
+        made.push(Made { name: format!("{} {n}", if f.chamfer { "Chamfer" } else { "Fillet" }), chamfer: f.chamfer, size: radius, dim: f.dim, noted: f.noted, ring });
         if f.chamfer {
             features.push(json!({
                 "distance": crate::design::number(radius),
@@ -478,6 +529,17 @@ fn design_params(design: &Value) -> u64 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_note_for_all_corners_gives_their_radius() {
+        let note = corner_radius;
+        assert_eq!(note("ALL CORNERS R5"), Some(5.0));
+        assert_eq!(note("ALL SHARP CORNERS R2.5"), Some(2.5));
+        assert_eq!(note("CORNER RAD 3"), Some(3.0));
+        assert_eq!(note("RADIUS ALL CORNERS 4mm"), Some(4.0));
+        assert_eq!(note("BREAK ALL SHARP EDGES"), None);
+        assert_eq!(note("CORNERS SQUARE"), None);
+    }
+
     #[test]
     fn a_turned_ends_chamfer_takes_off_a_cone_frustums_ring() {
         // A 2 x 45 chamfer on a 20 pin's end: the cylinder's 2 mm less the frustum 20 to 16.
@@ -618,7 +680,7 @@ mod tests {
         let edge = |s: [f64; 3], e: [f64; 3], name: &str| Edge { start: s, end: e, mid: [(s[0] + e[0]) / 2.0, (s[1] + e[1]) / 2.0, (s[2] + e[2]) / 2.0], curved: false, name: Some(name.into()) };
         let edges = vec![edge([100.0, 50.0, 0.0], [100.0, 50.0, 6.0], "a|b"), edge([100.0, 0.0, 6.0], [100.0, 50.0, 6.0], "b|top"), edge([0.0, 50.0, 0.0], [0.0, 50.0, 6.0], "c|d")];
         let mut design = json!({"features": [], "next_id": 7, "params": [{"name": "d4", "expr": "10"}]});
-        let fillets = [Fillet { role: Role::Top, chamfer: false, corner: [100.0, 50.0], radius: 10.0, dim: None }];
+        let fillets = [Fillet { role: Role::Top, chamfer: false, corner: [100.0, 50.0], radius: 10.0, dim: None, noted: false }];
         let radii = add(&mut design, &fillets, &edges, &[(Role::Top, 10.0, "d4".into())], 1.0, 0.01, |r| r);
         assert_eq!(radii.iter().map(|m| (m.chamfer, m.size, m.name.as_str())).collect::<Vec<_>>(), vec![(false, 10.0, "Fillet 1")]);
         let f = &design["features"][0];

@@ -1615,6 +1615,25 @@ def pcd_counterbored_flange():
     return doc
 
 
+def corner_note_plate():
+    """A plate drawn in one view with sharp corners, as laser cutting drawings often are: an
+    L-shaped outline 100 x 70 (a 40 x 30 notch off one corner) with two 8 mm holes, "THK 5" and
+    "ALL CORNERS R5". Every corner of the outline is filleted R5 through the thickness (the
+    notch's inside corner too). Volume: (100 x 70 - 40 x 30 - 2 pi 4^2) x 5, less (1 - pi/4)
+    5^2 x 5 at each of the five outside corners, plus that at the inside one."""
+    doc, msp = setup(layers=[("OBJECT", "CONTINUOUS", 7)])
+    pts = [(0, 0), (100, 0), (100, 40), (60, 40), (60, 70), (0, 70)]
+    for a, b in zip(pts, pts[1:] + pts[:1]):
+        line(msp, a, b, layer="OBJECT")
+    for x in (20, 80):
+        msp.add_circle((x, 20), 4, dxfattribs={"layer": "OBJECT"})
+    dim(msp, (0, -12), (0, 0), (100, 0))
+    dim(msp, (-12, 0), (0, 0), (0, 70), angle=90)
+    msp.add_text("THK 5", dxfattribs={"height": 3.5, "insert": (0, 90)})
+    msp.add_text("ALL CORNERS R5", dxfattribs={"height": 3.5, "insert": (0, 84)})
+    return doc
+
+
 DRAWINGS = {
     "counterbored-block": counterbored_block,
     "fraction-block": fraction_block,
@@ -1669,6 +1688,7 @@ DRAWINGS = {
     "pcd-flange": pcd_flange,
     "pcd-tapped-flange": pcd_tapped_flange,
     "pcd-counterbored-flange": pcd_counterbored_flange,
+    "corner-note-plate": corner_note_plate,
     "turned-bush": turned_bush,
     "misread-thickness": misread_thickness,
 }

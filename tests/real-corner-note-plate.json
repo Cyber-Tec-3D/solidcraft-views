@@ -1,0 +1,19 @@
+{
+  "entry": "drawing",
+  "description": "An L-shaped plate drawn in one view with sharp corners and the note \"ALL CORNERS R5\": every corner of its outline, the notch's inside corner too, is filleted R5 through its thickness.",
+  "file": "drawings/real/corner-note-plate.dxf",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 28390.04425712436
+      }
+    },
+    "reply": {
+      "loss_report": {
+        "summary": "Made the part from its one view as a plate 5 mm thick (from the note on the drawing), cut 2 holes, filleted 6 corners and placed 2 dimensions."
+      }
+    },
+    "tolerance": 1e-06
+  }
+}
