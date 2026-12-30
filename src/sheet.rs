@@ -115,6 +115,13 @@ pub fn find(drawing: &Drawing, view: &View) -> (Vec<Bend>, usize) {
         }
         notes.push((places, n, crate::callouts::plain(text)));
     }
+    // A note for all the bends ("ALL BENDS UP 90° R1", "BENDS UP 90° UNLESS NOTED"): for each
+    // bend line no note of its own is found for. (Not one by a bend line: that one is its own.)
+    let general: Option<&(Vec<Point>, (bool, f64, Option<f64>), String)> = notes.iter().find(|(_, _, text)| {
+        let t = text.to_uppercase();
+        t.contains("ALL BENDS") || t.contains("ALL BEND") || t.contains("UNLESS") || t.contains("U.N.O") || t.contains("UNO ")
+    });
+    let notes: Vec<&(Vec<Point>, (bool, f64, Option<f64>), String)> = notes.iter().filter(|n| general.is_none_or(|g| !std::ptr::eq(*n, g))).collect();
     let reach = (0.15 * size).max(15.0);
     let mut bends = Vec::new();
     let mut unnoted = 0;
@@ -126,7 +133,7 @@ pub fn find(drawing: &Drawing, view: &View) -> (Vec<Bend>, usize) {
             .filter(|(places, _, _)| dist(places, (a, b)) <= reach)
             .filter(|(places, _, _)| lines.iter().all(|&(j, c, d)| j == i || dist(places, (c, d)) >= dist(places, (a, b))))
             .min_by(|x, y| dist(&x.0, (a, b)).total_cmp(&dist(&y.0, (a, b))));
-        match best {
+        match best.copied().or(general) {
             Some((_, (up, angle, radius), text)) => bends.push(Bend { entity: i, a, b, up: *up, angle: *angle, radius: *radius, note: text.clone() }),
             None => unnoted += 1,
         }
@@ -156,6 +163,17 @@ mod tests {
         let mut bends: Vec<(f64, bool, f64, Option<f64>)> = l.bends.iter().map(|b| (b.a[0], b.up, b.angle, b.radius)).collect();
         bends.sort_by(|a, b| a.0.total_cmp(&b.0));
         assert_eq!(bends, vec![(20.0, true, 90.0, Some(2.0)), (80.0, false, 90.0, Some(2.0))]);
+        assert_eq!(l.unnoted_bends, 0);
+    }
+
+    #[test]
+    fn a_note_for_all_bends_folds_those_with_no_note() {
+        let path = format!("{}/tests/drawings/real/flat-channel.dxf", env!("CARGO_MANIFEST_DIR"));
+        let d = crate::dxf::read(&std::fs::read(path).unwrap()).unwrap();
+        let mut l = crate::views::find(&d, None);
+        l.set_thickness(&d, None);
+        assert_eq!(l.bends.len(), 2);
+        assert!(l.bends.iter().all(|b| b.up && b.angle == 90.0 && b.radius == Some(1.5)));
         assert_eq!(l.unnoted_bends, 0);
     }
 
