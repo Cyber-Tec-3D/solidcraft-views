@@ -1,0 +1,19 @@
+{
+  "entry": "drawing",
+  "description": "A laser-cut plate drawn in one view whose thickness is only in its material note, \"MATERIAL: 3MM ALUMINIUM SHEET\": made a solid 3 thick (before, it stayed a sketch).",
+  "file": "drawings/real/material-note-plate.dxf",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 13330.353996706152
+      }
+    },
+    "reply": {
+      "loss_report": {
+        "summary": "Made the part from its one view as a plate 3 mm thick (from the note on the drawing), cut 2 holes and placed 2 dimensions."
+      }
+    },
+    "tolerance": 1e-06
+  }
+}

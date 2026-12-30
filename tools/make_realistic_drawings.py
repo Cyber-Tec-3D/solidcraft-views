@@ -544,6 +544,21 @@ def ligature_note_plate():
     return doc
 
 
+def material_note_plate():
+    """A laser-cut plate drawn in one view whose thickness is only in its material note,
+    "MATERIAL: 3MM ALUMINIUM SHEET": 90 x 50 with two 6 mm holes, made 3 thick. Volume:
+    (90 x 50 - 2 pi 3^2) x 3."""
+    doc, msp = setup(layers=[("OBJECT", "CONTINUOUS", 7)])
+    box_lines(msp, 0, 0, 90, 50, "OBJECT")
+    for x in (20, 70):
+        msp.add_circle((x, 25), 3, dxfattribs={"layer": "OBJECT"})
+    dim(msp, (0, -12), (0, 0), (90, 0))
+    dim(msp, (-12, 0), (0, 0), (0, 50), angle=90)
+    msp.add_text("PART: COVER-02", dxfattribs={"height": 3.5, "insert": (0, 76)})
+    msp.add_text("MATERIAL: 3MM ALUMINIUM SHEET", dxfattribs={"height": 3.5, "insert": (0, 70)})
+    return doc
+
+
 def misread_thickness():
     """A plate 80 x 50, 10 thick, front and top views (third-angle), its thickness printed "14"
     (mistyped) beside 80 and 50 that agree, and a 10 mm hole. Printed without a scale note, its
@@ -1929,6 +1944,7 @@ DRAWINGS = {
     "end-round-pin": end_round_pin,
     "turned-bush": turned_bush,
     "ligature-note-plate": ligature_note_plate,
+    "material-note-plate": material_note_plate,
     "misread-thickness": misread_thickness,
 }
 

@@ -1290,6 +1290,22 @@ fn thickness_in(text: &str) -> Option<(f64, Option<f64>)> {
             }
         }
     }
+    // A material note: one length in millimetres with the sheet or plate's material, "10mm MS
+    // PLATE", "3MM ALUMINIUM SHEET", "MATL: 304 SS 1.2MM", "5 mm acrylic". Not a hole's or a
+    // size's note (a diameter, a depth, "100 X 50").
+    const MATERIALS: [&str; 29] = [
+        "PLATE", "SHEET", "MATERIAL", "MATL", "MS", "MILD", "STEEL", "ALI", "ALU", "ALUM", "ALUMINIUM", "ALUMINUM", "SS", "STAINLESS", "GALV", "ZINTEC",
+        "ACRYLIC", "PERSPEX", "PLY", "PLYWOOD", "MDF", "HDPE", "ACETAL", "DELRIN", "NYLON", "BRASS", "COPPER", "POLYCARBONATE", "PVC",
+    ];
+    let holey = ["Ø", "%%C", "DIA", "HOLE", "THRU", "DEEP", "DEPTH", "TAP", "R"].iter().any(|k| t.split(|c: char| !c.is_alphanumeric() && c != '%' && c != 'Ø').any(|w| w == *k || (k.len() > 1 && w.starts_with(k))));
+    // (A radius or a thread, "R5", "M6".)
+    let holey = holey || t.split(|c: char| !c.is_alphanumeric()).any(|w| (w.starts_with('R') || w.starts_with('M')) && w[1..].chars().next().is_some_and(|c| c.is_ascii_digit()));
+    let crossed = words.iter().any(|w| w == "X" || w == "×");
+    let material = words.iter().any(|w| MATERIALS.contains(&w.as_str())) || t.contains("M.S.") || t.contains("S/S");
+    let lengths: Vec<f64> = words.windows(2).filter(|p| p[1] == "MM").filter_map(|p| number(&p[0])).collect();
+    if material && !holey && !crossed && lengths.len() == 1 {
+        return Some((lengths[0], Some(1.0)));
+    }
     None
 }
 
@@ -1748,6 +1764,19 @@ mod tests {
         assert!((gauge_mm(16, Material::Steel).unwrap() - 1.51892).abs() < 1e-9);
         assert!((gauge_mm(16, Material::Aluminium).unwrap() - 1.29032).abs() < 1e-9);
         assert_eq!(gauge_mm(2, Material::Steel), None);
+        // A material note.
+        assert_eq!(t("10mm MS PLATE"), Some((10.0, Some(1.0))));
+        assert_eq!(t("10 MM M.S. PLATE"), Some((10.0, Some(1.0))));
+        assert_eq!(t("MATERIAL: 3MM ALUMINIUM SHEET"), Some((3.0, Some(1.0))));
+        assert_eq!(t("2MM SHEET"), Some((2.0, Some(1.0))));
+        assert_eq!(t("MATL: 304 SS 1.2MM"), Some((1.2, Some(1.0))));
+        assert_eq!(t("5 mm acrylic"), Some((5.0, Some(1.0))));
+        assert_eq!(t("3mm S/S"), Some((3.0, Some(1.0))));
+        // Not a hole's or a size's note, and not two lengths.
+        assert_eq!(t("Ø10 MM HOLES IN STEEL"), None);
+        assert_eq!(t("100 X 50 X 6 MM STEEL"), None);
+        assert_eq!(t("STEEL 3 MM OR 4 MM"), None);
+        assert_eq!(t("R5 MM CORNERS, STEEL"), None);
     }
 
     #[test]
