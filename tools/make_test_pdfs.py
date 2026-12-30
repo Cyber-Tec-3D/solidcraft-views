@@ -394,6 +394,8 @@ def main():
     print_pdf(d / "real" / "misread-thickness.dxf", OUT / "misread-thickness.pdf", scale=0.5)
     # The one-view turned shaft: its diameters' "Ø" printed as text.
     print_pdf(d / "real" / "turned-shaft.dxf", OUT / "turned-shaft.pdf")
+    # The flat pattern with noted bends: its bend lines printed as centre-line dashes.
+    print_pdf(d / "real" / "flat-bracket.dxf", OUT / "flat-bracket.pdf")
     # The inch flange plate printed half size (an inch is 12.7 mm of paper), no scale note: its
     # dimensions say both the scale and that they are in inches.
     print_pdf(d / "real" / "flange-plate-inch.dxf", OUT / "flange-plate-inch.pdf", scale=2 / 25.4)

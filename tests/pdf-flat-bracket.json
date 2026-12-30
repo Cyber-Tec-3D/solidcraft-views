@@ -1,0 +1,19 @@
+{
+  "entry": "drawing",
+  "description": "The flat bracket printed as a PDF: its bend lines are printed as centre-line dashes and its notes as text, and it is still folded into the Z bracket.",
+  "file": "drawings/pdf/flat-bracket.pdf",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 11844.177004381943
+      }
+    },
+    "reply": {
+      "loss_report": {
+        "summary": "Made the part from its one view as sheet metal 2 mm thick (from the note on the drawing), folded along 2 bends, cut 2 holes and placed 3 dimensions."
+      }
+    },
+    "tolerance": 1e-06
+  }
+}
