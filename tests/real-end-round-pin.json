@@ -1,0 +1,19 @@
+{
+  "entry": "drawing",
+  "description": "A pin turned 20 across drawn in one view, its ends drawn sharp with the note \"R2 BOTH ENDS\": each end's outer edge is rounded R2.",
+  "file": "drawings/real/end-round-pin.dxf",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 15604.911588305187
+      }
+    },
+    "reply": {
+      "loss_report": {
+        "summary": "Made the part from its one view, turned about its centre line, filleted 2 corners and placed 2 dimensions."
+      }
+    },
+    "tolerance": 1e-06
+  }
+}

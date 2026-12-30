@@ -1398,6 +1398,20 @@ def end_chamfer_shaft():
     return doc
 
 
+def end_round_pin():
+    """A pin turned 20 across and 50 long drawn in one view, its ends drawn sharp with the note
+    "R2 BOTH ENDS": each end's outer edge is rounded R2. Volume: pi 10^2 50 less each round's
+    ring, its cross-section (1 - pi/4) 2^2 turned at its centroid's radius, 10 less
+    2 (10 - 3 pi) / (3 (4 - pi)) from the corner."""
+    doc, msp = setup(layers=[("CENTRE", "CENTER", 1)])
+    box_lines(msp, 10, 40, 60, 60)
+    line(msp, (5, 50), (65, 50), layer="CENTRE")
+    dim(msp, (10, 30), (10, 40), (60, 40), layer="0")
+    dim(msp, (70, 40), (60, 40), (60, 60), angle=90, text="%%c<>", layer="0")
+    msp.add_text("R2 BOTH ENDS", dxfattribs={"height": 2.5, "insert": (10, 70)})
+    return doc
+
+
 def turned_bush():
     """A bush turned in two steps, drawn in one view alone with its blind bore in hidden lines:
     30 across for 40, 20 across for 30, the bore 8 across and 30 deep from the wide end, its
@@ -1875,6 +1889,7 @@ DRAWINGS = {
     "chamfer-corner-plate": chamfer_corner_plate,
     "spur-gear": spur_gear,
     "end-chamfer-shaft": end_chamfer_shaft,
+    "end-round-pin": end_round_pin,
     "turned-bush": turned_bush,
     "misread-thickness": misread_thickness,
 }
