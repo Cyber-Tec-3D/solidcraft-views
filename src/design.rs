@@ -271,6 +271,19 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
                     at[shown[1].index()] = w[1] * scale;
                     at[along.index()] = (cut.depth[0] + cut.depth[1]) / 2.0 * scale;
                     threads.push((thread.clone(), at));
+                    // Patterned round a pitch circle: each copy's wall too, turned round its centre.
+                    if let Some((count, centre)) = cut.pattern {
+                        let o = crate::features::world(view, centre);
+                        let (ox, oy) = (o[0] * scale, o[1] * scale);
+                        let (dx, dy) = (at[shown[0].index()] - ox, at[shown[1].index()] - oy);
+                        for k in 1..count {
+                            let t = std::f64::consts::TAU * k as f64 / count as f64;
+                            let mut p = at;
+                            p[shown[0].index()] = ox + dx * t.cos() - dy * t.sin();
+                            p[shown[1].index()] = oy + dx * t.sin() + dy * t.cos();
+                            threads.push((thread.clone(), p));
+                        }
+                    }
                 }
             }
             // A circle no line draws (a counterbore only a note gives): drawn on the view's
@@ -2325,6 +2338,23 @@ mod tests {
         assert!((at[0] - 45.0).abs() < 1e-6 && at[1].abs() < 1e-6 && (at[2] - 25.0).abs() < 1e-6, "{at:?}");
         // The sketches alone mark nothing.
         assert!(build("threaded-shaft", &d, &l, 1.0, false, &[]).threads.is_empty());
+    }
+
+    #[test]
+    fn each_patterned_tapped_hole_gets_its_thread() {
+        // "6x M8 EQ SP ON 70 PCD", one 6.8 hole drawn: six M8 threads, each on a wall 35 + 3.4
+        // from the flange's centre (50, 50 on the part), halfway through its 10.
+        let path = format!("{}/tests/drawings/real/pcd-tapped-flange.dxf", env!("CARGO_MANIFEST_DIR"));
+        let d = dxf::read(&std::fs::read(path).unwrap()).unwrap();
+        let mut l = views::find(&d, None);
+        l.set_thickness(&d, None);
+        let cuts = crate::features::find(&d, &l).cuts;
+        let b = build("pcd-tapped-flange", &d, &l, 1.0, true, &cuts);
+        assert_eq!(b.threads.len(), 6);
+        for (t, at) in &b.threads {
+            assert_eq!(t, "M8");
+            assert!(((at[0] - 50.0).hypot(at[1] - 50.0) - 38.4).abs() < 1e-6 && (at[2] - 5.0).abs() < 1e-6, "{at:?}");
+        }
     }
 
     #[test]
