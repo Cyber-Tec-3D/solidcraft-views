@@ -1,0 +1,19 @@
+{
+  "entry": "drawing",
+  "description": "The round flange with one tapped bolt hole drawn at its tap drill and the note \"6x M8 EQ SP ON 70 PCD\": the hole is patterned six times round the pitch circle and each marked as an M8 cosmetic thread.",
+  "file": "drawings/real/pcd-tapped-flange.dxf",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 69292.22420463791
+      }
+    },
+    "reply": {
+      "loss_report": {
+        "summary": "Made the part from its one view as a plate 10 mm thick (from the note on the drawing), cut 7 holes and placed 2 dimensions."
+      }
+    },
+    "tolerance": 1e-06
+  }
+}
