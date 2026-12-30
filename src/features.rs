@@ -94,6 +94,11 @@ pub fn axes(role: Role) -> Option<([Axis; 2], Axis)> {
     }
 }
 
+/// Whether `p` lies within `x` (to `tol`).
+fn inside_extent(x: Extent, p: Point, tol: f64) -> bool {
+    p[0] >= x[0][0] - tol && p[0] <= x[1][0] + tol && p[1] >= x[0][1] - tol && p[1] <= x[1][1] + tol
+}
+
 /// Where a point of a view is on the part, along the two axes the view shows, measured from the
 /// part's lowest corner.
 pub(crate) fn world(view: &View, p: Point) -> [f64; 2] {
@@ -126,6 +131,7 @@ pub fn find(drawing: &Drawing, layout: &Layout) -> Found {
     let mut explained: Vec<usize> = Vec::new();
     let mut unsure = 0;
     let callouts = crate::callouts::find(drawing);
+    let depth_notes = crate::callouts::depth_notes(drawing);
     let mut notes: Vec<(String, usize, bool)> = Vec::new();
     let mut bosses: Vec<Boss> = Vec::new();
     // The box each cut takes, on the part's three axes.
@@ -252,6 +258,12 @@ pub fn find(drawing: &Drawing, layout: &Layout) -> Found {
                     None => notes.push((c.text.clone(), 1, note_depth.is_some())),
                 }
             }
+            // A depth note whose leader points into this loop and no loop inside it.
+            let pocket_note: Option<(f64, String)> = depth_notes
+                .iter()
+                .filter(|(_, tip, _)| inside_extent(extent, *tip, tol))
+                .filter(|(_, tip, _)| !found.iter().any(|(e, _, x)| *e != entities && inside_extent(*x, *tip, tol) && geom::width(*x) * geom::height(*x) < geom::width(extent) * geom::height(extent)))
+                .find_map(|(d, _, text)| (d < &depth_size).then(|| (*d, text.clone())));
             let depth = if let Some(d) = note_depth {
                 // The face nearest the viewer: the front (Y = 0), the top (Z = height), the
                 // right (X = width); the bottom, the left at 0.
@@ -269,6 +281,17 @@ pub fn find(drawing: &Drawing, layout: &Layout) -> Found {
                     }
                 }
                 Some([d[0].max(0.0), d[1].min(depth_size)])
+            } else if let Some((d, text)) = pocket_note.filter(|_| !standing && !matches!(kind, Kind::Hole { .. })) {
+                // A pocket's depth note on a leader into it ("6 DEEP"), where no view shows
+                // how deep it goes: from the face the view looks at.
+                match notes.iter_mut().find(|n| n.0 == text) {
+                    Some(n) => n.1 += 1,
+                    None => notes.push((text.clone(), 1, true)),
+                }
+                Some(match view.role {
+                    Role::Top | Role::Right => [depth_size - d, depth_size],
+                    _ => [0.0, d],
+                })
             } else if end_face {
                 None
             } else if !standing && (matches!(kind, Kind::Hole { .. }) || layout.flat() || (thin(along.index()) && blind(view.role, along))) && depth_size > 0.0 {

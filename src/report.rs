@@ -351,7 +351,8 @@ impl Report {
         }
         for (text, holes, deep) in &found.notes {
             let thread = crate::callouts::parse(text).and_then(|c| c.thread);
-            let mut message = format!("Read for {}", plural(*holes, "hole"));
+            let what = if crate::callouts::depth_only(text).is_some() { "pocket" } else { "hole" };
+            let mut message = format!("Read for {}", plural(*holes, what));
             if *deep {
                 message.push_str(": cut as deep as it says, which the other views do not show");
             }

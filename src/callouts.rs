@@ -122,6 +122,50 @@ pub fn designation(thread: &str) -> Option<String> {
 /// What a note says about a hole, if it is a hole's note: a diameter or a thread, and with it a
 /// depth, THRU, a thread or a count.
 pub fn parse(text: &str) -> Option<Callout> {
+    let c = read(text)?;
+    let says_something = c.depth.is_some() || c.through || c.thread.is_some() || c.count.is_some() || c.counterbore.is_some() || c.countersink.is_some();
+    (c.diameter.is_some() && says_something || c.thread.is_some()).then_some(c)
+}
+
+/// A pocket's or step's depth note on a leader ("6 DEEP", "DEPTH 4", "↧3", "POCKET 5 DP"): the
+/// depth, for a note that gives no hole size, thread, count or THRU.
+pub fn depth_only(text: &str) -> Option<f64> {
+    let c = read(text)?;
+    if c.diameter.is_some() || c.thread.is_some() || c.through || c.count.is_some() || c.counterbore.is_some() || c.countersink.is_some() {
+        return None;
+    }
+    c.depth.filter(|&d| d > 0.0)
+}
+
+/// Depth notes on leaders: the depth, the leader's tip and the note.
+pub fn depth_notes(drawing: &Drawing) -> Vec<(f64, Point, String)> {
+    let leaders: Vec<&Vec<Point>> = drawing.entities.iter().filter_map(|e| match &e.shape {
+        Shape::Leader { points } if points.len() >= 2 => Some(points),
+        _ => None,
+    }).collect();
+    let mut out = Vec::new();
+    for e in &drawing.entities {
+        let Shape::Text { at, text } = &e.shape else { continue };
+        let Some(depth) = depth_only(text) else { continue };
+        let size = plain(text).chars().count() as f64;
+        let near = |p: Point| (p[0] - at[0]).abs() < size * 4.0 && (p[1] - at[1]).abs() < 8.0;
+        let tip = leaders
+            .iter()
+            .filter(|l| near(*l.last().unwrap()))
+            .min_by(|a, b| {
+                let d = |p: Point| (p[0] - at[0]).hypot(p[1] - at[1]);
+                d(*a.last().unwrap()).total_cmp(&d(*b.last().unwrap()))
+            })
+            .map(|l| l[0]);
+        if let Some(tip) = tip {
+            out.push((depth, tip, plain(text)));
+        }
+    }
+    out
+}
+
+/// What a note says, whatever it is a note of (None for one too long to be a callout).
+fn read(text: &str) -> Option<Callout> {
     let s = plain(text);
     let upper = s.to_uppercase();
     // A callout is a short note: a table of holes, or a paragraph of notes, is not.
@@ -236,8 +280,7 @@ pub fn parse(text: &str) -> Option<Callout> {
     if upper.contains("CLEARANCE") || upper.contains("CLR") {
         c.thread = None;
     }
-    let says_something = c.depth.is_some() || c.through || c.thread.is_some() || c.count.is_some() || c.counterbore.is_some() || c.countersink.is_some();
-    (c.diameter.is_some() && says_something || c.thread.is_some()).then_some(c)
+    Some(c)
 }
 
 /// The hole callouts on a drawing, each with its leader's tip where a LEADER starts by it.
@@ -336,6 +379,18 @@ pub fn for_hole<'a>(callouts: &'a [Callout], centre: Point, diameter: f64, holes
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pockets_depth_note_gives_only_a_depth() {
+        assert_eq!(depth_only("6 DEEP"), Some(6.0));
+        assert_eq!(depth_only("DEPTH 4.5"), Some(4.5));
+        assert_eq!(depth_only("POCKET \u{21A7}3"), Some(3.0));
+        // A hole's note is not a pocket's.
+        assert_eq!(depth_only("Ø6 6 DEEP"), None);
+        assert_eq!(depth_only("M6 TAP 10 DEEP"), None);
+        assert_eq!(depth_only("4x 5 DEEP"), None);
+        assert_eq!(depth_only("THRU"), None);
+    }
 
     #[test]
     fn threads_are_written_as_solidcrafts_thread_sizes() {
