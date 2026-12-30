@@ -31,6 +31,8 @@ PICKS = [
     ("turned-shaft", "real-turned-shaft", "real/turned-shaft.dxf"),
     ("cross-pin", "real-cross-pin", "real/cross-pin.dxf"),
     ("flat-bracket", "real-flat-bracket", "real/flat-bracket.dxf"),
+    ("pcd-counterbored-flange", "real-pcd-counterbored-flange", "real/pcd-counterbored-flange.dxf"),
+    ("corner-note-plate", "real-corner-note-plate", "real/corner-note-plate.dxf"),
 ]
 
 
