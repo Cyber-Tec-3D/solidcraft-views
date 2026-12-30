@@ -33,6 +33,8 @@ PICKS = [
     ("flat-bracket", "real-flat-bracket", "real/flat-bracket.dxf"),
     ("pcd-counterbored-flange", "real-pcd-counterbored-flange", "real/pcd-counterbored-flange.dxf"),
     ("corner-note-plate", "real-corner-note-plate", "real/corner-note-plate.dxf"),
+    ("spur-gear", "real-spur-gear", "real/spur-gear.dxf"),
+    ("end-chamfer-shaft", "real-end-chamfer-shaft", "real/end-chamfer-shaft.dxf"),
 ]
 
 

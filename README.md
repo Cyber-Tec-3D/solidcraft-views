@@ -37,6 +37,8 @@ Some of the parts it makes from the drawings in this repository's tests (all mad
 | ![flat-bracket drawing](docs/gallery/flat-bracket-drawing.jpg)<br>A laser cutting drawing's flat pattern, its bend lines noted "UP 90° R2" and "DOWN 90° R2": folded as sheet metal into a Z bracket. | ![flat-bracket part](docs/gallery/flat-bracket-part.jpg) |
 | ![pcd-counterbored-flange drawing](docs/gallery/pcd-counterbored-flange-drawing.jpg)<br>A flange with one counterbored bolt hole drawn and "6x Ø6.6 THRU ⌴Ø11 ↧6.8 EQ SP ON 70 PCD": hole and counterbore patterned round the pitch circle. | ![pcd-counterbored-flange part](docs/gallery/pcd-counterbored-flange-part.jpg) |
 | ![corner-note-plate drawing](docs/gallery/corner-note-plate-drawing.jpg)<br>A plate drawn with sharp corners and "ALL CORNERS R5": every corner filleted, the inside one too. | ![corner-note-plate part](docs/gallery/corner-note-plate-part.jpg) |
+| ![spur-gear drawing](docs/gallery/spur-gear-drawing.jpg)<br>A spur gear drawn as its tip circle with "MODULE 2 / 20 TEETH": its involute teeth drawn in. | ![spur-gear part](docs/gallery/spur-gear-part.jpg) |
+| ![end-chamfer-shaft drawing](docs/gallery/end-chamfer-shaft-drawing.jpg)<br>A stepped shaft drawn in one view with sharp ends and "1 X 45° BOTH ENDS": turned, each end chamfered. | ![end-chamfer-shaft part](docs/gallery/end-chamfer-shaft-part.jpg) |
 
 ## What it does now
 
