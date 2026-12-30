@@ -1,0 +1,19 @@
+{
+  "entry": "drawing",
+  "description": "A round flange with one countersunk bolt hole drawn and the note \"6x Ø6.6 THRU ⌵Ø12 X 90° EQ SP ON 70 PCD\": the hole and its countersink are both patterned six times round the pitch circle.",
+  "file": "drawings/real/pcd-countersunk-flange.dxf",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 68841.38052610656
+      }
+    },
+    "reply": {
+      "loss_report": {
+        "summary": "Made the part from its one view as a plate 10 mm thick (from the note on the drawing), cut 7 holes and 6 countersinks and placed 2 dimensions."
+      }
+    },
+    "tolerance": 1e-06
+  }
+}
