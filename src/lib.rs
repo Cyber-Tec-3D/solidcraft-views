@@ -33,6 +33,7 @@ mod photo;
 mod report;
 mod scan;
 mod sections;
+mod sheet;
 mod views;
 
 use craft::plugin::types::{FieldFailure, PluginError};

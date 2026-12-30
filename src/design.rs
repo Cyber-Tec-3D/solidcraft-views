@@ -49,6 +49,8 @@ pub struct Built {
     pub corners: Vec<usize>,
     /// Made by turning its one view about its centre line (a turned part).
     pub turned: bool,
+    /// A flat pattern made as sheet metal: how many bends it was folded along (0 for none).
+    pub folds: usize,
     /// Threaded holes (their notes' threads): the thread and a point on the hole's wall (mm).
     pub threads: Vec<(String, [f64; 3])>,
     /// The threads marked on the part, and those the app could not mark (why).
@@ -222,6 +224,22 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
         }
     }
 
+    // A plate's flat pattern with noted bend lines: made as sheet metal from its outline (its
+    // holes left out of the base, so no cut is needed) and folded along each bend line. The
+    // outline's curves and each bend line's, on the plate's sketch.
+    let mut sheet: Option<(Vec<String>, Vec<(String, crate::sheet::Bend)>)> = None;
+    if solid && layout.flat() && !layout.bends.is_empty() {
+        if let (Some(k), Some(view)) = (steps.iter().position(|st| st.role == Role::Top), layout.view(Role::Top)) {
+            let inner: Vec<usize> = cuts.iter().flat_map(|c| c.entities.iter().chain(c.inner.iter().flatten()).copied()).collect();
+            let of = |e: &usize| steps[k].sketch.of_entity.get(e).cloned().unwrap_or_default();
+            let outer: Vec<String> = view.entities.iter().filter(|&&e| drawing.entities[e].style == Style::Solid && !inner.contains(&e)).flat_map(of).collect();
+            let bends: Vec<(String, crate::sheet::Bend)> = layout.bends.iter().filter_map(|b| of(&b.entity).first().map(|id| (id.clone(), b.clone()))).collect();
+            if !outer.is_empty() && bends.len() == layout.bends.len() {
+                sheet = Some((outer, bends));
+            }
+        }
+    }
+
     // Two views make a solid between them; one view does with a thickness, or turned.
     let solid = extrudes.len() >= 2 || (extrudes.len() == 1 && (layout.flat() || turn.is_some()));
     let mut made = if solid { crossing.len() } else { 0 };
@@ -230,7 +248,10 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
         let mut counts: HashMap<&str, u32> = HashMap::default();
         // (A turned part's one view shows no holes or pockets to cut: its inner lines are its
         // steps' edges.)
-        for cut in cuts.iter().filter(|_| turn.is_none()) {
+        if sheet.is_some() {
+            made += cuts.len();
+        }
+        for cut in cuts.iter().filter(|_| turn.is_none() && sheet.is_none()) {
             let Some(k) = steps.iter().position(|s| s.role == cut.role) else { continue };
             // A hole a note says is threaded: a point on its wall, halfway down, where the thread
             // is marked once the part is built.
@@ -776,6 +797,50 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
                 next_id += 1;
                 continue;
             }
+            if let (Some((outer, bends)), Role::Top) = (&sheet, role_of[k]) {
+                features.push(json!({
+                    "body_names": [body_name(name)],
+                    "id": next_id,
+                    "name": "Top view sheet",
+                    "profiles": {"loops": [outer], "type": "curves"},
+                    "rule": "Sheet",
+                    "sketch": sketch_id,
+                    "suppressed": false,
+                    "type": "sheet_base",
+                }));
+                next_id += 1;
+                let view = layout.view(Role::Top).expect("the plate's view");
+                for (n, (curve, bend)) in bends.iter().enumerate() {
+                    let at = |p: Point| {
+                        let w = crate::features::world(view, p);
+                        [w[0] * scale, w[1] * scale, 0.0]
+                    };
+                    next_param += 1;
+                    let mut fold = json!({
+                        "a": at(bend.a),
+                        "angle": format!("{} deg", bend.angle),
+                        "b": at(bend.b),
+                        "curve": curve,
+                        "id": next_id,
+                        "name": format!("Bend {}", n + 1),
+                        "param_names": [format!("d{next_param}")],
+                        "position": "centerline",
+                        "sketch": sketch_id,
+                        "suppressed": false,
+                        "type": "sheet_fold",
+                    });
+                    if !bend.up {
+                        fold["flip"] = json!(true);
+                    }
+                    // (Its own radius, where its note gives one; else the rule's.)
+                    if let Some(r) = bend.radius {
+                        fold["radius"] = json!(format!("{} mm", r * scale));
+                    }
+                    features.push(fold);
+                    next_id += 1;
+                }
+                continue;
+            }
             write_extrude(&extrudes[e], sketch_id, &mut next_id, &mut next_param, &mut features, &mut linked);
         }
     }
@@ -784,7 +849,7 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
         write_extrude(&extrudes[e], sketch_id, &mut next_id, &mut next_param, &mut features, &mut linked);
     }
 
-    let design = json!({
+    let mut design = json!({
         "features": features,
         "format": FORMAT,
         "name": name,
@@ -794,7 +859,25 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
         "reserved_body_names": if outline.is_empty() { json!([]) } else { json!([body_name(name)]) },
         "units": "mm",
     });
-    Built { design, sketched, solid, cuts: made, placed, unplaced, params: dim_params, linked: linked + linked_sizes, fillets: Vec::new(), radii, corners, turned: solid && turn.is_some(), threads, threads_marked: Vec::new() }
+    // A sheet metal part's rule: the plate's thickness, and a bend radius of the thickness for
+    // the bends whose notes give none.
+    let folds = sheet.as_ref().map_or(0, |(_, b)| b.len());
+    if let Some((_, bends)) = &sheet {
+        let radius = "thickness";
+        design["sheet"] = json!({"active": "Sheet", "rules": [{
+            "bend_radius": radius,
+            "corner_relief": "Thickness * 4.0",
+            "corner_relief_shape": "notch",
+            "gap": "Thickness",
+            "hem_gap": "0.01 mm",
+            "k_factor": "0.44",
+            "name": "Sheet",
+            "relief_depth": "Thickness * 0.5",
+            "relief_width": "Thickness",
+            "thickness": "thickness",
+        }]});
+    }
+    Built { design, sketched, solid, folds, cuts: made, placed, unplaced, params: dim_params, linked: linked + linked_sizes, fillets: Vec::new(), radii, corners, turned: solid && turn.is_some(), threads, threads_marked: Vec::new() }
 }
 
 /// How to turn a turned part's view about its centre line `axis` (drawing units): a point to
