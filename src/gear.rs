@@ -76,7 +76,7 @@ pub fn note(drawing: &Drawing) -> Option<(usize, Option<f64>, f64, String)> {
 /// gear of the note's teeth (m(z + 2)/2, the module worked out from it, so whatever the units),
 /// with the note's module agreeing where it gives one, or a pitch circle of mz/2 drawn as a
 /// centre line round the same centre, is replaced by the closed outline of its teeth.
-pub fn teeth(drawing: &mut Drawing, layout: &Layout) -> Option<Gear> {
+pub fn teeth(drawing: &mut Drawing, layout: &mut Layout) -> Option<Gear> {
     let (z, module, angle, text) = note(drawing)?;
     let zf = z as f64;
     let mut best: Option<(usize, Point, f64)> = None;
@@ -106,6 +106,10 @@ pub fn teeth(drawing: &mut Drawing, layout: &Layout) -> Option<Gear> {
     let m = 2.0 * r / (zf + 2.0);
     let outline = involute_outline(c, z, m, angle);
     drawing.entities[i].shape = Shape::Polyline { vertices: outline.into_iter().map(|p| (p, 0.0)).collect(), closed: true };
+    // The teeth are the view's outline, not a shape cut inside it.
+    for view in layout.views.iter_mut().filter(|v| v.entities.contains(&i)) {
+        view.outline.push(i);
+    }
     Some(Gear { teeth: z, module: m, pressure_angle: angle, note: text })
 }
 
@@ -199,5 +203,16 @@ mod tests {
         let min = rs.iter().cloned().fold(f64::MAX, f64::min);
         assert!((max - 22.0).abs() < 1e-9 && (min - 17.5).abs() < 1e-9, "{min} {max}");
         assert_eq!(pts.len() % 20, 0);
+    }
+
+    #[test]
+    fn the_teeth_are_the_views_outline_not_a_shape_inside_it() {
+        let path = format!("{}/tests/drawings/real/spur-gear.dxf", env!("CARGO_MANIFEST_DIR"));
+        let mut d = crate::dxf::read(&std::fs::read(path).unwrap()).unwrap();
+        let mut l = crate::views::find(&d, None);
+        assert!(teeth(&mut d, &mut l).is_some());
+        let f = crate::features::find(&d, &l);
+        // Only the bore is cut; the teeth (inside the tip circle's box) are not "a shape not cut".
+        assert_eq!((f.cuts.len(), f.unsure), (1, 0));
     }
 }
