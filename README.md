@@ -110,6 +110,15 @@ new design with:
   corners R15, the block taller with its pocket staying at the top, or the countersink 120°,
   and the solid follows.
 
+**A flat pattern with bends.** A sheet metal part is often drawn as its flat pattern, as a laser
+cutting drawing has it: the blank with its holes, a note giving the thickness ("THK 2", "2 MM"),
+and its bend lines drawn across it as centre, phantom or hidden lines (or on a layer named for
+bends), each with a note saying which way and how far it bends ("UP 90° R2", "BEND DOWN 45",
+"DN 90 IR 1.5"). It is made as SolidCraft sheet metal (the rule "Sheet", as thick as the note
+says) and folded along each noted bend line at its centre, with the radius its note gives (else
+the thickness), so the flat pattern SolidCraft shows is the drawing's blank. The dimensions
+placing the bend lines move them. A bend line with no note is left flat, and the report says so.
+
 **One view of a turned part.** Shafts, pins and bushes are often drawn as their side view
 alone, with a centre line through it and their diameters ("Ø") measured across it. When the
 drawing has one view, no thickness, and the view is symmetrical about a level or upright centre

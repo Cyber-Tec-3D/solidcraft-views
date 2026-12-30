@@ -169,7 +169,11 @@ impl Report {
             (self.size(&[t]), from)
         });
         let summary = if let (true, Some((t, from))) = (built.solid, &thickness) {
-            format!("Made the part from its one view as a plate {t} thick ({from}){done_text}.")
+            if built.folds > 0 {
+                format!("Made the part from its one view as sheet metal {t} thick ({from}), folded along {}{done_text}.", plural(built.folds, "bend"))
+            } else {
+                format!("Made the part from its one view as a plate {t} thick ({from}){done_text}.")
+            }
         } else if built.solid && built.turned {
             format!("Made the part from its one view, turned about its centre line{done_text}.")
         } else if built.solid {
@@ -289,7 +293,21 @@ impl Report {
             item("info", "Turned", file.into(), "The one view is a turned part's side view: symmetrical about its centre line, with diameters measured across it. Its half on one side is turned a full circle about the centre line, less any bore its hidden lines draw along it. Diameters stay either side of the centre line when changed.".into(), "turned");
         }
         if let (true, Some((t, from))) = (built.solid, &thickness) {
-            item("info", "Thickness", file.into(), format!("{t} ({from}): the one view is the plate's top face, extruded this thick. The parameter `thickness` changes it."), "thickness");
+            if built.folds > 0 {
+                item("info", "Thickness", file.into(), format!("{t} ({from}): the one view is the sheet's flat pattern, made as sheet metal this thick (the rule \"Sheet\"). The parameter `thickness` changes it."), "thickness");
+            } else {
+                item("info", "Thickness", file.into(), format!("{t} ({from}): the one view is the plate's top face, extruded this thick. The parameter `thickness` changes it."), "thickness");
+            }
+        }
+        if built.folds > 0 {
+            for (n, b) in layout.bends.iter().enumerate() {
+                let way = if b.up { "up" } else { "down" };
+                let radius = b.radius.map(|r| format!(", inside radius {}", self.size(&[r]))).unwrap_or_default();
+                item("info", "Bends", format!("Bend {}", n + 1), format!("Folded {way} {}°{radius} along its bend line, as the note \"{}\" says. The flat pattern is the drawing's.", round(b.angle), b.note), "bend");
+            }
+        }
+        if layout.unnoted_bends > 0 && layout.flat() {
+            item("dropped", "Bends not folded", file.into(), format!("{} with no note saying which way and how far it bends (\"UP 90°\", \"DOWN 45° R2\"): left flat.", plural(layout.unnoted_bends, "bend line")), "bend-unnoted");
         }
         let projection = match layout.source {
             _ if layout.roles_given => "Not needed: the views were named when the drawing was opened.".to_string(),

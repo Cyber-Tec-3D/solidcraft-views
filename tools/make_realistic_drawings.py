@@ -1506,6 +1506,28 @@ def plain_layers_bush():
     return doc
 
 
+def flat_bracket():
+    """A sheet metal bracket drawn as its flat pattern, as a laser cutting drawing has it: a
+    100 x 60 blank with two 8 mm holes, its bend lines drawn as centre lines across it 20 from
+    each end, and on them the notes "UP 90° R2" and "DOWN 90° R2"; "THK 2" gives the sheet. It is
+    made as sheet metal and folded along both bends (a Z bracket); its flat pattern is the
+    drawing's blank."""
+    doc, msp = setup(layers=[("OBJECT", "CONTINUOUS", 7), ("CENTRE", "CENTER", 1)])
+    box_lines(msp, 0, 0, 100, 60, "OBJECT")
+    for x in (40, 60):
+        msp.add_circle((x, 30), 4, dxfattribs={"layer": "OBJECT"})
+    line(msp, (20, 0), (20, 60), layer="CENTRE")
+    line(msp, (80, 0), (80, 60), layer="CENTRE")
+    msp.add_text("UP 90%%d R2", dxfattribs={"height": 2.5, "insert": (21, 62), "rotation": 0})
+    msp.add_text("DOWN 90%%d R2", dxfattribs={"height": 2.5, "insert": (81, 62), "rotation": 0})
+    dim(msp, (0, -12), (0, 0), (100, 0))
+    dim(msp, (0, -6), (0, 0), (20, 0))
+    dim(msp, (80, -6), (80, 0), (100, 0))
+    dim(msp, (-12, 0), (0, 0), (0, 60), angle=90)
+    msp.add_text("THK 2", dxfattribs={"height": 3.5, "insert": (0, 80)})
+    return doc
+
+
 DRAWINGS = {
     "counterbored-block": counterbored_block,
     "fraction-block": fraction_block,
@@ -1555,6 +1577,7 @@ DRAWINGS = {
     "threaded-shaft": threaded_shaft,
     "pocket-note-block": pocket_note_block,
     "plain-layers-bush": plain_layers_bush,
+    "flat-bracket": flat_bracket,
     "turned-bush": turned_bush,
     "misread-thickness": misread_thickness,
 }

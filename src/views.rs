@@ -98,6 +98,10 @@ pub struct Layout {
     /// symmetrical about, which diameters ("Ø") are measured across (drawing units, its ends
     /// past the view's). The part is the view's half on one side turned about it.
     pub turned: Option<[Point; 2]>,
+    /// A plate's flat pattern: its bend lines with their notes, and how many bend lines have
+    /// no note (left flat).
+    pub bends: Vec<crate::sheet::Bend>,
+    pub unnoted_bends: usize,
     /// The views' roles were given in the import form, not worked out.
     pub roles_given: bool,
     /// The views line up only roughly, not exactly (a drafting slip): by up to this much
@@ -150,7 +154,7 @@ pub fn find(drawing: &Drawing, setting: Option<Projection>) -> Layout {
             (None, None) => (Projection::First, Source::Assumed),
         },
     };
-    let empty = Layout { views: Vec::new(), border: Vec::new(), projection, source, loose: 0, annotation: 0, thickness: None, turned: None, roles_given: false, rough: 0.0, apart: Vec::new(), same_face: Vec::new() };
+    let empty = Layout { views: Vec::new(), border: Vec::new(), projection, source, loose: 0, annotation: 0, thickness: None, turned: None, bends: Vec::new(), unnoted_bends: 0, roles_given: false, rough: 0.0, apart: Vec::new(), same_face: Vec::new() };
     let Some(all) = pieces.iter().filter_map(|(_, s, _)| geom::extent_of(s)).reduce(geom::union) else {
         return empty;
     };
@@ -298,7 +302,7 @@ pub fn find(drawing: &Drawing, setting: Option<Projection>) -> Layout {
     });
 
     // 4 and 5.
-    let mut layout = Layout { views, border, projection, source, loose, annotation, thickness: None, turned: None, roles_given: false, rough: 0.0, apart: Vec::new(), same_face: Vec::new() };
+    let mut layout = Layout { views, border, projection, source, loose, annotation, thickness: None, turned: None, bends: Vec::new(), unnoted_bends: 0, roles_given: false, rough: 0.0, apart: Vec::new(), same_face: Vec::new() };
     name_views(&mut layout, tol);
     sections_apart(drawing, &mut layout, tol);
     same_face(drawing, &mut layout);
@@ -1482,6 +1486,10 @@ impl Layout {
             if !self.roles_given {
                 self.views[used[0]].role = Role::Top;
             }
+            // A flat pattern: bend lines across the plate, folded where notes say how.
+            let (bends, unnoted) = crate::sheet::find(drawing, &self.views[used[0]]);
+            self.bends = bends;
+            self.unnoted_bends = unnoted;
         } else if self.views[used[0]].role == Role::Front {
             self.turned = turned_axis(drawing, &self.views[used[0]]);
         }
