@@ -117,7 +117,8 @@ new design with:
 
 **A spur gear drawn the conventional way.** A gear's face drawn as its tip circle (with its pitch
 circle as a centre line) and a note of its teeth ("MODULE 2, 20 TEETH, PRESSURE ANGLE 20°", or a
-circular or diametral pitch, as "CIRCULAR PITCH .300, NO. OF TEETH 15") has the tip circle drawn
+circular or diametral pitch, as "CIRCULAR PITCH .300, NO. OF TEETH 15", or written short, "Z=24
+M=1.5", "20T MOD 1.5", "DP 12 24T PA 14.5°") has the tip circle drawn
 again as the teeth's standard involute outline (addendum one module, dedendum 1.25 modules; the
 module worked out from the tip circle, so the units do not matter), so the gear is made with its
 teeth. The report gives the teeth, module and pressure angle.

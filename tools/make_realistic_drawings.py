@@ -1444,6 +1444,30 @@ def end_round_pin():
     return doc
 
 
+def short_note_gear(texts=("Z=24", "M=1.5")):
+    """A spur gear whose note is written short, as many gear drawings have it: "Z=24" and
+    "M=1.5" (24 teeth, module 1.5) beside its face, drawn as its tip circle (39 across) with its
+    pitch circle (36) as a centre line and an 8 bore, and its side view 10 wide. Made with its
+    24 teeth, the same as with "MODULE 1.5 / 24 TEETH"."""
+    doc, msp = setup(layers=[("OBJECT", "CONTINUOUS", 7), ("CENTRE", "CENTER", 1), ("HIDDEN", "HIDDEN", 2)])
+    c = (40, 40)
+    msp.add_circle(c, 19.5, dxfattribs={"layer": "OBJECT"})
+    msp.add_circle(c, 18, dxfattribs={"layer": "CENTRE"})
+    msp.add_circle(c, 4, dxfattribs={"layer": "OBJECT"})
+    line(msp, (16, 40), (64, 40), layer="CENTRE")
+    line(msp, (40, 16), (40, 64), layer="CENTRE")
+    box_lines(msp, 90, 20.5, 100, 59.5, "OBJECT")
+    line(msp, (90, 36), (100, 36), layer="HIDDEN")
+    line(msp, (90, 44), (100, 44), layer="HIDDEN")
+    line(msp, (85, 40), (105, 40), layer="CENTRE")
+    dim(msp, (90, 12), (90, 20.5), (100, 20.5), layer="0")
+    diameter(msp, c, 4, angle=225)
+    for k, t in enumerate(texts):
+        msp.add_text(t, dxfattribs={"height": 3.0, "insert": (0, 90 - 5 * k)})
+    msp.add_text("THIRD ANGLE PROJECTION", dxfattribs={"height": 2.5, "insert": (0, 0)})
+    return doc
+
+
 def turned_bush():
     """A bush turned in two steps, drawn in one view alone with its blind bore in hidden lines:
     30 across for 40, 20 across for 30, the bore 8 across and 30 deep from the wide end, its
@@ -1942,6 +1966,7 @@ DRAWINGS = {
     "spur-gear": spur_gear,
     "end-chamfer-shaft": end_chamfer_shaft,
     "end-round-pin": end_round_pin,
+    "short-note-gear": short_note_gear,
     "turned-bush": turned_bush,
     "ligature-note-plate": ligature_note_plate,
     "material-note-plate": material_note_plate,
