@@ -1126,6 +1126,12 @@ pub fn thickness_note(drawing: &Drawing) -> Option<f64> {
         }),
         _ => None,
     });
+    // Else a sheet's gauge, "16 GA" (the table for the material the drawing names, steel if none).
+    let texts: Vec<&str> = drawing.entities.iter().filter_map(|e| match &e.shape {
+        Shape::Text { text, .. } => Some(text.as_str()),
+        _ => None,
+    }).collect();
+    let noted = noted.or_else(|| texts.iter().find_map(|t| gauge_in(t)).and_then(|g| gauge_mm(g, material(&texts))).map(|mm| mm / to_mm));
     // Else a note that is a length alone, "2 MM" (a sheet's material, as "2 мм" is written on
     // whitequark's sheets), if it is the only one: a dimension's number is the dimension's.
     noted.or_else(|| {
@@ -1138,6 +1144,68 @@ pub fn thickness_note(drawing: &Drawing) -> Option<f64> {
             _ => None,
         }
     })
+}
+
+/// A sheet's gauge in a note: "16 GA", "16GA", "14 GAUGE", "GA 16", "#16 GA".
+fn gauge_in(text: &str) -> Option<u32> {
+    let t = text.to_ascii_uppercase();
+    if t.chars().count() > 60 {
+        return None;
+    }
+    let words: Vec<&str> = t.split(|c: char| !c.is_ascii_alphanumeric()).filter(|w| !w.is_empty()).collect();
+    let gauge = |w: &str| w == "GA" || w == "GAUGE" || w == "GAGE" || w == "SWG";
+    let number = |w: &str| w.parse::<u32>().ok().filter(|g| (3..=30).contains(g));
+    for (i, w) in words.iter().enumerate() {
+        // "16GA" as one word.
+        if let Some(n) = w.strip_suffix("GA").or_else(|| w.strip_suffix("GAUGE")).and_then(number) {
+            return Some(n);
+        }
+        if gauge(w) {
+            if let Some(n) = i.checked_sub(1).and_then(|k| number(words[k])).or_else(|| words.get(i + 1).and_then(|n| number(n))) {
+                return Some(n);
+            }
+        }
+    }
+    None
+}
+
+/// The sheet material the drawing's notes name, for its gauge table.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Material {
+    Steel,
+    Galvanised,
+    Stainless,
+    Aluminium,
+}
+
+fn material(texts: &[&str]) -> Material {
+    let words: Vec<String> = texts.iter().flat_map(|t| t.to_ascii_uppercase().split(|c: char| !c.is_ascii_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_string).collect::<Vec<_>>()).collect();
+    let has = |ks: &[&str]| words.iter().any(|w| ks.iter().any(|k| w == k));
+    if has(&["ALUMINIUM", "ALUMINUM", "ALUM", "AL", "5052", "6061", "3003", "5083", "1050"]) {
+        Material::Aluminium
+    } else if has(&["STAINLESS", "SS", "SST", "304", "304L", "316", "316L"]) || texts.iter().any(|t| t.to_ascii_uppercase().contains("S/S")) {
+        Material::Stainless
+    } else if has(&["GALV", "GALVANISED", "GALVANIZED", "ZINTEC"]) {
+        Material::Galvanised
+    } else {
+        Material::Steel
+    }
+}
+
+/// A gauge's thickness, mm: the manufacturers' standard gauge for steel, and the usual tables for
+/// galvanised and stainless steel and for aluminium (Brown & Sharpe).
+fn gauge_mm(gauge: u32, material: Material) -> Option<f64> {
+    const STEEL: [(u32, f64); 23] = [(3, 0.2391), (4, 0.2242), (5, 0.2092), (6, 0.1943), (7, 0.1793), (8, 0.1644), (9, 0.1495), (10, 0.1345), (11, 0.1196), (12, 0.1046), (13, 0.0897), (14, 0.0747), (15, 0.0673), (16, 0.0598), (17, 0.0538), (18, 0.0478), (19, 0.0418), (20, 0.0359), (22, 0.0299), (24, 0.0239), (26, 0.0179), (28, 0.0149), (30, 0.0120)];
+    const GALV: [(u32, f64); 18] = [(8, 0.1681), (9, 0.1532), (10, 0.1382), (11, 0.1233), (12, 0.1084), (13, 0.0934), (14, 0.0785), (15, 0.0710), (16, 0.0635), (17, 0.0575), (18, 0.0516), (19, 0.0456), (20, 0.0396), (22, 0.0336), (24, 0.0276), (26, 0.0217), (28, 0.0187), (30, 0.0157)];
+    const STAINLESS: [(u32, f64); 19] = [(7, 0.1875), (8, 0.1719), (9, 0.1563), (10, 0.1406), (11, 0.1250), (12, 0.1094), (13, 0.0940), (14, 0.0781), (15, 0.0703), (16, 0.0625), (17, 0.0563), (18, 0.0500), (19, 0.0438), (20, 0.0375), (22, 0.0313), (24, 0.0250), (26, 0.0188), (28, 0.0156), (30, 0.0125)];
+    const ALUMINIUM: [(u32, f64); 20] = [(7, 0.1443), (8, 0.1285), (9, 0.1144), (10, 0.1019), (11, 0.0907), (12, 0.0808), (13, 0.0720), (14, 0.0641), (15, 0.0571), (16, 0.0508), (17, 0.0453), (18, 0.0403), (19, 0.0359), (20, 0.0320), (21, 0.0285), (22, 0.0253), (24, 0.0201), (26, 0.0159), (28, 0.0126), (30, 0.0100)];
+    let table: &[(u32, f64)] = match material {
+        Material::Steel => &STEEL,
+        Material::Galvanised => &GALV,
+        Material::Stainless => &STAINLESS,
+        Material::Aluminium => &ALUMINIUM,
+    };
+    table.iter().find(|(g, _)| *g == gauge).map(|(_, inch)| inch * 25.4)
 }
 
 /// "2 MM", "2MM", "1.5 mm": a length in millimetres and nothing else.
@@ -1665,6 +1733,21 @@ mod tests {
         assert_eq!(t("FINISH ZINC PLATE"), None);
         assert_eq!(t("T 6"), None);
         assert_eq!(t("4 HOLES DIA 8"), None);
+        // A sheet's gauge.
+        assert_eq!(gauge_in("16 GA"), Some(16));
+        assert_eq!(gauge_in("MATERIAL: 14GA MILD STEEL"), Some(14));
+        assert_eq!(gauge_in("10 GAUGE ALUMINIUM"), Some(10));
+        assert_eq!(gauge_in("GA 18"), Some(18));
+        assert_eq!(gauge_in("GALV 16"), None);
+        assert_eq!(gauge_in("4 HOLES DIA 8"), None);
+        assert_eq!(material(&["16 GA", "MATERIAL: 5052-H32 ALUMINUM"]), Material::Aluminium);
+        assert_eq!(material(&["16 GA 304 STAINLESS"]), Material::Stainless);
+        assert_eq!(material(&["16 GA S/S"]), Material::Stainless);
+        assert_eq!(material(&["16 GA GALV"]), Material::Galvanised);
+        assert_eq!(material(&["16 GA", "MILD STEEL"]), Material::Steel);
+        assert!((gauge_mm(16, Material::Steel).unwrap() - 1.51892).abs() < 1e-9);
+        assert!((gauge_mm(16, Material::Aluminium).unwrap() - 1.29032).abs() < 1e-9);
+        assert_eq!(gauge_mm(2, Material::Steel), None);
     }
 
     #[test]

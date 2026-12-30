@@ -1693,6 +1693,25 @@ def etched_plate():
     return doc
 
 
+def gauge_bracket():
+    """A sheet metal bracket drawn as its flat pattern, its sheet given as a gauge, as American
+    drawings often do: a 100 x 60 blank with two 8 mm holes, one bend line across it 25 from an
+    end noted "UP 90° R2", and "MATERIAL: 16 GA ALUMINUM" (16 gauge aluminium, Brown & Sharpe:
+    0.0508 in, 1.29032 mm). Folded along the bend; its volume is the blank's area less the
+    holes' times the thickness."""
+    doc, msp = setup(layers=[("OBJECT", "CONTINUOUS", 7), ("CENTRE", "CENTER", 1)])
+    box_lines(msp, 0, 0, 100, 60, "OBJECT")
+    for x in (50, 75):
+        msp.add_circle((x, 30), 4, dxfattribs={"layer": "OBJECT"})
+    line(msp, (25, 0), (25, 60), layer="CENTRE")
+    msp.add_text("UP 90%%d R2", dxfattribs={"height": 2.5, "insert": (26, 62)})
+    dim(msp, (0, -12), (0, 0), (100, 0))
+    dim(msp, (0, -6), (0, 0), (25, 0))
+    dim(msp, (-12, 0), (0, 0), (0, 60), angle=90)
+    msp.add_text("MATERIAL: 16 GA ALUMINUM", dxfattribs={"height": 3.5, "insert": (0, 80)})
+    return doc
+
+
 def corner_note_plate():
     """A plate drawn in one view with sharp corners, as laser cutting drawings often are: an
     L-shaped outline 100 x 70 (a 40 x 30 notch off one corner) with two 8 mm holes, "THK 5" and
@@ -1833,6 +1852,7 @@ DRAWINGS = {
     "pcd-countersunk-flange": pcd_countersunk_flange,
     "off-count-plate": off_count_plate,
     "etched-plate": etched_plate,
+    "gauge-bracket": gauge_bracket,
     "corner-note-plate": corner_note_plate,
     "typ-corner-plate": typ_corner_plate,
     "chamfer-corner-plate": chamfer_corner_plate,
