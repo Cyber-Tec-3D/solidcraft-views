@@ -1,0 +1,19 @@
+{
+  "entry": "drawing",
+  "description": "A laser-cut plate whose part-number box and bend mark are on a layer named ETCH: marks on the part, not cut through it (before, they were cut as a pocket and a hole).",
+  "file": "drawings/real/etched-plate.dxf",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 17698.40710525538
+      }
+    },
+    "reply": {
+      "loss_report": {
+        "summary": "Made the part from its one view as a plate 3 mm thick (from the note on the drawing), cut 2 holes and placed 2 dimensions."
+      }
+    },
+    "tolerance": 1e-06
+  }
+}

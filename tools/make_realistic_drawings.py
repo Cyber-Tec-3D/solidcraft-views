@@ -1677,6 +1677,22 @@ def off_count_plate():
     return doc
 
 
+def etched_plate():
+    """A laser-cut plate as its cutting file has it: 100 x 60 with two 8 mm holes and "THK 3",
+    its part number's box (40 x 12) and a bend mark circle (4 across) on a layer named ETCH,
+    marked on the part, not cut through it. Volume: (100 x 60 - 2 pi 4^2) x 3."""
+    doc, msp = setup(layers=[("OBJECT", "CONTINUOUS", 7), ("ETCH", "CONTINUOUS", 3)])
+    box_lines(msp, 0, 0, 100, 60, "OBJECT")
+    for x in (15, 85):
+        msp.add_circle((x, 30), 4, dxfattribs={"layer": "OBJECT"})
+    box_lines(msp, 30, 40, 70, 52, "ETCH")
+    msp.add_circle((50, 15), 2, dxfattribs={"layer": "ETCH"})
+    dim(msp, (0, -12), (0, 0), (100, 0))
+    dim(msp, (-12, 0), (0, 0), (0, 60), angle=90)
+    msp.add_text("THK 3", dxfattribs={"height": 3.5, "insert": (0, 80)})
+    return doc
+
+
 def corner_note_plate():
     """A plate drawn in one view with sharp corners, as laser cutting drawings often are: an
     L-shaped outline 100 x 70 (a 40 x 30 notch off one corner) with two 8 mm holes, "THK 5" and
@@ -1816,6 +1832,7 @@ DRAWINGS = {
     "pcd-counterbored-flange": pcd_counterbored_flange,
     "pcd-countersunk-flange": pcd_countersunk_flange,
     "off-count-plate": off_count_plate,
+    "etched-plate": etched_plate,
     "corner-note-plate": corner_note_plate,
     "typ-corner-plate": typ_corner_plate,
     "chamfer-corner-plate": chamfer_corner_plate,
