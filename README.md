@@ -117,7 +117,9 @@ bends), each with a note saying which way and how far it bends ("UP 90° R2", "B
 "DN 90 IR 1.5"). It is made as SolidCraft sheet metal (the rule "Sheet", as thick as the note
 says) and folded along each noted bend line at its centre, with the radius its note gives (else
 the thickness), so the flat pattern SolidCraft shows is the drawing's blank. The dimensions
-placing the bend lines move them. A bend line with no note is left flat, and the report says so.
+placing the bend lines move them. A note for all the bends ("ALL BENDS UP 90° R1", "BENDS UP 90°
+UNLESS NOTED") is taken by each bend line with no note of its own; a bend line with no note at
+all is left flat, and the report says so.
 
 **One view of a turned part.** Shafts, pins and bushes are often drawn as their side view
 alone, with a centre line through it and their diameters ("Ø") measured across it. When the

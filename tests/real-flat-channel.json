@@ -1,0 +1,19 @@
+{
+  "entry": "drawing",
+  "description": "A sheet metal channel drawn as its flat pattern, its two bend lines with no notes of their own and \"ALL BENDS UP 90° R1.5\" in the notes: each bend takes that note, and it is folded into a U channel.",
+  "file": "drawings/real/flat-channel.dxf",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 14333.084076478532
+      }
+    },
+    "reply": {
+      "loss_report": {
+        "summary": "Made the part from its one view as sheet metal 1.5 mm thick (from the note on the drawing), folded along 2 bends, cut 4 holes and placed 4 dimensions."
+      }
+    },
+    "tolerance": 1e-06
+  }
+}

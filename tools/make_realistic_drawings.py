@@ -1528,6 +1528,27 @@ def flat_bracket():
     return doc
 
 
+def flat_channel():
+    """A sheet metal channel drawn as its flat pattern: a 120 x 80 blank with four 5 mm holes,
+    two bend lines as centre lines 20 in from each long side, no note on either, and in the
+    notes "ALL BENDS UP 90° R1.5" and "THK 1.5". Each bend takes the note for all bends: it is
+    folded into a U channel, its flat pattern the drawing's blank."""
+    doc, msp = setup(layers=[("OBJECT", "CONTINUOUS", 7), ("CENTRE", "CENTER", 1)])
+    box_lines(msp, 0, 0, 120, 80, "OBJECT")
+    for x in (20, 100):
+        for y in (30, 50):
+            msp.add_circle((x, y), 2.5, dxfattribs={"layer": "OBJECT"})
+    line(msp, (0, 20), (120, 20), layer="CENTRE")
+    line(msp, (0, 60), (120, 60), layer="CENTRE")
+    dim(msp, (0, -12), (0, 0), (120, 0))
+    dim(msp, (-12, 0), (0, 0), (0, 80), angle=90)
+    dim(msp, (-6, 0), (0, 0), (0, 20), angle=90)
+    dim(msp, (-6, 60), (0, 60), (0, 80), angle=90)
+    msp.add_text("ALL BENDS UP 90%%d R1.5", dxfattribs={"height": 3.0, "insert": (0, 100)})
+    msp.add_text("THK 1.5", dxfattribs={"height": 3.0, "insert": (0, 94)})
+    return doc
+
+
 DRAWINGS = {
     "counterbored-block": counterbored_block,
     "fraction-block": fraction_block,
@@ -1578,6 +1599,7 @@ DRAWINGS = {
     "pocket-note-block": pocket_note_block,
     "plain-layers-bush": plain_layers_bush,
     "flat-bracket": flat_bracket,
+    "flat-channel": flat_channel,
     "turned-bush": turned_bush,
     "misread-thickness": misread_thickness,
 }
