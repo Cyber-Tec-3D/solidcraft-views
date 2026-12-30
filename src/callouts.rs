@@ -103,6 +103,22 @@ fn number_at(s: &str) -> Option<(f64, usize)> {
     crate::geom::number_at(s)
 }
 
+/// A note's thread as SolidCraft's Thread writes its size: "M6", "M6x1", "#10-24 UNC",
+/// "1/4-20 UNC". None for a tap of no size given ("tapped"): the app then picks the size the hole
+/// is drilled for.
+pub fn designation(thread: &str) -> Option<String> {
+    let t = thread.trim().to_uppercase().replace('×', "X");
+    if t == "TAPPED" || t.is_empty() {
+        return None;
+    }
+    // A numbered screw size ("10-24 UNC") is written with its "#".
+    let first = t.split('-').next().unwrap_or("");
+    if t.contains('-') && !first.starts_with('#') && !first.contains('/') && !first.contains('.') && first.parse::<u32>().is_ok_and(|n| n <= 12) {
+        return Some(format!("#{t}"));
+    }
+    Some(t)
+}
+
 /// What a note says about a hole, if it is a hole's note: a diameter or a thread, and with it a
 /// depth, THRU, a thread or a count.
 pub fn parse(text: &str) -> Option<Callout> {
@@ -320,6 +336,16 @@ pub fn for_hole<'a>(callouts: &'a [Callout], centre: Point, diameter: f64, holes
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn threads_are_written_as_solidcrafts_thread_sizes() {
+        assert_eq!(designation("M6").as_deref(), Some("M6"));
+        assert_eq!(designation("m3x0.5").as_deref(), Some("M3X0.5"));
+        assert_eq!(designation("10-24 UNC").as_deref(), Some("#10-24 UNC"));
+        assert_eq!(designation("#10-32 UNF").as_deref(), Some("#10-32 UNF"));
+        assert_eq!(designation("1/4-20 UNC").as_deref(), Some("1/4-20 UNC"));
+        assert_eq!(designation("tapped"), None);
+    }
 
     #[test]
     fn hole_notes_are_read_for_their_count_size_depth_and_thread() {

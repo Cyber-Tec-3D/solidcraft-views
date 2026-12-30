@@ -356,7 +356,11 @@ impl Report {
                 message.push_str(": cut as deep as it says, which the other views do not show");
             }
             if let Some(t) = thread {
-                message.push_str(&format!(". The thread ({t}) is not modelled: the hole is cut at its drawn size"));
+                match built.threads_marked.iter().find(|(m, _)| *m == t) {
+                    Some((_, None)) => message.push_str(&format!(". The thread ({t}) is marked on the hole as a cosmetic thread: the hole stays at its drawn size")),
+                    Some((_, Some(why))) => message.push_str(&format!(". The thread ({t}) is not marked: {why}. The hole is cut at its drawn size")),
+                    None => message.push_str(&format!(". The thread ({t}) is not modelled: the hole is cut at its drawn size")),
+                }
             }
             message.push('.');
             item("info", "Hole notes", text.clone(), message, "hole-note");

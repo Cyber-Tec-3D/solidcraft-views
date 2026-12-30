@@ -38,7 +38,7 @@ mod views;
 use craft::plugin::types::{FieldFailure, PluginError};
 use craft::plugin::{design as host_design, evaluate, source};
 use exports::craft::plugin::importer::Guest;
-use serde_json::Value;
+use serde_json::{json, Value};
 
 /// The largest drawing read, so one import stays well inside its memory budget.
 const MAX_BYTES: u64 = 32 << 20;
@@ -270,6 +270,13 @@ impl Guest for Importer {
             }
         }
 
+        // Threads holes' notes give, marked on the holes (cosmetic threads: the holes stay at
+        // their drawn size); one the app cannot mark (a size that does not fit the hole drawn)
+        // is left out and said.
+        if built.solid && problem.is_none() && cut_problem.is_none() && !built.threads.is_empty() {
+            mark_threads(&mut built);
+        }
+
         // A radius on a sharp corner is placed when the corner was filleted.
         for i in std::mem::take(&mut built.corners) {
             if !built.placed.contains(&i) {
@@ -494,6 +501,68 @@ fn trim_fillet(design: &mut Value, name: &str) -> bool {
         design["features"][i] = original;
     }
     ok
+}
+
+/// Adds a cosmetic Thread feature for each of `built.threads`, keeps those the app makes, and
+/// notes in `built.threads_marked` which were marked and which not (with the app's reason).
+fn mark_threads(built: &mut design::Built) {
+    let mut next = built.design["next_id"].as_u64().unwrap_or(10_000);
+    let mut names: Vec<(String, String)> = Vec::new();
+    for (k, (thread, at)) in built.threads.iter().enumerate() {
+        let name = format!("Thread {}", k + 1);
+        let mut f = json!({"continuous_flanks": true, "face": at, "id": next, "name": name, "suppressed": false, "type": "thread"});
+        if let Some(d) = callouts::designation(thread) {
+            f["designation"] = json!(d);
+        }
+        if let Some(list) = built.design["features"].as_array_mut() {
+            list.push(f);
+        }
+        names.push((name, thread.clone()));
+        next += 1;
+    }
+    built.design["next_id"] = json!(next);
+    let failing = failing_features(&built.design).map_err(|e| format!("it could not be checked ({e})"));
+    let mut why: Vec<(String, String)> = Vec::new();
+    if let Ok(failing) = &failing {
+        if !failing.is_empty() {
+            why = thread_errors(&built.design, failing);
+        }
+    }
+    if let Some(list) = built.design["features"].as_array_mut() {
+        list.retain(|f| {
+            let n = f["name"].as_str().unwrap_or("");
+            !names.iter().any(|(m, _)| m == n) || failing.as_ref().is_ok_and(|bad| !bad.iter().any(|b| b == n))
+        });
+    }
+    built.threads_marked = names
+        .into_iter()
+        .map(|(name, thread)| {
+            let reason = match &failing {
+                Err(e) => Some(e.clone()),
+                Ok(bad) if bad.contains(&name) => Some(why.iter().find(|(n, _)| *n == name).map(|(_, w)| w.clone()).unwrap_or_else(|| "the app could not mark it".into())),
+                Ok(_) => None,
+            };
+            (thread, reason)
+        })
+        .collect();
+}
+
+/// The app's reasons the features `failing` failed, by name.
+fn thread_errors(design: &Value, failing: &[String]) -> Vec<(String, String)> {
+    let text = design.to_string();
+    for chunk in text.as_bytes().chunks(CHUNK) {
+        if evaluate::stage(chunk).is_err() {
+            return Vec::new();
+        }
+    }
+    let reply = evaluate::run("document.inspect", "{}");
+    evaluate::reset();
+    let Ok(reply) = reply else { return Vec::new() };
+    let Ok(reply) = serde_json::from_str::<Value>(&reply) else { return Vec::new() };
+    reply["timeline"]
+        .as_array()
+        .map(|t| t.iter().filter_map(|f| Some((f["name"].as_str()?.to_string(), f["error"].as_str()?.to_string()))).filter(|(n, _)| failing.contains(n)).collect())
+        .unwrap_or_default()
 }
 
 fn failing_features(design: &Value) -> Result<Vec<String>, String> {
