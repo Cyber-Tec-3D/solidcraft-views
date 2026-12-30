@@ -31,7 +31,8 @@ pub fn note(text: &str) -> Option<(bool, f64, Option<f64>)> {
     if t.chars().count() > 60 {
         return None;
     }
-    let words: Vec<&str> = t.split(|c: char| c.is_whitespace() || c == ',').filter(|w| !w.is_empty()).collect();
+    // ("R=2", "IR:1.5": the sign splits the word from its number.)
+    let words: Vec<&str> = t.split(|c: char| c.is_whitespace() || c == ',' || c == '=' || c == ':').filter(|w| !w.is_empty()).collect();
     let up = words.iter().any(|w| *w == "UP");
     let down = words.iter().any(|w| *w == "DOWN" || *w == "DN");
     if up == down {
@@ -51,10 +52,10 @@ pub fn note(text: &str) -> Option<(bool, f64, Option<f64>)> {
     if !(angle > 0.0 && angle < 180.0) {
         return None;
     }
-    // The radius: "R2", "R 2", "IR2", "IR 2", "RAD 2".
+    // The radius: "R2", "R 2", "R=2", "IR2", "IR 2", "IR=2", "RAD 2", "RADIUS 2", "INSIDE RADIUS 2".
     let mut radius = None;
     for (i, w) in words.iter().enumerate() {
-        for key in ["IR", "RAD", "R"] {
+        for key in ["IR", "RADIUS", "RAD", "R"] {
             if let Some(rest) = w.strip_prefix(key) {
                 let v = if rest.is_empty() { words.get(i + 1).and_then(|n| number(n)) } else { number(rest) };
                 if v.is_some() && radius.is_none() {
@@ -154,6 +155,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_bend_notes_radius_is_read_however_written() {
+        assert_eq!(note("UP 90° R2"), Some((true, 90.0, Some(2.0))));
+        assert_eq!(note("BEND UP 90° R=2"), Some((true, 90.0, Some(2.0))));
+        assert_eq!(note("DOWN 90° IR=1.5"), Some((false, 90.0, Some(1.5))));
+        assert_eq!(note("UP 90° INSIDE RADIUS 2"), Some((true, 90.0, Some(2.0))));
+        assert_eq!(note("DN 45° RAD:3"), Some((false, 45.0, Some(3.0))));
+        assert_eq!(note("BEND DN 90°"), Some((false, 90.0, None)));
+    }
+
+    #[test]
     fn a_flat_patterns_bend_lines_take_their_notes() {
         let path = format!("{}/tests/drawings/real/flat-bracket.dxf", env!("CARGO_MANIFEST_DIR"));
         let d = crate::dxf::read(&std::fs::read(path).unwrap()).unwrap();
@@ -164,6 +175,13 @@ mod tests {
         bends.sort_by(|a, b| a.0.total_cmp(&b.0));
         assert_eq!(bends, vec![(20.0, true, 90.0, Some(2.0)), (80.0, false, 90.0, Some(2.0))]);
         assert_eq!(l.unnoted_bends, 0);
+        // Radii written with a sign: "R=4", "IR=4".
+        let path = format!("{}/tests/drawings/real/radius-sign-bracket.dxf", env!("CARGO_MANIFEST_DIR"));
+        let d = crate::dxf::read(&std::fs::read(path).unwrap()).unwrap();
+        let mut l = crate::views::find(&d, None);
+        l.set_thickness(&d, None);
+        let radii: Vec<Option<f64>> = l.bends.iter().map(|b| b.radius).collect();
+        assert_eq!(radii, vec![Some(4.0), Some(4.0)]);
     }
 
     #[test]

@@ -1,0 +1,19 @@
+{
+  "entry": "drawing",
+  "description": "A flat pattern whose bend notes give their radii with a sign, \"BEND UP 90° R=4\" and \"BEND DOWN 90° IR=4\": both bends are folded with the 4 mm inside radius (before, the radius was not read and the sheet's default was used).",
+  "file": "drawings/real/radius-sign-bracket.dxf",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 17800.194707231698
+      }
+    },
+    "reply": {
+      "loss_report": {
+        "summary": "Made the part from its one view as sheet metal 3 mm thick (from the note on the drawing), folded along 2 bends, cut 2 holes and placed 2 dimensions."
+      }
+    },
+    "tolerance": 1e-06
+  }
+}
