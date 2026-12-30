@@ -1,0 +1,19 @@
+{
+  "entry": "drawing",
+  "description": "A plate with a hole drawn at its tap drill and the note \"M6x1.0-6H ↧12\": the thread's tolerance class (6H) is read past, so the hole is cut 12 deep and marked M6x1.0 (before, the note was not read and the hole went through).",
+  "file": "drawings/real/thread-class-plate.dxf",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 47764.380550980764
+      }
+    },
+    "reply": {
+      "loss_report": {
+        "summary": "Made the part from its one view as a plate 20 mm thick (from the note on the drawing), cut 1 hole and placed 2 dimensions."
+      }
+    },
+    "tolerance": 1e-06
+  }
+}

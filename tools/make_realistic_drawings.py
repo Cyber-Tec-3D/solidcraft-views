@@ -1712,6 +1712,22 @@ def gauge_bracket():
     return doc
 
 
+def thread_class_plate():
+    """A plate 20 thick drawn in one view, 60 x 40, with one hole drawn at its 5 mm tap drill
+    and the note "M6x1.0-6H ↧12" on a leader to it: the thread with its tolerance class (6H),
+    12 deep. The hole is cut 12 deep, not through, and marked M6x1.0. Volume:
+    60 x 40 x 20 less pi 2.5^2 x 12."""
+    doc, msp = setup(layers=[("OBJECT", "CONTINUOUS", 7)])
+    box_lines(msp, 0, 0, 60, 40, "OBJECT")
+    msp.add_circle((30, 20), 2.5, dxfattribs={"layer": "OBJECT"})
+    msp.add_mtext("M6x1.0-6H \\U+21A712", dxfattribs={"char_height": 2.5, "insert": (48, 34)})
+    msp.add_leader([(31.5, 21.5), (46, 33), (48, 33)])
+    dim(msp, (0, -12), (0, 0), (60, 0))
+    dim(msp, (-12, 0), (0, 0), (0, 40), angle=90)
+    msp.add_text("THK 20", dxfattribs={"height": 3.5, "insert": (0, 60)})
+    return doc
+
+
 def corner_note_plate():
     """A plate drawn in one view with sharp corners, as laser cutting drawings often are: an
     L-shaped outline 100 x 70 (a 40 x 30 notch off one corner) with two 8 mm holes, "THK 5" and
@@ -1853,6 +1869,7 @@ DRAWINGS = {
     "off-count-plate": off_count_plate,
     "etched-plate": etched_plate,
     "gauge-bracket": gauge_bracket,
+    "thread-class-plate": thread_class_plate,
     "corner-note-plate": corner_note_plate,
     "typ-corner-plate": typ_corner_plate,
     "chamfer-corner-plate": chamfer_corner_plate,
