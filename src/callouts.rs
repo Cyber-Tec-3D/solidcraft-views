@@ -205,7 +205,7 @@ fn read(text: &str) -> Option<Callout> {
     let s = s[..hole_end.min(s.len())].to_string();
     let upper = upper[..hole_end.min(upper.len())].to_string();
 
-    // A count: "6x", "6 X", "(4x)", "4 HOLES".
+    // A count: "6x", "6 X", "(4x)", "4 HOLES", "4 OFF", "4 PLCS".
     let words: Vec<&str> = upper.split([' ', '(', ')']).filter(|w| !w.is_empty()).collect();
     for (k, w) in words.iter().enumerate() {
         let digits: String = w.chars().take_while(|ch| ch.is_ascii_digit()).collect();
@@ -214,7 +214,7 @@ fn read(text: &str) -> Option<Callout> {
         }
         let rest = &w[digits.len()..];
         let n: usize = digits.parse().unwrap_or(0);
-        if (rest == "X" || rest == "×") || (rest.is_empty() && words.get(k + 1).is_some_and(|x| *x == "X" || *x == "×" || x.starts_with("HOLE"))) {
+        if (rest == "X" || rest == "×") || (rest.is_empty() && words.get(k + 1).is_some_and(|x| *x == "X" || *x == "×" || x.starts_with("HOLE") || ["OFF", "PLCS", "PLCS.", "PLC", "PLACES", "PL", "PL."].contains(x))) {
             c.count = Some(n).filter(|&n| n > 0);
             break;
         }
@@ -422,6 +422,13 @@ mod tests {
         assert!(!parse("%%C5 OR %%C1/4\"\\PTHRU ONE SIDE\\PDRAIN HOLE").is_some_and(|c| c.through));
         assert!(parse("L-BRACKET 100 x 72 x 60").is_none());
         assert!(parse("R2 (4x)").is_none());
+        // Counts in words, before or after: "4 OFF", "4 PLCS".
+        let c = parse("4 OFF %%c6 THRU").unwrap();
+        assert_eq!((c.count, c.diameter, c.through), (Some(4), Some(6.0), true));
+        assert_eq!(parse("Ø6 THRU 4 OFF").unwrap().count, Some(4));
+        let c = parse("DRILL Ø6 4 PLCS").unwrap();
+        assert_eq!((c.count, c.diameter), (Some(4), Some(6.0)));
+        assert_eq!(parse("4 OFF M6 TAPPED").unwrap().count, Some(4));
     }
 
     #[test]

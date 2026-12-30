@@ -1661,6 +1661,22 @@ def pcd_countersunk_flange():
     return doc
 
 
+def off_count_plate():
+    """A plate drawn in one view the British way: 80 x 50 with four 6 mm holes, one diameter
+    dimension on a hole reading "4 OFF Ø6" (the count in words before the size) and "THK 5".
+    The dimension is the holes' 6, not 4. Volume: (80 x 50 - 4 pi 3^2) x 5."""
+    doc, msp = setup(layers=[("OBJECT", "CONTINUOUS", 7)])
+    box_lines(msp, 0, 0, 80, 50, "OBJECT")
+    for x in (10, 70):
+        for y in (10, 40):
+            msp.add_circle((x, y), 3, dxfattribs={"layer": "OBJECT"})
+    diameter(msp, (70, 40), 3, angle=45, text="4 OFF %%c6")
+    dim(msp, (0, -12), (0, 0), (80, 0))
+    dim(msp, (-12, 0), (0, 0), (0, 50), angle=90)
+    msp.add_text("THK 5", dxfattribs={"height": 3.5, "insert": (0, 70)})
+    return doc
+
+
 def corner_note_plate():
     """A plate drawn in one view with sharp corners, as laser cutting drawings often are: an
     L-shaped outline 100 x 70 (a 40 x 30 notch off one corner) with two 8 mm holes, "THK 5" and
@@ -1799,6 +1815,7 @@ DRAWINGS = {
     "pcd-tapped-flange": pcd_tapped_flange,
     "pcd-counterbored-flange": pcd_counterbored_flange,
     "pcd-countersunk-flange": pcd_countersunk_flange,
+    "off-count-plate": off_count_plate,
     "corner-note-plate": corner_note_plate,
     "typ-corner-plate": typ_corner_plate,
     "chamfer-corner-plate": chamfer_corner_plate,

@@ -1,0 +1,19 @@
+{
+  "entry": "drawing",
+  "description": "A plate with four 6 mm holes and a diameter dimension reading \"4 OFF Ø6\": the count in words is not the size, so the holes stay 6 (they were cut 4 before).",
+  "file": "drawings/real/off-count-plate.dxf",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 19434.513322353836
+      }
+    },
+    "reply": {
+      "loss_report": {
+        "summary": "Made the part from its one view as a plate 5 mm thick (from the note on the drawing), cut 4 holes and placed 3 dimensions."
+      }
+    },
+    "tolerance": 1e-06
+  }
+}
