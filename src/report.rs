@@ -124,7 +124,7 @@ impl Report {
             Source::Layout => "from the layout",
             Source::Assumed => "assumed",
         };
-        let holes = found.cuts.iter().filter(|c| matches!(c.kind, Kind::Hole { .. })).count();
+        let holes: usize = found.cuts.iter().filter(|c| matches!(c.kind, Kind::Hole { .. })).map(|c| c.pattern.map_or(1, |(n, _)| n)).sum();
         let sinks = found.cuts.iter().filter(|c| matches!(c.kind, Kind::Countersink { .. })).count();
         let pockets = found.cuts.iter().filter(|c| matches!(c.kind, Kind::Pocket { .. })).count();
         let cutouts = found.cuts.iter().filter(|c| matches!(c.kind, Kind::Cutout { .. })).count();
@@ -373,6 +373,10 @@ impl Report {
             let mut message = format!("Read for {}", plural(*holes, what));
             if *deep {
                 message.push_str(": cut as deep as it says, which the other views do not show");
+            }
+            let count = crate::callouts::parse(text).and_then(|c| c.count);
+            if let Some(n) = count.filter(|&n| found.cuts.iter().any(|c| c.pattern.is_some_and(|(m, _)| m == n))) {
+                message.push_str(&format!(", and patterned {n} times round its pitch circle (only {holes} drawn)"));
             }
             if let Some(t) = thread {
                 match built.threads_marked.iter().find(|(m, _)| *m == t) {
