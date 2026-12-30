@@ -117,7 +117,8 @@ held mirrored about it, so a diameter changed moves both sides and the steps' le
 along it. A chamfer or round drawn on the outline is part of what is turned, and a bore drawn in
 hidden lines along the centre line (through or blind) is left out of it. A circle on the centre
 line is a hole across the part (a pin's cross hole), cut through from side to side, its diameter
-and its place along the part the dimensions'.
+and its place along the part the dimensions'. A thread note on a leader to a step ("M20") marks that
+step with a cosmetic thread.
 
 **One view and a thickness.** Plates, gaskets, brackets cut from sheet and quick field sketches
 are often drawn as one view with the thickness in a note. When the drawing has one view and a

@@ -365,6 +365,15 @@ impl Report {
             message.push('.');
             item("info", "Hole notes", text.clone(), message, "hole-note");
         }
+        // Threads not of a hole's note: a turned part's step a thread note points at.
+        let of_notes: Vec<String> = found.notes.iter().filter_map(|(text, _, _)| crate::callouts::parse(text).and_then(|c| c.thread)).collect();
+        for (t, why) in built.threads_marked.iter().filter(|(t, _)| !of_notes.contains(t)) {
+            let message = match why {
+                None => format!("Marked on the step the note points at as a cosmetic {t} thread: the step stays at its drawn size."),
+                Some(why) => format!("Not marked on the step the note points at: {why}."),
+            };
+            item("info", "Threads", t.clone(), message, "thread");
+        }
         if found.unsure > 0 && !built.turned {
             item("info", "Shapes not cut", file.into(), format!("{} inside the views have nothing in the other views showing how deep they go, so they were not cut.", plural(found.unsure, "closed shape")), "cut-unsure");
         }

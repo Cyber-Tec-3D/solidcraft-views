@@ -1450,6 +1450,26 @@ def disc_face():
     return doc
 
 
+def threaded_shaft():
+    """A shaft drawn in one view alone, as a lathe drawing has it: 30 across for 25, then 20
+    across for 35, its small end chamfered 1 x 45 and threaded, the note "M20" on a leader to
+    that step's edge. Turned, the thread marked on the 20 step as a cosmetic thread. Volume:
+    pi (15^2 25 + 10^2 35) less the chamfer's ring."""
+    doc, msp = setup(layers=[("CENTRE", "CENTER", 1)])
+    outline = [(10, 35), (35, 35), (35, 40), (69, 40), (70, 41), (70, 59), (69, 60), (35, 60),
+               (35, 65), (10, 65)]
+    for a, b in zip(outline, outline[1:] + outline[:1]):
+        line(msp, a, b)
+    line(msp, (35, 40), (35, 60)); line(msp, (69, 40), (69, 60))
+    line(msp, (5, 50), (75, 50), layer="CENTRE")
+    dim(msp, (10, 25), (10, 35), (35, 35), layer="0")
+    dim(msp, (10, 19), (10, 35), (70, 41), layer="0")
+    dim(msp, (4, 35), (10, 35), (10, 65), angle=90, text="%%c<>", layer="0")
+    msp.add_mtext("M20", dxfattribs={"char_height": 2.5, "insert": (62, 76)})
+    msp.add_leader([(55, 60), (60, 73), (62, 73)])
+    return doc
+
+
 DRAWINGS = {
     "counterbored-block": counterbored_block,
     "fraction-block": fraction_block,
@@ -1496,6 +1516,7 @@ DRAWINGS = {
     "cross-pin": cross_pin,
     "turned-section-bush": turned_section_bush,
     "disc-face": disc_face,
+    "threaded-shaft": threaded_shaft,
     "turned-bush": turned_bush,
     "misread-thickness": misread_thickness,
 }

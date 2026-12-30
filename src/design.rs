@@ -138,6 +138,8 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
     let mut turn: Option<(String, Vec<Point>)> = None;
     // Cross holes cut from sketches of their own: the step and the circle's centre there.
     let mut crossing: Vec<(usize, Point)> = Vec::new();
+    // Threads notes give a turned part's steps: the thread and a point on the step (mm).
+    let mut turned_threads: Vec<(String, [f64; 3])> = Vec::new();
     // (Only when a solid is asked for: the sketches alone, handed over when the part cannot be
     // made, are not turned.)
     if let (true, true, Some([p, q])) = (solid, layout.turned(), layout.turned) {
@@ -188,6 +190,33 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
                         crossing.push((steps.len(), placement.place(centre)));
                         steps.push(Step { role: Role::Front, plane: plane(Role::Front), sketch: own, placement: Placement { extent: placement.extent, role: Role::Front, scale }, cut_only: Some(format!("Cross hole {n}")) });
                     }
+                    // A thread note on a leader to a step's side ("M20"): the thread, marked on that
+                    // step once the part is built, at the point the leader touches.
+                    for c in crate::callouts::find(drawing) {
+                        let (Some(thread), None, Some(t)) = (c.thread.clone(), c.diameter, c.tip) else { continue };
+                        let on_side = view.entities.iter().any(|&e| {
+                            let en = &drawing.entities[e];
+                            let Shape::Line { a, b } = en.shape else { return false };
+                            let along_ax = 1 - ka;
+                            en.style == Style::Solid
+                                && (a[ka] - b[ka]).abs() <= tol / scale
+                                && (a[ka] - at).abs() > tol / scale
+                                && (t[ka] - a[ka]).abs() <= 3.0 * tol / scale
+                                && t[along_ax] >= a[along_ax].min(b[along_ax]) - tol / scale
+                                && t[along_ax] <= a[along_ax].max(b[along_ax]) + tol / scale
+                        });
+                        if !on_side {
+                            continue;
+                        }
+                        if let Some((shown, along)) = crate::features::axes(Role::Front) {
+                            let w = crate::features::world(view, t);
+                            let mut point = [0.0; 3];
+                            point[shown[0].index()] = w[0] * scale;
+                            point[shown[1].index()] = w[1] * scale;
+                            point[along.index()] = 0.0;
+                            turned_threads.push((thread, point));
+                        }
+                    }
                 }
             }
         }
@@ -196,7 +225,7 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
     // Two views make a solid between them; one view does with a thickness, or turned.
     let solid = extrudes.len() >= 2 || (extrudes.len() == 1 && (layout.flat() || turn.is_some()));
     let mut made = if solid { crossing.len() } else { 0 };
-    let mut threads: Vec<(String, [f64; 3])> = Vec::new();
+    let mut threads: Vec<(String, [f64; 3])> = if solid { turned_threads } else { Vec::new() };
     if solid {
         let mut counts: HashMap<&str, u32> = HashMap::default();
         // (A turned part's one view shows no holes or pockets to cut: its inner lines are its
@@ -1978,6 +2007,34 @@ impl Sketch {
                 curve_points(c).into_iter().for_each(|p| round[p] = true);
             }
         }
+        // A turned part's mirrored points whose distance across the centre line no dimension
+        // gives (a step with no diameter dimensioned): that distance held as drawn, so holding
+        // one level of the part (below) leaves no step free to slide in or out.
+        let mut sizes: Vec<Value> = Vec::new();
+        let mut seen: Vec<(usize, f64, f64)> = Vec::new();
+        for k in &self.constraints {
+            let (Some("symmetric"), Some(p), Some(q), Some(l)) = (k["type"].as_str(), k["p"].as_u64(), k["q"].as_u64(), k["l"].as_u64()) else { continue };
+            let Some(&ax) = held.get(&(l as usize)) else { continue };
+            let (p, q) = (p as usize, q as usize);
+            let (lo, hi) = (self.pos[p][ax].min(self.pos[q][ax]), self.pos[p][ax].max(self.pos[q][ax]));
+            let kind = if ax == 0 { "distance_x" } else { "distance_y" };
+            let driven = self.dimensions.iter().any(|d| {
+                let (Some(a), Some(b)) = (d.0["p"].as_u64(), d.0["q"].as_u64()) else { return false };
+                let (a, b) = (self.pos[a as usize][ax], self.pos[b as usize][ax]);
+                d.0["type"] == kind && (a.min(b) - lo).abs() < 1e-3 && (a.max(b) - hi).abs() < 1e-3
+            });
+            if driven || seen.iter().any(|&(x, a, b)| x == ax && (a - lo).abs() < 1e-3 && (b - hi).abs() < 1e-3) {
+                continue;
+            }
+            seen.push((ax, lo, hi));
+            let (from, to) = if self.pos[p][ax] <= self.pos[q][ax] { (p, q) } else { (q, p) };
+            sizes.push(json!({"p": from, "q": to, "type": kind, "value": hi - lo}));
+        }
+        for mut c in sizes {
+            let n = self.next("k");
+            c["id"] = json!(format!("k{n}"));
+            self.constraints.push(c);
+        }
         let all: Vec<&Value> = self.constraints.iter().chain(self.dimensions.iter().map(|d| &d.0)).collect();
         let mut ties: Vec<(Option<usize>, usize, usize)> = Vec::new(); // (axis or both, p, q)
         for k in &all {
@@ -2139,6 +2196,25 @@ mod tests {
         let l = views::find(&d, None);
         let cuts = crate::features::find(&d, &l).cuts;
         build(name.trim_end_matches(".dxf"), &d, &l, 1.0, true, &cuts)
+    }
+
+    #[test]
+    fn a_turned_steps_thread_note_is_marked_on_the_step() {
+        // The threaded shaft's "M20" on a leader to the 20 step's top edge at (55, 60): on the
+        // turned part, 45 along it, on its silhouette 25 up (the centre line at 15).
+        let path = format!("{}/tests/drawings/real/threaded-shaft.dxf", env!("CARGO_MANIFEST_DIR"));
+        let d = dxf::read(&std::fs::read(path).unwrap()).unwrap();
+        let mut l = views::find(&d, None);
+        l.set_thickness(&d, None);
+        let cuts = crate::features::find(&d, &l).cuts;
+        let b = build("threaded-shaft", &d, &l, 1.0, true, &cuts);
+        assert!(b.turned);
+        assert_eq!(b.threads.len(), 1);
+        let (thread, at) = &b.threads[0];
+        assert_eq!(thread, "M20");
+        assert!((at[0] - 45.0).abs() < 1e-6 && at[1].abs() < 1e-6 && (at[2] - 25.0).abs() < 1e-6, "{at:?}");
+        // The sketches alone mark nothing.
+        assert!(build("threaded-shaft", &d, &l, 1.0, false, &[]).threads.is_empty());
     }
 
     #[test]
