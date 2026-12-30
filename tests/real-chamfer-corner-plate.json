@@ -1,0 +1,19 @@
+{
+  "entry": "drawing",
+  "description": "A plate drawn in one view with sharp corners and the note \"ALL CORNERS 5 X 45°\": every corner of its outline is chamfered 5 along each edge through its thickness.",
+  "file": "drawings/real/chamfer-corner-plate.dxf",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 21173.805328941537
+      }
+    },
+    "reply": {
+      "loss_report": {
+        "summary": "Made the part from its one view as a plate 4 mm thick (from the note on the drawing), cut 2 holes, chamfered 4 corners and placed 2 dimensions."
+      }
+    },
+    "tolerance": 1e-06
+  }
+}

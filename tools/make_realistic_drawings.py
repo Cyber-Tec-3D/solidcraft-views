@@ -1654,6 +1654,23 @@ def typ_corner_plate():
     return doc
 
 
+def chamfer_corner_plate():
+    """A plate drawn in one view, 90 x 60 with two 6 mm holes and "THK 4", its corners drawn
+    sharp with the note "ALL CORNERS 5 X 45°": every corner is chamfered 5 along each edge.
+    Volume: (90 x 60 - 2 pi 3^2) x 4 less 5 x 5 / 2 x 4 at each of the four corners."""
+    doc, msp = setup(layers=[("OBJECT", "CONTINUOUS", 7)])
+    pts = [(0, 0), (90, 0), (90, 60), (0, 60)]
+    for a, b in zip(pts, pts[1:] + pts[:1]):
+        line(msp, a, b, layer="OBJECT")
+    for x in (25, 65):
+        msp.add_circle((x, 30), 3, dxfattribs={"layer": "OBJECT"})
+    dim(msp, (0, -12), (0, 0), (90, 0))
+    dim(msp, (-12, 0), (0, 0), (0, 60), angle=90)
+    msp.add_text("THK 4", dxfattribs={"height": 3.5, "insert": (0, 80)})
+    msp.add_text("ALL CORNERS 5 X 45%%d", dxfattribs={"height": 3.5, "insert": (0, 74)})
+    return doc
+
+
 def spur_gear():
     """A spur gear drawn the conventional way, third-angle: its face (front view) as its tip
     circle (44 across) with its pitch circle (40) as a centre line and a 10 bore, its side
@@ -1737,6 +1754,7 @@ DRAWINGS = {
     "pcd-counterbored-flange": pcd_counterbored_flange,
     "corner-note-plate": corner_note_plate,
     "typ-corner-plate": typ_corner_plate,
+    "chamfer-corner-plate": chamfer_corner_plate,
     "spur-gear": spur_gear,
     "turned-bush": turned_bush,
     "misread-thickness": misread_thickness,
