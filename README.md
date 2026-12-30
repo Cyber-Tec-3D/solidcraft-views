@@ -123,7 +123,8 @@ teeth. The report gives the teeth, module and pressure angle.
 **A note for all corners.** A plate drawn with sharp corners and a note for them all ("ALL CORNERS
 R5", "CORNER RAD 3") has each corner of its outline (inside corners too, not its cut-outs')
 filleted that radius through its thickness, each fillet's radius a parameter. A radius dimension
-marked typical ("R4 TYP") on one corner does the same for all of them.
+marked typical ("R4 TYP") on one corner does the same for all of them. A chamfer note ("ALL
+CORNERS 5 X 45°", "CHAMFER ALL CORNERS 3", "ALL CORNERS C2") chamfers each corner instead.
 
 **A flat pattern with bends.** A sheet metal part is often drawn as its flat pattern, as a laser
 cutting drawing has it: the blank with its holes, a note giving the thickness ("THK 2", "2 MM"),

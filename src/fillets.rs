@@ -230,9 +230,10 @@ pub fn sharpen(drawing: &Drawing, layout: &Layout, cuts: &[Cut], scale: f64) -> 
             }
             out.push(Fillet { role: view.role, chamfer: false, corner: on_part, radius: r / scale, dim: Some(i), noted: false });
         }
-        // A plate's corners drawn sharp with a note for them all ("ALL CORNERS R5"): each
-        // corner of its outline where two of its lines meet, filleted that radius.
-        if let (true, Some(r)) = (layout.flat(), corner_note(drawing)) {
+        // A plate's corners drawn sharp with a note for them all ("ALL CORNERS R5", "ALL
+        // CORNERS 5 X 45°"): each corner of its outline where two of its lines meet, filleted
+        // (or chamfered) that size.
+        if let (true, Some((chamfer, r))) = (layout.flat(), corner_note(drawing)) {
             let [lo, hi] = view.extent;
             let ends: Vec<Point> = lines.iter().filter(|l| !in_cuts.contains(l)).filter_map(|&l| match sharp.entities[l].shape { Shape::Line { a, b } => Some([a, b]), _ => None }).flatten().collect();
             for &p in &ends {
@@ -247,20 +248,21 @@ pub fn sharpen(drawing: &Drawing, layout: &Layout, cuts: &[Cut], scale: f64) -> 
                 if out.iter().any(|f: &Fillet| f.role == view.role && dist(f.corner, on_part) <= tol) {
                     continue;
                 }
-                out.push(Fillet { role: view.role, chamfer: false, corner: on_part, radius: r, dim: None, noted: true });
+                out.push(Fillet { role: view.role, chamfer, corner: on_part, radius: r, dim: None, noted: true });
             }
         }
     }
     (sharp, layout, out)
 }
 
-/// A note giving every corner's radius: "ALL CORNERS R5", "CORNERS R3", "ALL SHARP CORNERS R2",
-/// "CORNER RAD 5", "RADIUS ALL CORNERS 5". Drawing units.
-pub fn corner_note(drawing: &Drawing) -> Option<f64> {
+/// A note giving every corner's radius or chamfer: "ALL CORNERS R5", "CORNERS R3", "ALL SHARP
+/// CORNERS R2", "CORNER RAD 5", "RADIUS ALL CORNERS 5"; "ALL CORNERS 5 X 45°", "CHAMFER ALL
+/// CORNERS 3", "ALL CORNERS C2". Whether a chamfer, and its size (drawing units).
+pub fn corner_note(drawing: &Drawing) -> Option<(bool, f64)> {
     drawing.entities.iter().find_map(|e| match &e.shape {
-        Shape::Text { text, .. } => corner_radius(text),
+        Shape::Text { text, .. } => corner_radius(text).map(|r| (false, r)).or_else(|| corner_chamfer(text).map(|c| (true, c))),
         // A radius dimension on one corner marked "TYP" (typical): every corner like it.
-        Shape::Dimension { kind: DimensionKind::Radius, value, text: Some(t), .. } if typical(t) => crate::design::dimension_value(*value, Some(t)).filter(|r| *r > 0.0),
+        Shape::Dimension { kind: DimensionKind::Radius, value, text: Some(t), .. } if typical(t) => crate::design::dimension_value(*value, Some(t)).filter(|r| *r > 0.0).map(|r| (false, r)),
         _ => None,
     })
 }
@@ -272,20 +274,51 @@ fn typical(text: &str) -> bool {
 
 /// What a note for all corners gives as their radius (see `corner_note`).
 fn corner_radius(text: &str) -> Option<f64> {
-    {
-        let t = crate::callouts::plain(text).to_uppercase();
-        if !t.contains("CORNER") || t.chars().count() > 60 {
-            return None;
-        }
-        let words: Vec<&str> = t.split(|c: char| c.is_whitespace() || c == ',' || c == ':').filter(|w| !w.is_empty()).collect();
-        let number = |w: &str| w.trim_end_matches("MM").parse::<f64>().ok();
-        words.iter().enumerate().find_map(|(i, w)| {
+    let t = crate::callouts::plain(text).to_uppercase();
+    if !t.contains("CORNER") || t.chars().count() > 60 || t.contains("CHAMF") || t.contains("45") {
+        return None;
+    }
+    let words: Vec<&str> = t.split(|c: char| c.is_whitespace() || c == ',' || c == ':').filter(|w| !w.is_empty()).collect();
+    let number = |w: &str| w.trim_end_matches("MM").parse::<f64>().ok();
+    words
+        .iter()
+        .enumerate()
+        .find_map(|(i, w)| {
             if let Some(rest) = w.strip_prefix('R').filter(|r| !r.is_empty()) {
                 return number(rest);
             }
             (["R", "RAD", "RADIUS", "RADII"].contains(w)).then(|| words.get(i + 1).and_then(|n| number(n))).flatten()
-        }).or_else(|| (t.contains("RAD")).then(|| words.iter().rev().find_map(|w| number(w))).flatten()).filter(|&r| r > 0.0)
+        })
+        .or_else(|| (t.contains("RAD")).then(|| words.iter().rev().find_map(|w| number(w))).flatten())
+        .filter(|&r| r > 0.0)
+}
+
+/// What a note for all corners gives as their chamfer, the distance along each edge: "5 X 45°",
+/// "5X45", "CHAMFER … 3", "C2" (see `corner_note`).
+fn corner_chamfer(text: &str) -> Option<f64> {
+    let t = crate::callouts::plain(text).to_uppercase().replace('×', "X").replace("DEG", "°");
+    if !t.contains("CORNER") || t.chars().count() > 60 {
+        return None;
     }
+    let number = |w: &str| -> Option<f64> {
+        let n: String = w.chars().take_while(|c| c.is_ascii_digit() || *c == '.').collect();
+        n.parse().ok()
+    };
+    // "5 X 45°" or "5X45": the number before the X with 45 after it.
+    let squeezed: String = t.chars().filter(|c| !c.is_whitespace()).collect();
+    if let Some(i) = squeezed.find("X45") {
+        let before: String = squeezed[..i].chars().rev().take_while(|c| c.is_ascii_digit() || *c == '.').collect::<String>().chars().rev().collect();
+        if let Some(v) = before.parse::<f64>().ok().filter(|&v| v > 0.0) {
+            return Some(v);
+        }
+    }
+    let words: Vec<&str> = t.split(|c: char| c.is_whitespace() || c == ',' || c == ':').filter(|w| !w.is_empty()).collect();
+    // "C2": a chamfer's size marked C.
+    if let Some(v) = words.iter().find_map(|w| w.strip_prefix('C').filter(|r| r.chars().next().is_some_and(|c| c.is_ascii_digit())).and_then(number)) {
+        return Some(v);
+    }
+    // "CHAMFER ALL CORNERS 3": the note's number.
+    t.contains("CHAMF").then(|| words.iter().find_map(|w| number(w))).flatten().filter(|&v| v > 0.0)
 }
 
 /// An outline drawn as one polyline, split into its lines and arcs, so its corners can be found:
@@ -538,7 +571,7 @@ fn design_params(design: &Value) -> u64 {
 mod tests {
     #[test]
     fn a_note_for_all_corners_gives_their_radius() {
-        use super::{corner_radius, typical};
+        use super::{corner_chamfer, corner_radius, typical};
         let note = corner_radius;
         assert_eq!(note("ALL CORNERS R5"), Some(5.0));
         assert_eq!(note("ALL SHARP CORNERS R2.5"), Some(2.5));
@@ -547,6 +580,12 @@ mod tests {
         assert_eq!(note("BREAK ALL SHARP EDGES"), None);
         assert_eq!(note("CORNERS SQUARE"), None);
         assert!(typical("R5 TYP") && typical("<> TYP.") && typical("R5 (TYP)") && typical("R5 TYPICAL"));
+        assert_eq!(corner_chamfer("ALL CORNERS 5 X 45°"), Some(5.0));
+        assert_eq!(corner_chamfer("ALL CORNERS 2.5x45"), Some(2.5));
+        assert_eq!(corner_chamfer("CHAMFER ALL CORNERS 3"), Some(3.0));
+        assert_eq!(corner_chamfer("ALL CORNERS C2"), Some(2.0));
+        assert_eq!(corner_chamfer("ALL CORNERS R5"), None);
+        assert_eq!(note("ALL CORNERS 5 X 45°"), None);
         assert!(!typical("R5") && !typical("TYPE A"));
     }
 

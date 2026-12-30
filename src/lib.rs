@@ -269,7 +269,7 @@ impl Guest for Importer {
                                 let noted: f64 = made
                                     .iter()
                                     .filter(|m| m.noted)
-                                    .map(|m| (1.0 - std::f64::consts::FRAC_PI_4) * m.size * m.size * expected[2].unwrap_or(0.0))
+                                    .map(|m| if m.chamfer { 0.5 } else { 1.0 - std::f64::consts::FRAC_PI_4 } * m.size * m.size * expected[2].unwrap_or(0.0))
                                     .sum();
                                 let by_note = noted > 0.0 && (after - before).abs() <= noted + 0.005 * before;
                                 if (after - before).abs() <= 0.005 * before || turned || by_note {
