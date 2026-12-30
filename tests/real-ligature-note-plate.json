@@ -1,0 +1,19 @@
+{
+  "entry": "drawing",
+  "description": "A plate whose hole note holds the ligature \"ﬁ\" (one character whose capital is two letters, as text copied from a PDF has it), \"2x Ø6 THRU, EDGES ﬁNISHED 0.5 X 45°\": read without splitting a character (before, the import crashed).",
+  "file": "drawings/real/ligature-note-plate.dxf",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 10973.805328941535
+      }
+    },
+    "reply": {
+      "loss_report": {
+        "summary": "Made the part from its one view as a plate 4 mm thick (from the note on the drawing), cut 2 holes and placed 2 dimensions."
+      }
+    },
+    "tolerance": 1e-06
+  }
+}

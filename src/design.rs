@@ -1053,7 +1053,7 @@ pub fn dimension_value(measured: Option<f64>, text: Option<&str>) -> Option<f64>
     }
     let mut t = plain.trim().to_string();
     // A count in front: digits, then X or × (spaces either side), then more text.
-    let lower = t.to_lowercase();
+    let lower = lower_aligned(&t);
     let digits = lower.chars().take_while(|c| c.is_ascii_digit()).count();
     if digits > 0 {
         let rest = lower[digits..].trim_start();
@@ -1063,7 +1063,7 @@ pub fn dimension_value(measured: Option<f64>, text: Option<&str>) -> Option<f64>
         }
     }
     // A count in words in front: "4 OFF Ø6", "4 HOLES Ø6", "2 PLCS R3", the size after it.
-    let lower = t.to_lowercase();
+    let lower = lower_aligned(&t);
     let digits = lower.chars().take_while(|c| c.is_ascii_digit()).count();
     if digits > 0 {
         let rest = lower[digits..].trim_start();
@@ -1079,6 +1079,20 @@ pub fn dimension_value(measured: Option<f64>, text: Option<&str>) -> Option<f64>
         Some((v, _)) if v > 0.0 => Some(v),
         _ => measured.filter(|v| *v > 0.0),
     }
+}
+
+/// `s` in small letters, each character changed only where its small letter is one character as
+/// many bytes long, so places in it are places in `s` (see `callouts::upper_aligned`).
+fn lower_aligned(s: &str) -> String {
+    s.chars()
+        .map(|c| {
+            let mut low = c.to_lowercase();
+            match (low.next(), low.next()) {
+                (Some(l), None) if l.len_utf8() == c.len_utf8() => l,
+                _ => c,
+            }
+        })
+        .collect()
 }
 
 /// The rounding a dimension's points show: 0.1 or 0.01, where every coordinate is a whole
@@ -2708,6 +2722,9 @@ mod tests {
         assert_eq!(dimension_value(Some(0.37), Some("4X %%c.375 THRU")), Some(0.375));
         assert_eq!(dimension_value(Some(4.9), Some("6 x Ø5")), Some(5.0));
         assert_eq!(dimension_value(Some(4.9), Some("6× R5")), Some(5.0));
+        // A letter whose small letter is longer ("İ") does not split a character.
+        assert_eq!(dimension_value(Some(4.9), Some("6İ x Ø5")), Some(6.0));
+        assert_eq!(dimension_value(Some(4.9), Some("2 x İØ5")), Some(5.0));
         // A count in words: "OFF", "HOLES", "PLCS".
         assert_eq!(dimension_value(Some(5.9), Some("4 OFF %%c6")), Some(6.0));
         assert_eq!(dimension_value(Some(5.9), Some("4 HOLES Ø6")), Some(6.0));

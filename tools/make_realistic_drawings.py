@@ -527,6 +527,23 @@ def noted_sheet():
     return doc
 
 
+def ligature_note_plate():
+    """A plate drawn in one view whose hole note holds the ligature "ﬁ" (one character, as
+    text copied from a PDF has it, whose capital is two letters): "2x Ø6 THRU, EDGES ﬁNISHED 0.5 X 45°"
+    on a leader to a hole, and "THK 4". 70 x 40 with two 6 mm holes. Volume:
+    (70 x 40 - 2 pi 3^2) x 4."""
+    doc, msp = setup(layers=[("OBJECT", "CONTINUOUS", 7)])
+    box_lines(msp, 0, 0, 70, 40, "OBJECT")
+    for x in (15, 55):
+        msp.add_circle((x, 20), 3, dxfattribs={"layer": "OBJECT"})
+    msp.add_mtext("2x %%c6 THRU, EDGES \ufb01NISHED 0.5 X 45%%d", dxfattribs={"char_height": 2.5, "insert": (60, 36)})
+    msp.add_leader([(57.0, 22.0), (58, 35), (60, 35)])
+    dim(msp, (0, -12), (0, 0), (70, 0))
+    dim(msp, (-12, 0), (0, 0), (0, 40), angle=90)
+    msp.add_text("THK 4", dxfattribs={"height": 3.5, "insert": (0, 60)})
+    return doc
+
+
 def misread_thickness():
     """A plate 80 x 50, 10 thick, front and top views (third-angle), its thickness printed "14"
     (mistyped) beside 80 and 50 that agree, and a 10 mm hole. Printed without a scale note, its
@@ -1911,6 +1928,7 @@ DRAWINGS = {
     "end-chamfer-shaft": end_chamfer_shaft,
     "end-round-pin": end_round_pin,
     "turned-bush": turned_bush,
+    "ligature-note-plate": ligature_note_plate,
     "misread-thickness": misread_thickness,
 }
 

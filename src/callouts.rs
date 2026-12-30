@@ -98,6 +98,21 @@ fn parts(upper: &str) -> (Option<usize>, Option<usize>) {
     (cbore, csink)
 }
 
+/// `s` in capitals, each character changed only where its capital is one character as many
+/// bytes long ("ß", "ﬁ", "ŉ" are left as they are), so places in it are places in `s` and
+/// slicing one by the other cannot split a character.
+pub fn upper_aligned(s: &str) -> String {
+    s.chars()
+        .map(|c| {
+            let mut up = c.to_uppercase();
+            match (up.next(), up.next()) {
+                (Some(u), None) if u.len_utf8() == c.len_utf8() => u,
+                _ => c,
+            }
+        })
+        .collect()
+}
+
 /// The number at the start of `s` (after spaces), and how many bytes it took.
 fn number_at(s: &str) -> Option<(f64, usize)> {
     crate::geom::number_at(s)
@@ -167,7 +182,8 @@ pub fn depth_notes(drawing: &Drawing) -> Vec<(f64, Point, String)> {
 /// What a note says, whatever it is a note of (None for one too long to be a callout).
 fn read(text: &str) -> Option<Callout> {
     let s = plain(text);
-    let upper = s.to_uppercase();
+    // (Byte for byte as long as `s`, so a place found in one is the same place in the other.)
+    let upper = upper_aligned(&s);
     // A callout is a short note: a table of holes, or a paragraph of notes, is not.
     if s.chars().count() > 90 || upper.contains("TABLE") {
         return None;
@@ -460,6 +476,12 @@ mod tests {
         assert!(!parse("%%C5 OR %%C1/4\"\\PTHRU ONE SIDE\\PDRAIN HOLE").is_some_and(|c| c.through));
         assert!(parse("L-BRACKET 100 x 72 x 60").is_none());
         assert!(parse("R2 (4x)").is_none());
+        // Letters whose capitals are longer or several ("ß", the ligature "ﬁ" a PDF can give,
+        // "İ"): read without splitting a character.
+        for t in ["  ﬁ", " .MODΐ⌴ß\\POFF", " /MODİPLATE.{ﬁ", "Ø6 THRU ﬁNISH", "GROß Ø8 THRU"] {
+            let _ = parse(t);
+        }
+        assert_eq!(parse("Ø6 THRU ﬁNISH").unwrap().diameter, Some(6.0));
         // Counts in words, before or after: "4 OFF", "4 PLCS".
         let c = parse("4 OFF %%c6 THRU").unwrap();
         assert_eq!((c.count, c.diameter, c.through), (Some(4), Some(6.0), true));
