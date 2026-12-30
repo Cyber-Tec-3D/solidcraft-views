@@ -1742,6 +1742,25 @@ def thread_class_plate():
     return doc
 
 
+def cbore_words_plate():
+    """A plate 15 thick drawn in one view, 70 x 40, with two counterbored holes drawn as their
+    circles (6.6 and 11) and the note "2x Ø6.6 THRU, Ø11 C'BORE 6.8 DEEP", the counterbore's
+    size written before its word, on a leader to one. Each 11 circle is cut 6.8 deep, the 6.6
+    through. Volume: 70 x 40 x 15 less two holes, pi 3.3^2 x 15, and two counterbores,
+    pi (5.5^2 - 3.3^2) x 6.8."""
+    doc, msp = setup(layers=[("OBJECT", "CONTINUOUS", 7)])
+    box_lines(msp, 0, 0, 70, 40, "OBJECT")
+    for x in (17, 53):
+        msp.add_circle((x, 20), 3.3, dxfattribs={"layer": "OBJECT"})
+        msp.add_circle((x, 20), 5.5, dxfattribs={"layer": "OBJECT"})
+    msp.add_mtext("2x %%c6.6 THRU, %%c11 C'BORE 6.8 DEEP", dxfattribs={"char_height": 2.5, "insert": (62, 36)})
+    msp.add_leader([(55.0, 22.0), (60, 35), (62, 35)])
+    dim(msp, (0, -12), (0, 0), (70, 0))
+    dim(msp, (-12, 0), (0, 0), (0, 40), angle=90)
+    msp.add_text("THK 15", dxfattribs={"height": 3.5, "insert": (0, 60)})
+    return doc
+
+
 def corner_note_plate():
     """A plate drawn in one view with sharp corners, as laser cutting drawings often are: an
     L-shaped outline 100 x 70 (a 40 x 30 notch off one corner) with two 8 mm holes, "THK 5" and
@@ -1884,6 +1903,7 @@ DRAWINGS = {
     "etched-plate": etched_plate,
     "gauge-bracket": gauge_bracket,
     "thread-class-plate": thread_class_plate,
+    "cbore-words-plate": cbore_words_plate,
     "corner-note-plate": corner_note_plate,
     "typ-corner-plate": typ_corner_plate,
     "chamfer-corner-plate": chamfer_corner_plate,

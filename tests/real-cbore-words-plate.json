@@ -1,0 +1,19 @@
+{
+  "entry": "drawing",
+  "description": "A plate with two counterbored holes drawn as their circles and the note \"2x Ø6.6 THRU, Ø11 C'BORE 6.8 DEEP\", the counterbore's size before its word: each 11 circle is cut 6.8 deep (before, it was cut through).",
+  "file": "drawings/real/cbore-words-plate.dxf",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 40146.47290075263
+      }
+    },
+    "reply": {
+      "loss_report": {
+        "summary": "Made the part from its one view as a plate 15 mm thick (from the note on the drawing), cut 4 holes and placed 2 dimensions."
+      }
+    },
+    "tolerance": 1e-06
+  }
+}
