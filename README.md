@@ -39,6 +39,8 @@ Some of the parts it makes from the drawings in this repository's tests (all mad
 | ![corner-note-plate drawing](docs/gallery/corner-note-plate-drawing.jpg)<br>A plate drawn with sharp corners and "ALL CORNERS R5": every corner filleted, the inside one too. | ![corner-note-plate part](docs/gallery/corner-note-plate-part.jpg) |
 | ![spur-gear drawing](docs/gallery/spur-gear-drawing.jpg)<br>A spur gear drawn as its tip circle with "MODULE 2 / 20 TEETH": its involute teeth drawn in. | ![spur-gear part](docs/gallery/spur-gear-part.jpg) |
 | ![end-chamfer-shaft drawing](docs/gallery/end-chamfer-shaft-drawing.jpg)<br>A stepped shaft drawn in one view with sharp ends and "1 X 45° BOTH ENDS": turned, each end chamfered. | ![end-chamfer-shaft part](docs/gallery/end-chamfer-shaft-part.jpg) |
+| ![corner-note-bracket drawing](docs/gallery/corner-note-bracket-drawing.jpg)<br>A flat pattern with "UP 90° R2" and "ALL CORNERS R5": folded as sheet metal, every corner rounded, the flange's too. | ![corner-note-bracket part](docs/gallery/corner-note-bracket-part.jpg) |
+| ![countersunk-bracket drawing](docs/gallery/countersunk-bracket-drawing.jpg)<br>A flat pattern with "2x Ø6.6 THRU ⌵Ø10 X 90°": folded as sheet metal, both holes countersunk. | ![countersunk-bracket part](docs/gallery/countersunk-bracket-part.jpg) |
 
 ## What it does now
 
