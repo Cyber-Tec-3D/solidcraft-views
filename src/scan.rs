@@ -2823,18 +2823,20 @@ pub(crate) fn straighten(entities: &mut [Entity]) -> f64 {
 /// are dimension lines. Page points. Returns the dimensions and the numbers used.
 fn dimensions_from_numbers(entities: &[Entity], words: &[(String, Point, f64, f64)], thin_only: bool, tol: f64) -> (Vec<Entity>, Vec<usize>) {
     // (Hatching is neither a dimension's line nor its extension.)
-    let lines: Vec<(Point, Point, bool)> = entities
+    let lines: Vec<(Point, Point, bool, bool)> = entities
         .iter()
-        .filter(|e| e.style == Style::Solid && e.layer != HATCH_LAYER)
+        .filter(|e| matches!(e.style, Style::Solid | Style::Hidden | Style::Centre) && e.layer != HATCH_LAYER)
         .filter_map(|e| match e.shape {
-            Shape::Line { a, b } if dist(a, b) > 1e-9 => Some((a, b, e.layer != "0")),
+            // (A thin line broken up by a coarse scan can be traced as dashes: a dimension line
+            // as likely as a hidden edge, which the extension lines it must end on tell apart.)
+            Shape::Line { a, b } if dist(a, b) > 1e-9 => Some((a, b, e.layer != "0" || e.style != Style::Solid, e.style == Style::Solid)),
             _ => None,
         })
         .collect();
     // Lines that can end a dimension line: extension lines and centre lines, of any style.
     let crossers: Vec<(Point, Point)> = entities
         .iter()
-        .filter(|e| (!thin_only || e.layer != "0") && e.layer != HATCH_LAYER)
+        .filter(|e| (!thin_only || e.layer != "0" || e.style != Style::Solid) && e.layer != HATCH_LAYER)
         .filter_map(|e| match e.shape {
             Shape::Line { a, b } if dist(a, b) > 1e-9 => Some((a, b)),
             _ => None,
@@ -2869,10 +2871,13 @@ fn dimensions_from_numbers(entities: &[Entity], words: &[(String, Point, f64, f6
             // runs along it, half its length when the line runs square to it.
             let across = if dir == along { *height } else { half };
             // Pieces in line with dir, and where each lies along it (s) and off it (o).
+            // (A dashed piece only for a length: a diameter's line is drawn whole, and a centre
+            // line through a circle is no diameter's.)
+            let diameter = text.contains('Ø');
             let pieces: Vec<(f64, f64, f64)> = lines
                 .iter()
-                .filter(|l| !thin_only || l.2)
-                .filter_map(|&(a, b, _)| {
+                .filter(|l| (!thin_only || l.2) && (l.3 || !diameter))
+                .filter_map(|&(a, b, _, _)| {
                     let l = dist(a, b);
                     let u = [(b[0] - a[0]) / l, (b[1] - a[1]) / l];
                     // (A short line's ends, a pixel or so out, tilt it more: a whole dimension line
@@ -3015,6 +3020,20 @@ fn dimensions_from_numbers(entities: &[Entity], words: &[(String, Point, f64, f6
                 _ => vec![],
             })
             .collect();
+        // A circle's or arc's extremes square to the page (a bore's bottom measured to), taken
+        // when nothing else is there.
+        let extremes: Vec<(Point, Point)> = entities
+            .iter()
+            .filter(|e| e.layer == "0")
+            .flat_map(|e| match e.shape {
+                Shape::Circle { centre, radius } => [[radius, 0.0], [-radius, 0.0], [0.0, radius], [0.0, -radius]].map(|d| ([centre[0] + d[0], centre[1] + d[1]], centre)).to_vec(),
+                Shape::Arc { centre, radius, start, end } => {
+                    let span = (end - start).rem_euclid(360.0);
+                    [0.0f64, 90.0, 180.0, 270.0].into_iter().filter(|q| (q - start).rem_euclid(360.0) <= span).map(|q| ([centre[0] + radius * q.to_radians().cos(), centre[1] + radius * q.to_radians().sin()], centre)).collect()
+                }
+                _ => vec![],
+            })
+            .collect();
         let holes: Vec<Point> = entities
             .iter()
             .filter(|e| e.layer == "0")
@@ -3141,14 +3160,38 @@ fn dimensions_from_numbers(entities: &[Entity], words: &[(String, Point, f64, f6
                 })
             };
             let level_with: Vec<Point> = marks.iter().copied().filter(|m| (m[0] * dir[0] + m[1] * dir[1] - level).abs() < 2.0 * tol).collect();
-            level_with
+            let mark = level_with
                 .iter()
                 .filter(|m| from_ext(**m) < reach || on_edge(m))
                 .min_by(|m, n| from_ext(**m).total_cmp(&from_ext(**n)).then(dist(**m, far).total_cmp(&dist(**n, far))))
+                .copied();
+            // (A circle's extreme only where it is clearly nearer the extension line than any
+            // corner or centre: a centre on the same line is what a dimension measures to.)
+            // (One level with its circle's centre stands for the centre: a centre to centre
+            // dimension's extension lines traced only as far as the circles.)
+            let lv = |m: &Point| (m[0] * dir[0] + m[1] * dir[1] - level).abs() < 2.0 * tol;
+            let extreme = extremes.iter().filter(|(m, _)| lv(m) && from_ext(*m) < reach).min_by(|a, b| from_ext(a.0).total_cmp(&from_ext(b.0))).map(|&(m, c)| if lv(&c) { c } else { m });
+            match (mark, extreme) {
+                (Some(m), Some(x)) if from_ext(x) + 2.0 * tol < from_ext(m) || x == m => Some(x),
+                (None, x) => x,
+                (m, _) => m,
+            }
+                .as_ref()
                 // Else the nearest level with it, no further off than half again the dimension's length (an
                 // extension line found only in pieces, as a centre line's dashes are).
-                .or_else(|| level_with.iter().filter(|m| dist(**m, end) < 1.5 * span).min_by(|m, n| dist(**m, end).total_cmp(&dist(**n, end))))
                 .copied()
+                // (A circle's extreme too: a bore's bottom measured to from an extension line
+                // traced short of it.)
+                // A circle's extreme level with its centre is its centre's (a centre to centre
+                // dimension whose extension lines were traced only to the circles).
+                .or_else(|| {
+                    level_with
+                        .iter()
+                        .copied()
+                        .chain(extremes.iter().filter(|(m, _)| lv(m)).map(|&(m, c)| if lv(&c) { c } else { m }))
+                        .filter(|m| dist(*m, end) < 1.5 * span)
+                        .min_by(|m, n| dist(*m, end).total_cmp(&dist(*n, end)))
+                })
                 // Else, for an extension line drawn as a centre line (a hole's, in a section that
                 // shows only its walls), the centre of a hole level with it in another view.
                 .or_else(|| ext.and(holes.iter().filter(|c| (c[0] * dir[0] + c[1] * dir[1] - level).abs() < 2.0 * tol).min_by(|m, n| dist(**m, end).total_cmp(&dist(**n, end))).copied()))
@@ -5519,6 +5562,54 @@ mod tests {
         outline_bridges(&mut entities, 1.0, 12.0);
         let layers: Vec<&str> = entities.iter().map(|e| e.layer.as_str()).collect();
         assert_eq!(layers, vec!["0", "0", "0", "0", THIN, "0", THIN]);
+    }
+
+    #[test]
+    fn a_coarse_scans_dimension_lines_traced_as_dashes_still_take_their_numbers() {
+        // A boss 60 across (a circle on layer 0, its centre at (50, 50)) with a 30 bore, as a
+        // coarse JPEG traces a thin line in pieces: a level dimension "105" whose line and
+        // extension lines were taken for a centre line (long and short dashes) and a dashed line
+        // on the part's layer, from the boss's centre to a hole's centre 105 to the right; an
+        // upright "15" from the bore's bottom (an extreme, no corner) to a line level with the
+        // bore's centre, its extension lines traced short of the bore; and "Ø30" beside the
+        // level centre line through both, which is no diameter's line.
+        let ent = |shape: Shape, layer: &str, style: Style| Entity { shape, layer: layer.into(), style };
+        let line = |a: Point, b: Point, layer: &str, style: Style| ent(Shape::Line { a, b }, layer, style);
+        let entities = vec![
+            ent(Shape::Circle { centre: [50.0, 50.0], radius: 30.0 }, "0", Style::Solid),
+            ent(Shape::Circle { centre: [50.0, 50.0], radius: 15.0 }, "0", Style::Solid),
+            ent(Shape::Circle { centre: [155.0, 50.0], radius: 10.0 }, "0", Style::Solid),
+            line([20.0, 50.0], [80.0, 50.0], "0", Style::Solid),
+            // 105, below: extension lines down from the centres, the line between them.
+            line([50.0, 15.0], [50.0, 0.0], THIN, Style::Centre),
+            line([155.0, 35.0], [155.0, 0.0], THIN, Style::Hidden),
+            line([50.0, 4.0], [155.0, 4.0], THIN, Style::Centre),
+            // 15, to the left: extension lines from short of the bore, the line between them.
+            line([31.0, 35.0], [42.0, 35.0], THIN, Style::Hidden),
+            line([31.0, 50.0], [42.0, 50.0], THIN, Style::Hidden),
+            line([34.0, 35.0], [34.0, 50.0], THIN, Style::Centre),
+            // The centre line through both bosses, long.
+            line([10.0, 50.0], [180.0, 50.0], THIN, Style::Centre),
+        ];
+        let words = vec![
+            ("105".to_string(), [102.0, 7.0], 0.0, 4.0),
+            ("15".to_string(), [31.0, 42.5], 90.0, 4.0),
+            ("Ø30".to_string(), [120.0, 53.0], 0.0, 4.0),
+        ];
+        let (dims, used) = dimensions_from_numbers(&entities, &words, true, 0.5);
+        assert_eq!(used, vec![0, 1], "{dims:?}");
+        let ends: Vec<(String, Point, Point)> = dims
+            .iter()
+            .map(|d| match &d.shape {
+                Shape::Dimension { text, from: Some(f), to: Some(t), .. } => (text.clone().unwrap(), *f, *t),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        // 105 from centre to centre (not the circles' bottoms); 15 from the bore's bottom.
+        assert_eq!(ends[0].0, "105");
+        assert!([ends[0].1, ends[0].2].contains(&[50.0, 50.0]) && [ends[0].1, ends[0].2].contains(&[155.0, 50.0]), "{ends:?}");
+        assert_eq!(ends[1].0, "15");
+        assert!([ends[1].1, ends[1].2].contains(&[50.0, 35.0]), "{ends:?}");
     }
 
     #[test]
