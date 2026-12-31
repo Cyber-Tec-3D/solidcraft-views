@@ -893,8 +893,11 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
                         // Its hole: the cut round the same centre, smaller.
                         let hole = cuts.iter().filter(|h| matches!(h.kind, Kind::Hole { .. })).filter_map(circle_of).filter(|(hc, d)| (hc[0] - centre[0]).hypot(hc[1] - centre[1]) < 1e-3 * diameter.max(1.0) && *d < diameter).map(|(_, d)| d).next()?;
                         let w = crate::features::world(view, centre);
-                        let r = hole / 2.0 * scale;
-                        let edge = [w[0] * scale + r, w[1] * scale, t?];
+                        // (A point on the edge off the hole's seam, at 45°: on the seam, once the
+                        // thickness changes and the point is no longer on the edge, the app takes
+                        // the seam's edge, which cannot be cut.)
+                        let r = hole / 2.0 * scale * std::f64::consts::FRAC_1_SQRT_2;
+                        let edge = [w[0] * scale + r, w[1] * scale + r, t?];
                         Some((edge, (diameter - hole) / 2.0 * scale, angle))
                     })
                     .collect();
