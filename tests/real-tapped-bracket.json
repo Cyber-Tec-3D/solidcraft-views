@@ -1,0 +1,19 @@
+{
+  "entry": "drawing",
+  "description": "A flat pattern folded as sheet metal with four holes drawn at their tap drill, two on the flange, and \"4x M6 TAP THRU\" on a leader to one: all four are marked M6 (the note gives no diameter, so it is for the holes drawn the size of the one it points at), marked while the sheet is unfolded and folded back up.",
+  "file": "drawings/real/tapped-bracket.dxf",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 17815.274351968896
+      }
+    },
+    "reply": {
+      "loss_report": {
+        "summary": "Made the part from its one view as sheet metal 3 mm thick (from the note on the drawing), folded along 1 bend, cut 4 holes and placed 3 dimensions."
+      }
+    },
+    "tolerance": 1e-06
+  }
+}

@@ -253,7 +253,7 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
         if sheet.is_some() {
             made += cuts.len();
         }
-        for cut in cuts.iter().filter(|_| turn.is_none() && sheet.is_none()) {
+        for cut in cuts.iter().filter(|_| turn.is_none()) {
             let Some(k) = steps.iter().position(|s| s.role == cut.role) else { continue };
             // A hole a note says is threaded: a point on its wall, halfway down, where the thread
             // is marked once the part is built.
@@ -285,6 +285,11 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
                         }
                     }
                 }
+            }
+            // (Sheet metal's base leaves its holes out: nothing to cut. Its threads, marked while
+            // it is unfolded, are where the drawing has them.)
+            if sheet.is_some() {
+                continue;
             }
             // A circle no line draws (a counterbore only a note gives): drawn on the view's
             // sketch for this cut.
@@ -894,7 +899,7 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
                     })
                     .collect();
                 if !sinks.is_empty() {
-                    features.push(json!({"type": "sheet_unfold", "id": next_id, "name": "Unfold for the countersinks", "suppressed": false}));
+                    features.push(json!({"type": "sheet_unfold", "id": next_id, "name": "Unfold", "suppressed": false}));
                     next_id += 1;
                     for (n, (edge, width, angle)) in sinks.iter().enumerate() {
                         let mut chamfer = json!({"distance": format!("{width}"), "edges": [edge], "id": next_id, "name": format!("Countersink {}", n + 1), "suppressed": false, "type": "chamfer"});

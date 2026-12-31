@@ -398,7 +398,7 @@ fn sheet_step(design: &mut Value, refold: bool) -> bool {
     let feature = if refold {
         serde_json::json!({"type": "sheet_unfold", "id": id, "name": "Fold back up", "refold": true, "suppressed": false})
     } else {
-        serde_json::json!({"type": "sheet_unfold", "id": id, "name": "Unfold for the corners", "suppressed": false})
+        serde_json::json!({"type": "sheet_unfold", "id": id, "name": "Unfold", "suppressed": false})
     };
     list.push(feature);
     design["next_id"] = serde_json::json!(id + 1);
@@ -543,6 +543,9 @@ fn trim_fillet(design: &mut Value, name: &str) -> bool {
 /// Adds a cosmetic Thread feature for each of `built.threads`, keeps those the app makes, and
 /// notes in `built.threads_marked` which were marked and which not (with the app's reason).
 fn mark_threads(built: &mut design::Built) {
+    // Sheet metal's threads: marked while it is unfolded, where every hole is where the drawing
+    // has it, then folded back up.
+    let unfolded = built.folds > 0 && sheet_step(&mut built.design, false);
     let mut next = built.design["next_id"].as_u64().unwrap_or(10_000);
     let mut names: Vec<(String, String)> = Vec::new();
     for (k, (thread, at)) in built.threads.iter().enumerate() {
@@ -558,6 +561,9 @@ fn mark_threads(built: &mut design::Built) {
         next += 1;
     }
     built.design["next_id"] = json!(next);
+    if unfolded {
+        sheet_step(&mut built.design, true);
+    }
     let failing = failing_features(&built.design).map_err(|e| format!("it could not be checked ({e})"));
     let mut why: Vec<(String, String)> = Vec::new();
     if let Ok(failing) = &failing {

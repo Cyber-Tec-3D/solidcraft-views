@@ -142,8 +142,8 @@ placing the bend lines move them. A note for all the bends ("ALL BENDS UP 90° R
 UNLESS NOTED") is taken by each bend line with no note of its own; a bend line with no note at
 all is left flat, and the report says so. A note for all corners ("ALL CORNERS R5", "ALL CORNERS 5 X 45°")
 rounds or chamfers every corner of the blank, a flange's too: they are made while the sheet is
-unfolded, then it is folded back up. So are the countersinks a hole's note gives ("Ø6.6 THRU
-⌵Ø10 X 90°").
+unfolded, then it is folded back up. So are the countersinks and threads a hole's note gives
+("Ø6.6 THRU ⌵Ø10 X 90°", "4x M6 TAP THRU").
 
 **One view of a turned part.** Shafts, pins and bushes are often drawn as their side view
 alone, with a centre line through it and their diameters ("Ø") measured across it. When the

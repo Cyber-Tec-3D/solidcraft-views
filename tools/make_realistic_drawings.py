@@ -1734,6 +1734,29 @@ def countersunk_bracket():
     return doc
 
 
+def tapped_bracket():
+    """A sheet metal bracket drawn as its flat pattern, 100 x 60 x 3, one bend line 25 from an end
+    noted "UP 90° R3", with four holes drawn at their 5 mm tap drill, two on the panel and two on
+    the flange (10 from its end), and "4x M6 TAP THRU" on a leader to one. All four are marked as
+    M6 threads (marked while the sheet is unfolded, then folded back up: the flange's holes move as
+    it folds), the holes cut at their drawn size."""
+    doc, msp = setup(layers=[("OBJECT", "CONTINUOUS", 7), ("CENTRE", "CENTER", 1)])
+    box_lines(msp, 0, 0, 100, 60, "OBJECT")
+    for x in (50, 75):
+        msp.add_circle((x, 30), 2.5, dxfattribs={"layer": "OBJECT"})
+    for y in (15, 45):
+        msp.add_circle((10, y), 2.5, dxfattribs={"layer": "OBJECT"})
+    line(msp, (25, 0), (25, 60), layer="CENTRE")
+    msp.add_text("UP 90%%d R3", dxfattribs={"height": 2.5, "insert": (26, 62)})
+    msp.add_mtext("4x M6 TAP THRU", dxfattribs={"char_height": 2.5, "insert": (80, 50)})
+    msp.add_leader([(76.8, 31.8), (78, 49), (80, 49)])
+    dim(msp, (0, -12), (0, 0), (100, 0))
+    dim(msp, (0, -6), (0, 0), (25, 0))
+    dim(msp, (-12, 0), (0, 0), (0, 60), angle=90)
+    msp.add_text("THK 3", dxfattribs={"height": 3.5, "insert": (0, 80)})
+    return doc
+
+
 def flat_channel():
     """A sheet metal channel drawn as its flat pattern: a 120 x 80 blank with four 5 mm holes,
     two bend lines as centre lines 20 in from each long side, no note on either, and in the
@@ -2081,6 +2104,7 @@ DRAWINGS = {
     "radius-sign-bracket": radius_sign_bracket,
     "corner-note-bracket": corner_note_bracket,
     "countersunk-bracket": countersunk_bracket,
+    "tapped-bracket": tapped_bracket,
     "flat-channel": flat_channel,
     "pcd-flange": pcd_flange,
     "pcd-tapped-flange": pcd_tapped_flange,

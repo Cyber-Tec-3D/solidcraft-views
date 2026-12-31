@@ -458,7 +458,12 @@ pub fn for_hole<'a>(callouts: &'a [Callout], centre: Point, diameter: f64, holes
     if let Some(c) = by_tip {
         return Some((c, part(c)));
     }
-    let same = |c: &&Callout| c.diameter.is_some_and(|d| close(diameter, d)) || c.counterbore.or(c.countersink).is_some_and(|(d, _)| close(diameter, d));
+    // (A thread's note with no diameter, "4x M6 TAP", is for the holes drawn the size of the one
+    // its leader points at: the tap drill drawn.)
+    let led_to_this_size = |c: &Callout| {
+        c.diameter.is_none() && c.thread.is_some() && c.count.is_some_and(|n| n > 1) && c.tip.is_some_and(|t| holes.iter().any(|&(h, d)| close(d, diameter) && (t[0] - h[0]).hypot(t[1] - h[1]) <= 1.5 * d / 2.0 + 1e-6))
+    };
+    let same = |c: &&Callout| c.diameter.is_some_and(|d| close(diameter, d)) || c.counterbore.or(c.countersink).is_some_and(|(d, _)| close(diameter, d)) || led_to_this_size(c);
     let matching: Vec<&Callout> = callouts.iter().filter(same).collect();
     let first = *matching.first()?;
     if matching.iter().all(|c| c.depth == first.depth && c.through == first.through && c.counterbore == first.counterbore && c.countersink == first.countersink) {
@@ -603,5 +608,14 @@ mod tests {
         assert_eq!(for_hole(&notes, [15.0, 60.0], 11.0, &[]).map(|(_, p)| p), Some(Part::Counterbore));
         let notes = [parse("2x Ø6.6 THRU ⌵Ø12 X 90°").unwrap()];
         assert_eq!(for_hole(&notes, [0.0, 0.0], 12.0, &[]).map(|(_, p)| p), Some(Part::Countersink));
+        // "4x M6 TAP" (no diameter) on a leader to one of four holes drawn at 5: all four, not
+        // a hole of another size.
+        let mut tap = parse("4x M6 TAP THRU").unwrap();
+        tap.tip = Some([50.0, 30.0]);
+        let notes = vec![tap];
+        let holes = vec![([50.0, 30.0], 5.0), ([75.0, 30.0], 5.0), ([10.0, 15.0], 5.0), ([90.0, 50.0], 8.0)];
+        assert!(for_hole(&notes, [75.0, 30.0], 5.0, &holes).is_some());
+        assert!(for_hole(&notes, [10.0, 15.0], 5.0, &holes).is_some());
+        assert!(for_hole(&notes, [90.0, 50.0], 8.0, &holes).is_none());
     }
 }
