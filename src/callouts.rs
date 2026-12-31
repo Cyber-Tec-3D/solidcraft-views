@@ -65,7 +65,22 @@ pub fn plain(text: &str) -> String {
             _ => out.push(c),
         }
     }
-    let mut s = out.replace("%%c", "Ø").replace("%%C", "Ø").replace('⌀', "Ø").replace("%%d", "°").replace("%%D", "°");
+    // (The diameter sign as fonts and drawings write it: AutoCAD's %%c, the diameter sign ⌀, the
+    // empty-set sign ∅ many fonts draw it with, a small ø, and the Greek phi Chinese drawings use,
+    // where a number follows.)
+    let mut s = out.replace("%%c", "Ø").replace("%%C", "Ø").replace(['⌀', '∅', 'ø'], "Ø").replace("%%d", "°").replace("%%D", "°");
+    for phi in ['φ', 'Φ', 'ϕ'] {
+        let mut t = String::new();
+        let mut it = s.chars().peekable();
+        while let Some(c) = it.next() {
+            if c == phi && it.peek().is_some_and(|n| n.is_ascii_digit() || *n == '.' || *n == ' ') {
+                t.push('Ø');
+            } else {
+                t.push(c);
+            }
+        }
+        s = t;
+    }
     s = s.split_whitespace().collect::<Vec<_>>().join(" ");
     s
 }
@@ -590,6 +605,10 @@ mod tests {
         assert!(!parse("%%C5 OR %%C1/4\"\\PTHRU ONE SIDE\\PDRAIN HOLE").is_some_and(|c| c.through));
         assert!(parse("L-BRACKET 100 x 72 x 60").is_none());
         assert!(parse("R2 (4x)").is_none());
+        // The diameter sign as other fonts and drawings write it.
+        for t in ["∅6 THRU", "⌀6 THRU", "φ6 THRU", "Φ6 THRU", "ø6 THRU", "\\U+2205 6 THRU"] {
+            assert_eq!(parse(t).map(|c| c.diameter), Some(Some(6.0)), "{t}");
+        }
         // A count joined by a dash.
         let c = parse("2-Ø10 THRU").unwrap();
         assert_eq!((c.count, c.diameter, c.through), (Some(2), Some(10.0), true));

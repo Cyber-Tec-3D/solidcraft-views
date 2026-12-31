@@ -2023,6 +2023,24 @@ def exploded_leader_block():
     return doc
 
 
+def phi_note_block():
+    """A block 20 thick drawn in one view the way Chinese drawings write a hole note: 60 x 40
+    with four 6 mm holes and "4-φ6 ↧8" on a leader to one (the count joined by a dash, the Greek
+    phi for the diameter sign). The holes are 8 deep, not through. Volume:
+    60 x 40 x 20 less 4 pi 3^2 x 8."""
+    doc, msp = setup(layers=[("OBJECT", "CONTINUOUS", 7)])
+    box_lines(msp, 0, 0, 60, 40, "OBJECT")
+    for x in (12, 48):
+        for y in (10, 30):
+            msp.add_circle((x, y), 3, dxfattribs={"layer": "OBJECT"})
+    msp.add_mtext("4-\\U+03C66 \\U+21A78", dxfattribs={"char_height": 2.5, "insert": (52, 38)})
+    msp.add_leader([(50.0, 32.0), (51, 37), (52, 37)])
+    dim(msp, (0, -12), (0, 0), (60, 0))
+    dim(msp, (-12, 0), (0, 0), (0, 40), angle=90)
+    msp.add_text("THK 20", dxfattribs={"height": 3.5, "insert": (0, 60)})
+    return doc
+
+
 def corner_note_plate():
     """A plate drawn in one view with sharp corners, as laser cutting drawings often are: an
     L-shaped outline 100 x 70 (a 40 x 30 notch off one corner) with two 8 mm holes, "THK 5" and
@@ -2191,6 +2209,7 @@ DRAWINGS = {
     "cbore-words-plate": cbore_words_plate,
     "dash-count-plate": dash_count_plate,
     "exploded-leader-block": exploded_leader_block,
+    "phi-note-block": phi_note_block,
     "corner-note-plate": corner_note_plate,
     "inside-corner-plate": inside_corner_plate,
     "typ-corner-plate": typ_corner_plate,
