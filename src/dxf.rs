@@ -1143,7 +1143,9 @@ impl Reader<'_, '_> {
                     _ => Shape::Other("CIRCLE without its centre or radius".into()),
                 },
                 "ARC" => match (record.point(10), record.number(40), record.number(50), record.number(51)) {
-                    (Some(centre), Some(radius), Some(start), Some(end)) => Shape::Arc { centre, radius, start, end },
+                    // (Angles past a turn are the same angle: a damaged file's 1e308 would else be
+                    // swept round that many times.)
+                    (Some(centre), Some(radius), Some(start), Some(end)) => Shape::Arc { centre, radius, start: start.rem_euclid(360.0), end: end.rem_euclid(360.0) },
                     _ => Shape::Other("ARC without its centre, radius or angles".into()),
                 },
                 "LWPOLYLINE" => lwpolyline(record),
@@ -1731,6 +1733,16 @@ mod tests {
         assert_eq!(d.entities[0].shape, Shape::Line { a: [1.0, 2.0], b: [3.0, 4.0] });
         assert_eq!(d.entities[1].shape, Shape::Circle { centre: [5.0, 5.0], radius: 2.5 });
         assert_eq!(d.units, Units::Unknown);
+    }
+
+    #[test]
+    fn an_arcs_angles_past_a_turn_are_read_within_one() {
+        // A damaged file's end angle of 1e308 degrees once swept the arc round that many times
+        // and ran out of memory.
+        let d = read(dxf("0\nARC\n8\n0\n10\n0\n20\n0\n40\n5\n50\n450\n51\n1e308\n").as_bytes()).unwrap();
+        let Shape::Arc { start, end, .. } = d.entities[0].shape else { panic!() };
+        assert_eq!(start, 90.0);
+        assert!((0.0..360.0).contains(&end));
     }
 
     #[test]

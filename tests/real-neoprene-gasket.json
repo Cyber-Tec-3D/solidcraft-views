@@ -1,0 +1,19 @@
+{
+  "entry": "drawing",
+  "description": "A gasket drawn in one view whose thickness is only in its note \"CUT FROM 3MM NEOPRENE SHEET\": made a solid 3 thick (before, neoprene was not taken for a material and it stayed a sketch).",
+  "file": "drawings/real/neoprene-gasket.dxf",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 8849.866505162448
+      }
+    },
+    "reply": {
+      "loss_report": {
+        "summary": "Made the part from its one view as a plate 3 mm thick (from the note on the drawing), cut 5 holes and placed 2 dimensions."
+      }
+    },
+    "tolerance": 1e-06
+  }
+}

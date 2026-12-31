@@ -1,0 +1,19 @@
+{
+  "entry": "drawing",
+  "description": "A flat pattern folded as sheet metal with two holes noted \"2x Ø6.6 THRU ⌵Ø10 X 90°\": both are countersunk from the face the view looks at, made while the sheet is unfolded and folded back up (before, sheet metal holes were left plain).",
+  "file": "drawings/real/countersunk-bracket.dxf",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 17775.409635589953
+      }
+    },
+    "reply": {
+      "loss_report": {
+        "summary": "Made the part from its one view as sheet metal 3 mm thick (from the note on the drawing), folded along 1 bend, cut 2 holes and 2 countersinks and placed 3 dimensions."
+      }
+    },
+    "tolerance": 1e-06
+  }
+}

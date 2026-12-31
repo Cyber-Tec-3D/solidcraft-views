@@ -1,0 +1,19 @@
+{
+  "entry": "drawing",
+  "description": "A plate with two 10 mm holes and a diameter dimension reading \"2-Ø10\", the count joined to the size by a dash as Japanese drawings write it: the holes stay 10 (they were cut 2 before).",
+  "file": "drawings/real/dash-count-plate.dxf",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 19214.601836602553
+      }
+    },
+    "reply": {
+      "loss_report": {
+        "summary": "Made the part from its one view as a plate 5 mm thick (from the note on the drawing), cut 2 holes and placed 3 dimensions."
+      }
+    },
+    "tolerance": 1e-06
+  }
+}

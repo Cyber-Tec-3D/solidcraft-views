@@ -1,0 +1,19 @@
+{
+  "entry": "drawing",
+  "description": "A block with four 6 mm holes and the note \"4-φ6 ↧8\" as Chinese drawings write it (the count joined by a dash, the Greek phi for the diameter sign): the holes are cut 8 deep (before, the note was not read and they went through).",
+  "file": "drawings/real/phi-note-block.dxf",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 47095.221315766146
+      }
+    },
+    "reply": {
+      "loss_report": {
+        "summary": "Made the part from its one view as a plate 20 mm thick (from the note on the drawing), cut 4 holes and placed 2 dimensions."
+      }
+    },
+    "tolerance": 1e-06
+  }
+}

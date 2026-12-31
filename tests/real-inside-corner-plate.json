@@ -1,0 +1,19 @@
+{
+  "entry": "drawing",
+  "description": "An L-shaped plate drawn with sharp corners and \"ALL INSIDE CORNERS R5\": only the notch's inside corner is filleted, the five outside corners left sharp (before, all six were).",
+  "file": "drawings/real/inside-corner-plate.dxf",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 28524.17040500095
+      }
+    },
+    "reply": {
+      "loss_report": {
+        "summary": "Made the part from its one view as a plate 5 mm thick (from the note on the drawing), cut 2 holes, filleted 1 corner and placed 2 dimensions."
+      }
+    },
+    "tolerance": 1e-06
+  }
+}

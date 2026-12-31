@@ -253,7 +253,7 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
         if sheet.is_some() {
             made += cuts.len();
         }
-        for cut in cuts.iter().filter(|_| turn.is_none() && sheet.is_none()) {
+        for cut in cuts.iter().filter(|_| turn.is_none()) {
             let Some(k) = steps.iter().position(|s| s.role == cut.role) else { continue };
             // A hole a note says is threaded: a point on its wall, halfway down, where the thread
             // is marked once the part is built.
@@ -285,6 +285,31 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
                         }
                     }
                 }
+            }
+            // (Sheet metal's base leaves its holes out: nothing to cut. Its threads, marked while
+            // it is unfolded, are where the drawing has them.)
+            if sheet.is_some() {
+                // Holes drawn once round a pitch circle: each copy's circle on the sketch, which
+                // the base leaves out as it does the holes drawn.
+                if let (Some((count, origin)), Kind::Hole { diameter }) = (cut.pattern, &cut.kind) {
+                    let centre = cut.circle.map(|(c, _)| c).or_else(|| {
+                        cut.entities.iter().find_map(|&e| match drawing.entities[e].shape {
+                            Shape::Circle { centre, .. } => Some(centre),
+                            _ => None,
+                        })
+                    });
+                    if let Some(c) = centre {
+                        let (dx, dy) = (c[0] - origin[0], c[1] - origin[1]);
+                        for n in 1..count {
+                            let a = std::f64::consts::TAU * n as f64 / count as f64;
+                            let p = [origin[0] + dx * a.cos() - dy * a.sin(), origin[1] + dx * a.sin() + dy * a.cos()];
+                            let at = steps[k].placement.place(p);
+                            let r = diameter / 2.0 * steps[k].placement.scale;
+                            steps[k].sketch.circle(at, r, false);
+                        }
+                    }
+                }
+                continue;
             }
             // A circle no line draws (a counterbore only a note gives): drawn on the view's
             // sketch for this cut.
@@ -865,6 +890,52 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
                     features.push(fold);
                     next_id += 1;
                 }
+                // Countersinks (the base leaves the holes out, so nothing else cuts them): each a
+                // chamfer on its hole's top edge, made while the sheet is unfolded, where every
+                // hole is where the drawing has it, then folded back up.
+                let circle_of = |c: &Cut| {
+                    c.circle.or_else(|| {
+                        c.entities.iter().find_map(|&e| match drawing.entities[e].shape {
+                            Shape::Circle { centre, radius } => Some((centre, 2.0 * radius)),
+                            _ => None,
+                        })
+                    })
+                };
+                let t = layout.thickness.map(|(t, _)| t * scale);
+                let sinks: Vec<([f64; 3], f64, f64)> = cuts
+                    .iter()
+                    .filter_map(|c| match c.kind {
+                        Kind::Countersink { diameter, angle } => Some((c, diameter, angle)),
+                        _ => None,
+                    })
+                    .filter_map(|(c, diameter, angle)| {
+                        let (centre, _) = circle_of(c)?;
+                        // Its hole: the cut round the same centre, smaller.
+                        let hole = cuts.iter().filter(|h| matches!(h.kind, Kind::Hole { .. })).filter_map(circle_of).filter(|(hc, d)| (hc[0] - centre[0]).hypot(hc[1] - centre[1]) < 1e-3 * diameter.max(1.0) && *d < diameter).map(|(_, d)| d).next()?;
+                        let w = crate::features::world(view, centre);
+                        // (A point on the edge off the hole's seam, at 45°: on the seam, once the
+                        // thickness changes and the point is no longer on the edge, the app takes
+                        // the seam's edge, which cannot be cut.)
+                        let r = hole / 2.0 * scale * std::f64::consts::FRAC_1_SQRT_2;
+                        let edge = [w[0] * scale + r, w[1] * scale + r, t?];
+                        Some((edge, (diameter - hole) / 2.0 * scale, angle))
+                    })
+                    .collect();
+                if !sinks.is_empty() {
+                    features.push(json!({"type": "sheet_unfold", "id": next_id, "name": "Unfold", "suppressed": false}));
+                    next_id += 1;
+                    for (n, (edge, width, angle)) in sinks.iter().enumerate() {
+                        let mut chamfer = json!({"distance": format!("{width}"), "edges": [edge], "id": next_id, "name": format!("Countersink {}", n + 1), "suppressed": false, "type": "chamfer"});
+                        // (Its cone's side, from the face: square to it less half the angle.)
+                        if (angle - 90.0).abs() > 1e-6 {
+                            chamfer["angle"] = json!(format!("{} deg", 90.0 - angle / 2.0));
+                        }
+                        features.push(chamfer);
+                        next_id += 1;
+                    }
+                    features.push(json!({"type": "sheet_unfold", "id": next_id, "name": "Fold back up", "refold": true, "suppressed": false}));
+                    next_id += 1;
+                }
                 continue;
             }
             write_extrude(&extrudes[e], sketch_id, &mut next_id, &mut next_param, &mut features, &mut linked);
@@ -1060,6 +1131,21 @@ pub fn dimension_value(measured: Option<f64>, text: Option<&str>) -> Option<f64>
         if (rest.starts_with('x') || rest.starts_with('×')) && rest.chars().nth(1).is_some_and(|c| c == ' ' || c == '%' || c == 'ø' || c == 'r' || c == '.' || c.is_ascii_digit()) {
             let skip = t.len() - rest.len() + rest.chars().next().unwrap().len_utf8();
             t = t[skip..].trim_start().to_string();
+        }
+    }
+    // A count joined by a dash, as Japanese and Chinese drawings write it: "2-Ø10", "8-R2", "4-M6".
+    // (Not a fraction's "1-1/2": a sign or a letter follows the dash.)
+    {
+        let digits = t.chars().take_while(|c| c.is_ascii_digit()).count();
+        if digits > 0 {
+            let rest = t[digits..].trim_start();
+            if let Some(after) = rest.strip_prefix('-') {
+                let after = after.trim_start();
+                let upper = after.to_uppercase();
+                if ["R", "Ø", "⌀", "%%C", "M", "DIA", "PHI", "Φ"].iter().any(|k| upper.starts_with(k)) && after.chars().any(|c| c.is_ascii_digit()) {
+                    t = after.to_string();
+                }
+            }
         }
     }
     // A count in words in front: "4 OFF Ø6", "4 HOLES Ø6", "2 PLCS R3", the size after it.
@@ -2733,6 +2819,11 @@ mod tests {
         // A number and a word that is no count keep the number.
         assert_eq!(dimension_value(Some(9.9), Some("10 OFFSET")), Some(10.0));
         assert_eq!(dimension_value(Some(9.9), Some("4 OFF")), Some(4.0));
+        // A count joined by a dash.
+        assert_eq!(dimension_value(Some(2.1), Some("8-R2")), Some(2.0));
+        assert_eq!(dimension_value(Some(9.9), Some("2-Ø10")), Some(10.0));
+        assert_eq!(dimension_value(Some(9.9), Some("4- %%c10")), Some(10.0));
+        assert_eq!(dimension_value(Some(1.4), Some("1-1/2")), Some(1.5));
         assert_eq!(dimension_value(Some(2.9), Some("%%c3.000 B.C.")), Some(3.0));
         assert_eq!(dimension_value(Some(10.9), Some("%%c11 \\X4 DEEP")), Some(11.0));
         assert_eq!(dimension_value(Some(29.0), Some("{\\fArial;30}")), Some(30.0));

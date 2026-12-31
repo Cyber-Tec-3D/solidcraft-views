@@ -307,9 +307,10 @@ impl Report {
             }
         }
         // A note rounding every corner, on a part folded as sheet metal: not done there yet.
-        if let (true, Some((chamfer, size))) = (built.folds > 0, crate::fillets::corner_note(drawing)) {
+        // (Rounded while the sheet is unfolded; said when none could be.)
+        if let (true, Some((chamfer, size))) = (built.folds > 0 && built.fillets.is_empty(), crate::fillets::corner_note(drawing)) {
             let what = if chamfer { format!("chamfers every corner {}", self.size(&[size])) } else { format!("rounds every corner to radius {}", self.size(&[size])) };
-            item("dropped", "Corners not rounded", file.into(), format!("The drawing's note {what}, but the corners of a part made as sheet metal are not rounded yet: they are left sharp."), "corners-sheet");
+            item("dropped", "Corners not rounded", file.into(), format!("The drawing's note {what}, but its corners could not be rounded on the part made as sheet metal: they are left sharp."), "corners-sheet");
         }
         if layout.unnoted_bends > 0 && layout.flat() {
             item("dropped", "Bends not folded", file.into(), format!("{} with no note saying which way and how far it bends (\"UP 90°\", \"DOWN 45° R2\"): left flat.", plural(layout.unnoted_bends, "bend line")), "bend-unnoted");

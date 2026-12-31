@@ -1,0 +1,19 @@
+{
+  "entry": "drawing",
+  "description": "A block with a hole drawn at its tap drill and the note \"M6 x 12 DEEP\" whose leader is plain lines (an exploded leader, no LEADER entity): the note is the hole's, so it is cut 12 deep and marked M6 (before, the note was for no hole and it went through).",
+  "file": "drawings/real/exploded-leader-block.dxf",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 47764.380550980764
+      }
+    },
+    "reply": {
+      "loss_report": {
+        "summary": "Made the part from its one view as a plate 20 mm thick (from the note on the drawing), cut 1 hole and placed 2 dimensions."
+      }
+    },
+    "tolerance": 1e-06
+  }
+}

@@ -35,6 +35,8 @@ PICKS = [
     ("corner-note-plate", "real-corner-note-plate", "real/corner-note-plate.dxf"),
     ("spur-gear", "real-spur-gear", "real/spur-gear.dxf"),
     ("end-chamfer-shaft", "real-end-chamfer-shaft", "real/end-chamfer-shaft.dxf"),
+    ("corner-note-bracket", "real-corner-note-bracket", "real/corner-note-bracket.dxf"),
+    ("countersunk-bracket", "real-countersunk-bracket", "real/countersunk-bracket.dxf"),
 ]
 
 

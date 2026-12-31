@@ -1,0 +1,19 @@
+{
+  "entry": "drawing",
+  "description": "An inch block with two holes drawn at their .201 drill size and the note \"2X .201 DRILL x .75 DP\" (no diameter sign): the holes are cut .75 deep, not through.",
+  "file": "drawings/real/inch-drill-block.dxf",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 97542.42027431904
+      }
+    },
+    "reply": {
+      "loss_report": {
+        "summary": "Made the part from its one view as a plate 25.4 mm thick (from the note on the drawing), cut 2 holes and placed 2 dimensions."
+      }
+    },
+    "tolerance": 1e-06
+  }
+}

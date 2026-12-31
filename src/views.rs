@@ -1225,8 +1225,11 @@ fn thickness_in(text: &str) -> Option<(f64, Option<f64>)> {
     let t = text.to_ascii_uppercase();
     let mut words: Vec<String> = Vec::new();
     let mut kind = 0u8;
-    for c in t.chars() {
-        let k = if c.is_ascii_digit() || ((c == '.' || c == ',' || c == '/') && kind == 2) {
+    let chars: Vec<char> = t.chars().collect();
+    for (j, &c) in chars.iter().enumerate() {
+        // (A decimal point starts a number too, ".5" as inch drawings write a half.)
+        let leading_point = c == '.' && kind != 2 && chars.get(j + 1).is_some_and(|d| d.is_ascii_digit());
+        let k = if c.is_ascii_digit() || leading_point || ((c == '.' || c == ',' || c == '/') && kind == 2) {
             2
         } else if c.is_ascii_alphabetic() {
             1
@@ -1293,9 +1296,10 @@ fn thickness_in(text: &str) -> Option<(f64, Option<f64>)> {
     // A material note: one length in millimetres with the sheet or plate's material, "10mm MS
     // PLATE", "3MM ALUMINIUM SHEET", "MATL: 304 SS 1.2MM", "5 mm acrylic". Not a hole's or a
     // size's note (a diameter, a depth, "100 X 50").
-    const MATERIALS: [&str; 29] = [
+    const MATERIALS: [&str; 44] = [
         "PLATE", "SHEET", "MATERIAL", "MATL", "MS", "MILD", "STEEL", "ALI", "ALU", "ALUM", "ALUMINIUM", "ALUMINUM", "SS", "STAINLESS", "GALV", "ZINTEC",
         "ACRYLIC", "PERSPEX", "PLY", "PLYWOOD", "MDF", "HDPE", "ACETAL", "DELRIN", "NYLON", "BRASS", "COPPER", "POLYCARBONATE", "PVC",
+        "RUBBER", "NEOPRENE", "CORK", "FELT", "FOAM", "GASKET", "LEATHER", "PTFE", "UHMW", "POLYPROPYLENE", "TUFNOL", "G10", "FR4", "CARBON", "TITANIUM",
     ];
     let holey = ["Ø", "%%C", "DIA", "HOLE", "THRU", "DEEP", "DEPTH", "TAP", "R"].iter().any(|k| t.split(|c: char| !c.is_alphanumeric() && c != '%' && c != 'Ø').any(|w| w == *k || (k.len() > 1 && w.starts_with(k))));
     // (A radius or a thread, "R5", "M6".)
@@ -1749,6 +1753,10 @@ mod tests {
         assert_eq!(t("FINISH ZINC PLATE"), None);
         assert_eq!(t("T 6"), None);
         assert_eq!(t("4 HOLES DIA 8"), None);
+        // A number with no whole part, as inch drawings write it.
+        assert_eq!(t("THK .5"), Some((0.5, None)));
+        assert_eq!(t(".25 THK"), Some((0.25, None)));
+        assert_eq!(t("PLATE .375\""), Some((0.375, Some(25.4))));
         // A sheet's gauge.
         assert_eq!(gauge_in("16 GA"), Some(16));
         assert_eq!(gauge_in("MATERIAL: 14GA MILD STEEL"), Some(14));
@@ -1772,6 +1780,8 @@ mod tests {
         assert_eq!(t("MATL: 304 SS 1.2MM"), Some((1.2, Some(1.0))));
         assert_eq!(t("5 mm acrylic"), Some((5.0, Some(1.0))));
         assert_eq!(t("3mm S/S"), Some((3.0, Some(1.0))));
+        assert_eq!(t("USE 2MM OR 3/32\" ADHESIVE BACKED RUBBER."), Some((2.0, Some(1.0))));
+        assert_eq!(t("3MM NEOPRENE GASKET"), Some((3.0, Some(1.0))));
         // Not a hole's or a size's note, and not two lengths.
         assert_eq!(t("Ø10 MM HOLES IN STEEL"), None);
         assert_eq!(t("100 X 50 X 6 MM STEEL"), None);

@@ -65,7 +65,22 @@ pub fn plain(text: &str) -> String {
             _ => out.push(c),
         }
     }
-    let mut s = out.replace("%%c", "Ø").replace("%%C", "Ø").replace('⌀', "Ø").replace("%%d", "°").replace("%%D", "°");
+    // (The diameter sign as fonts and drawings write it: AutoCAD's %%c, the diameter sign ⌀, the
+    // empty-set sign ∅ many fonts draw it with, a small ø, and the Greek phi Chinese drawings use,
+    // where a number follows.)
+    let mut s = out.replace("%%c", "Ø").replace("%%C", "Ø").replace(['⌀', '∅', 'ø'], "Ø").replace("%%d", "°").replace("%%D", "°");
+    for phi in ['φ', 'Φ', 'ϕ'] {
+        let mut t = String::new();
+        let mut it = s.chars().peekable();
+        while let Some(c) = it.next() {
+            if c == phi && it.peek().is_some_and(|n| n.is_ascii_digit() || *n == '.' || *n == ' ') {
+                t.push('Ø');
+            } else {
+                t.push(c);
+            }
+        }
+        s = t;
+    }
     s = s.split_whitespace().collect::<Vec<_>>().join(" ");
     s
 }
@@ -116,6 +131,40 @@ pub fn upper_aligned(s: &str) -> String {
 /// The number at the start of `s` (after spaces), and how many bytes it took.
 fn number_at(s: &str) -> Option<(f64, usize)> {
     crate::geom::number_at(s)
+}
+
+/// The last number at the end of `t`: "4", "6.5", ".201", a fraction "1/4" or "1 1/4".
+fn last_number(t: &str) -> Option<f64> {
+    let ws: Vec<&str> = t.split_whitespace().collect();
+    let w = *ws.last()?;
+    let one = |w: &str| -> Option<f64> {
+        if let Some((a, b)) = w.split_once('/') {
+            let (a, b) = (a.parse::<f64>().ok()?, b.parse::<f64>().ok()?);
+            return (b > 0.0 && a.fract() == 0.0 && b.fract() == 0.0).then(|| a / b);
+        }
+        w.parse::<f64>().ok()
+    };
+    let v = one(w)?;
+    // "1 1/4": a whole number before the fraction.
+    match ws.len().checked_sub(2).map(|k| ws[k]) {
+        Some(whole) if w.contains('/') && whole.chars().all(|c| c.is_ascii_digit()) => whole.parse::<f64>().ok().map(|n| n + v),
+        _ => Some(v),
+    }
+}
+
+/// A unified screw thread written as its size and pitch alone, "1/4-20" or "#10-32": with its
+/// series (UNC or UNF), for the standard sizes only.
+fn unified_series(word: &str) -> Option<String> {
+    const UNC: [&str; 17] = ["#2-56", "#4-40", "#5-40", "#6-32", "#8-32", "#10-24", "#12-24", "1/4-20", "5/16-18", "3/8-16", "7/16-14", "1/2-13", "9/16-12", "5/8-11", "3/4-10", "7/8-9", "1-8"];
+    const UNF: [&str; 16] = ["#2-64", "#4-48", "#6-40", "#8-36", "#10-32", "#12-28", "1/4-28", "5/16-24", "3/8-24", "7/16-20", "1/2-20", "9/16-18", "5/8-18", "3/4-16", "7/8-14", "1-12"];
+    let w = word.trim_end_matches(|c: char| c == ',' || c == '.').replace('"', "");
+    // (A class after the pitch, "1/4-20-2B", is not part of it.)
+    let w: String = w.splitn(3, '-').take(2).collect::<Vec<_>>().join("-");
+    let numbered = if w.starts_with('#') { w.clone() } else { format!("#{w}") };
+    if let Some(u) = UNC.iter().find(|u| **u == w || **u == numbered) {
+        return Some(format!("{u} UNC"));
+    }
+    UNF.iter().find(|u| **u == w || **u == numbered).map(|u| format!("{u} UNF"))
 }
 
 /// A note's thread as SolidCraft's Thread writes its size: "M6", "M6x1", "#10-24 UNC",
@@ -259,7 +308,9 @@ fn read(text: &str) -> Option<Callout> {
         }
         let rest = &w[digits.len()..];
         let n: usize = digits.parse().unwrap_or(0);
-        if (rest == "X" || rest == "×") || (rest.is_empty() && words.get(k + 1).is_some_and(|x| *x == "X" || *x == "×" || x.starts_with("HOLE") || ["OFF", "PLCS", "PLCS.", "PLC", "PLACES", "PL", "PL."].contains(x))) {
+        // ("2-Ø10", "4-M6": a count joined by a dash, as Japanese and Chinese drawings write it.)
+        let dashed = rest.strip_prefix('-').is_some_and(|r| r.starts_with('Ø') || r.starts_with('⌀') || (r.starts_with('M') && r[1..].starts_with(|ch: char| ch.is_ascii_digit())));
+        if dashed || (rest == "X" || rest == "×") || (rest.is_empty() && words.get(k + 1).is_some_and(|x| *x == "X" || *x == "×" || x.starts_with("HOLE") || ["OFF", "PLCS", "PLCS.", "PLC", "PLACES", "PL", "PL."].contains(x))) {
             c.count = Some(n).filter(|&n| n > 0);
             break;
         }
@@ -273,12 +324,20 @@ fn read(text: &str) -> Option<Callout> {
             let after = &upper[i + 3..];
             let after = after.trim_start_matches(['.', 'M', 'E', 'T', 'R']);
             c.diameter = number_at(after).map(|(v, _)| v).or_else(|| {
-                // "4 DIA" / "4mm dia": the number before it.
-                let before = upper[..i].trim_end().trim_end_matches("MM").trim_end();
-                let n: String = before.chars().rev().take_while(|ch| ch.is_ascii_digit() || *ch == '.').collect::<Vec<_>>().into_iter().rev().collect();
-                n.parse().ok()
+                // "4 DIA" / "4mm dia" / "1/4 DIA": the number before it.
+                last_number(upper[..i].trim_end().trim_end_matches("MM").trim_end())
             });
         }
+    }
+    // An inch drawing's drill size with no sign: ".201 DRILL", "DRILL .201", ".397 THRU". (Not a
+    // count, "4 THRU" being no size, so only a number with a decimal point or a fraction.)
+    if c.diameter.is_none() && c.thread.is_none() {
+        let ws: Vec<&str> = upper.split(|ch: char| ch.is_whitespace() || ch == ',').filter(|w| !w.is_empty()).collect();
+        let sized = |w: &str| (w.contains('.') || w.contains('/')).then(|| number_at(w).filter(|(_, used)| *used == w.len()).map(|(v, _)| v)).flatten().filter(|v| *v > 0.0);
+        c.diameter = ws.windows(2).find_map(|p| {
+            let word = p[1].trim_end_matches('.');
+            (["DRILL", "THRU", "THROUGH", "DR", "REAM"].contains(&word)).then(|| sized(p[0])).flatten()
+        }).or_else(|| ws.windows(2).find_map(|p| (p[0] == "DRILL" || p[0] == "REAM").then(|| sized(p[1])).flatten()));
     }
     // A depth: "↧6", "DEPTH 6.7", "DP 6", "6 DEEP".
     if let Some(i) = s.find('↧') {
@@ -310,7 +369,12 @@ fn read(text: &str) -> Option<Callout> {
     c.through = ["THRU", "THROUGH", "THRO'"].iter().any(|k| upper.contains(k)) && !upper.contains("ONE SIDE");
     // A thread: "M3", "M3x0.5", "M10" (a word of its own), "10-24 UNC", or a tap.
     for w in s.split([' ', ',', '(', ')']) {
-        // (A tolerance class after a dash, "M6x1.0-6H", is not part of the size.)
+        // (A count before a dash, "4-M6", and a tolerance class after one, "M6x1.0-6H", are not
+        // part of the size.)
+        let w = match w.split_once('-') {
+            Some((n, rest)) if !n.is_empty() && n.chars().all(|ch| ch.is_ascii_digit()) => rest,
+            _ => w,
+        };
         let w = w.split('-').next().unwrap_or(w);
         let w2 = w.to_uppercase();
         if let Some(rest) = w2.strip_prefix('M') {
@@ -326,6 +390,9 @@ fn read(text: &str) -> Option<Callout> {
         let unified = ws.iter().position(|w| ["UNC", "UNF", "UNEF"].iter().any(|u| w.to_uppercase().trim_end_matches(|ch: char| ch == '-' || ch.is_ascii_alphanumeric() && ch != 'C' && ch != 'F').starts_with(u)));
         if let Some(k) = unified.filter(|&k| k > 0 && ws[k - 1].contains('-') && ws[k - 1].chars().next().is_some_and(|ch| ch.is_ascii_digit() || ch == '#')) {
             c.thread = Some(format!("{} {}", ws[k - 1], ws[k]));
+        } else if let Some(t) = ws.iter().find_map(|w| unified_series(w)) {
+            // "1/4-20 TAP", "#10-32 THRU": a standard size and pitch, its series known from them.
+            c.thread = Some(t);
         } else if upper.split(|ch: char| !ch.is_ascii_alphanumeric() && ch != '&').any(|w| w == "TAP" || w == "TAPPED" || w == "D&T") {
             c.thread = Some("tapped".into());
         }
@@ -339,6 +406,22 @@ fn read(text: &str) -> Option<Callout> {
 
 /// The hole callouts on a drawing, each with its leader's tip where a LEADER starts by it.
 pub fn find(drawing: &Drawing) -> Vec<Callout> {
+    let lines: Vec<(Point, Point)> = drawing
+        .entities
+        .iter()
+        .filter_map(|e| match e.shape {
+            Shape::Line { a, b } if (a[0] - b[0]).hypot(a[1] - b[1]) > 1e-9 => Some((a, b)),
+            _ => None,
+        })
+        .collect();
+    let circles: Vec<(Point, f64)> = drawing
+        .entities
+        .iter()
+        .filter_map(|e| match e.shape {
+            Shape::Circle { centre, radius } => Some((centre, radius)),
+            _ => None,
+        })
+        .collect();
     let leaders: Vec<&Vec<Point>> = drawing
         .entities
         .iter()
@@ -362,10 +445,51 @@ pub fn find(drawing: &Drawing) -> Vec<Callout> {
                 let d = |p: Point| (p[0] - at[0]).hypot(p[1] - at[1]);
                 d(*a.last().unwrap()).total_cmp(&d(*b.last().unwrap()))
             })
-            .map(|l| l[0]);
+            .map(|l| l[0])
+            // Else a leader drawn as plain lines (exploded, as many programs export one): a
+            // line, or two or three joined end to end, from by the note out to its tip. Only
+            // for a note giving no diameter, which nothing else can place (one that gives a
+            // diameter goes to the holes of that size).
+            .or_else(|| c.diameter.is_none().then(|| plain_leader(&lines, &circles, near)).flatten());
         out.push(c);
     }
     out
+}
+
+/// A leader drawn as plain lines: from an end by the note (`near`), through up to two more lines
+/// joined end to end, the chain's far end, where it points into a circle (a hole's note's leader
+/// does; an outline's edge passing by the note does not). The one most nearly at a centre.
+fn plain_leader(lines: &[(Point, Point)], circles: &[(Point, f64)], near: impl Fn(Point) -> bool) -> Option<Point> {
+    let joined = |p: Point, q: Point| (p[0] - q[0]).hypot(p[1] - q[1]) < 1e-6;
+    let mut best: Option<(f64, Point)> = None;
+    for (i, &(a, b)) in lines.iter().enumerate() {
+        for (start, mut end) in [(a, b), (b, a)] {
+            if !near(start) || near(end) {
+                continue;
+            }
+            let mut len = (end[0] - start[0]).hypot(end[1] - start[1]);
+            let mut used = vec![i];
+            for _ in 0..2 {
+                let next = lines.iter().enumerate().find(|(j, (p, q))| !used.contains(j) && (joined(*p, end) || joined(*q, end)));
+                let Some((j, &(p, q))) = next else { break };
+                let far = if joined(p, end) { q } else { p };
+                // (Not back towards the note: a box round it, or the note's underline.)
+                if near(far) {
+                    break;
+                }
+                len += (far[0] - end[0]).hypot(far[1] - end[1]);
+                used.push(j);
+                end = far;
+            }
+            let _ = len;
+            // How far into a circle it points, as a share of the radius (within 1.5).
+            let into = circles.iter().map(|&(c, r)| (end[0] - c[0]).hypot(end[1] - c[1]) / r.max(1e-9)).fold(f64::MAX, f64::min);
+            if into <= 1.5 && best.is_none_or(|(b, _)| into < b) {
+                best = Some((into, end));
+            }
+        }
+    }
+    best.map(|(_, tip)| tip)
 }
 
 /// What part of a note a circle is: the hole itself, or the counterbore around it.
@@ -406,7 +530,12 @@ pub fn for_hole<'a>(callouts: &'a [Callout], centre: Point, diameter: f64, holes
     if let Some(c) = by_tip {
         return Some((c, part(c)));
     }
-    let same = |c: &&Callout| c.diameter.is_some_and(|d| close(diameter, d)) || c.counterbore.or(c.countersink).is_some_and(|(d, _)| close(diameter, d));
+    // (A thread's note with no diameter, "4x M6 TAP", is for the holes drawn the size of the one
+    // its leader points at: the tap drill drawn.)
+    let led_to_this_size = |c: &Callout| {
+        c.diameter.is_none() && c.thread.is_some() && c.count.is_some_and(|n| n > 1) && c.tip.is_some_and(|t| holes.iter().any(|&(h, d)| close(d, diameter) && (t[0] - h[0]).hypot(t[1] - h[1]) <= 1.5 * d / 2.0 + 1e-6))
+    };
+    let same = |c: &&Callout| c.diameter.is_some_and(|d| close(diameter, d)) || c.counterbore.or(c.countersink).is_some_and(|(d, _)| close(diameter, d)) || led_to_this_size(c);
     let matching: Vec<&Callout> = callouts.iter().filter(same).collect();
     let first = *matching.first()?;
     if matching.iter().all(|c| c.depth == first.depth && c.through == first.through && c.counterbore == first.counterbore && c.countersink == first.countersink) {
@@ -476,6 +605,28 @@ mod tests {
         assert!(!parse("%%C5 OR %%C1/4\"\\PTHRU ONE SIDE\\PDRAIN HOLE").is_some_and(|c| c.through));
         assert!(parse("L-BRACKET 100 x 72 x 60").is_none());
         assert!(parse("R2 (4x)").is_none());
+        // The diameter sign as other fonts and drawings write it.
+        for t in ["∅6 THRU", "⌀6 THRU", "φ6 THRU", "Φ6 THRU", "ø6 THRU", "\\U+2205 6 THRU"] {
+            assert_eq!(parse(t).map(|c| c.diameter), Some(Some(6.0)), "{t}");
+        }
+        // A count joined by a dash.
+        let c = parse("2-Ø10 THRU").unwrap();
+        assert_eq!((c.count, c.diameter, c.through), (Some(2), Some(10.0), true));
+        let c = parse("4-M6 THRU").unwrap();
+        assert_eq!((c.count, c.thread.as_deref()), (Some(4), Some("M6")));
+        // Inch notes: a fraction before DIA, a drill size with no sign, a thread by size and
+        // pitch alone.
+        assert_eq!(parse("1/4 DIA THRU").unwrap().diameter, Some(0.25));
+        let c = parse("2X .201 DRILL x .75 DP").unwrap();
+        assert_eq!((c.count, c.diameter, c.depth), (Some(2), Some(0.201), Some(0.75)));
+        assert_eq!(parse(".397 THRU").unwrap().diameter, Some(0.397));
+        assert_eq!(parse("DRILL .257 THRU").unwrap().diameter, Some(0.257));
+        assert_eq!(parse("1/4-20 TAP .50 DP").unwrap().thread.as_deref(), Some("1/4-20 UNC"));
+        assert_eq!(parse("#10-32 THRU").unwrap().thread.as_deref(), Some("#10-32 UNF"));
+        assert_eq!(parse("10-24 TAP THRU").unwrap().thread.as_deref(), Some("#10-24 UNC"));
+        // A count is no size, and a thread's note keeps its thread.
+        assert_eq!(parse("4 THRU"), None);
+        assert_eq!(parse("2X 1/4-20 THRU").unwrap().diameter, None);
         // Letters whose capitals are longer or several ("ß", the ligature "ﬁ" a PDF can give,
         // "İ"): read without splitting a character.
         for t in ["  ﬁ", " .MODΐ⌴ß\\POFF", " /MODİPLATE.{ﬁ", "Ø6 THRU ﬁNISH", "GROß Ø8 THRU"] {
@@ -533,5 +684,20 @@ mod tests {
         assert_eq!(for_hole(&notes, [15.0, 60.0], 11.0, &[]).map(|(_, p)| p), Some(Part::Counterbore));
         let notes = [parse("2x Ø6.6 THRU ⌵Ø12 X 90°").unwrap()];
         assert_eq!(for_hole(&notes, [0.0, 0.0], 12.0, &[]).map(|(_, p)| p), Some(Part::Countersink));
+        // "4x M6 TAP" (no diameter) on a leader to one of four holes drawn at 5: all four, not
+        // a hole of another size.
+        let mut tap = parse("4x M6 TAP THRU").unwrap();
+        tap.tip = Some([50.0, 30.0]);
+        let notes = vec![tap];
+        let holes = vec![([50.0, 30.0], 5.0), ([75.0, 30.0], 5.0), ([10.0, 15.0], 5.0), ([90.0, 50.0], 8.0)];
+        assert!(for_hole(&notes, [75.0, 30.0], 5.0, &holes).is_some());
+        assert!(for_hole(&notes, [10.0, 15.0], 5.0, &holes).is_some());
+        assert!(for_hole(&notes, [90.0, 50.0], 8.0, &holes).is_none());
+        // A leader drawn as plain lines: the chain from by the note into the hole, not the
+        // outline's edge that also passes by the note.
+        let lines = vec![([31.5, 21.5], [45.0, 33.0]), ([45.0, 33.0], [48.0, 33.0]), ([60.0, 40.0], [60.0, 0.0])];
+        let near = |p: Point| (p[0] - 48.0).abs() < 48.0 && (p[1] - 34.0).abs() < 8.0;
+        assert_eq!(plain_leader(&lines, &[([30.0, 20.0], 2.5)], near), Some([31.5, 21.5]));
+        assert_eq!(plain_leader(&lines, &[], near), None);
     }
 }

@@ -559,6 +559,74 @@ def material_note_plate():
     return doc
 
 
+def inch_drill_block():
+    """An inch drawing of a block 1" thick in one view, 3 x 2, with two holes drawn at their
+    .201 drill size and the American note "2X .201 DRILL x .75 DP" on a leader to one: no
+    diameter sign, so the size is the number before DRILL. The holes are .75 deep, not through.
+    Volume, in mm: (3 x 2 x 1 - 2 pi .1005^2 x .75) x 25.4^3."""
+    doc, msp = setup(units=1, metric=0, layers=[("OBJECT", "CONTINUOUS", 7)])
+    box_lines(msp, 0, 0, 3, 2, "OBJECT")
+    for x in (0.75, 2.25):
+        msp.add_circle((x, 1), 0.1005, dxfattribs={"layer": "OBJECT"})
+    msp.add_mtext("2X .201 DRILL x .75 DP", dxfattribs={"char_height": 0.1, "insert": (2.5, 1.8)})
+    msp.add_leader([(2.32, 1.07), (2.45, 1.75), (2.5, 1.75)])
+    dim(msp, (0, -0.4), (0, 0), (3, 0))
+    dim(msp, (-0.4, 0), (0, 0), (0, 2), angle=90)
+    msp.add_text("THK 1", dxfattribs={"height": 0.12, "insert": (0, 2.6)})
+    return doc
+
+
+def inch_thin_plate():
+    """An inch plate drawn in one view, 3 x 2 with two .25 holes, its thickness noted the way
+    inch drawings write a fraction of an inch, "THK .25" (no whole part): a quarter inch, not
+    25. Volume, in mm: (3 x 2 - 2 pi .125^2) x .25 x 25.4^3."""
+    doc, msp = setup(units=1, metric=0, layers=[("OBJECT", "CONTINUOUS", 7)])
+    box_lines(msp, 0, 0, 3, 2, "OBJECT")
+    for x in (0.75, 2.25):
+        msp.add_circle((x, 1), 0.125, dxfattribs={"layer": "OBJECT"})
+    dim(msp, (0, -0.4), (0, 0), (3, 0))
+    dim(msp, (-0.4, 0), (0, 0), (0, 2), angle=90)
+    msp.add_text("THK .25", dxfattribs={"height": 0.12, "insert": (0, 2.6)})
+    return doc
+
+
+def bolt_circle_flange():
+    """An inch flange drawn in one view, 4 across with a 1 bore and one .257 hole drawn, its note
+    "4X Ø.257 THRU EQUALLY SPACED ON Ø2.500 B.C." (a bolt circle, as American drawings say a
+    pitch circle) and "THK .5". No pitch circle is drawn: the hole lies the note's 2.5 across
+    from the bore's centre, round which it is patterned four times. Volume, in mm:
+    pi (2^2 - .5^2 - 4 x .1285^2) x .5 x 25.4^3."""
+    doc, msp = setup(units=1, metric=0, layers=[("OBJECT", "CONTINUOUS", 7), ("CENTRE", "CENTER", 1)])
+    c = (3, 3)
+    msp.add_circle(c, 2, dxfattribs={"layer": "OBJECT"})
+    msp.add_circle(c, 0.5, dxfattribs={"layer": "OBJECT"})
+    msp.add_circle((4.25, 3), 0.1285, dxfattribs={"layer": "OBJECT"})
+    line(msp, (0.8, 3), (5.2, 3), layer="CENTRE")
+    line(msp, (3, 0.8), (3, 5.2), layer="CENTRE")
+    msp.add_mtext("4X %%c.257 THRU EQUALLY SPACED ON %%c2.500 B.C.", dxfattribs={"char_height": 0.1, "insert": (4.6, 4.3)})
+    msp.add_leader([(4.34, 3.09), (4.5, 4.25), (4.6, 4.25)])
+    diameter(msp, c, 2, angle=135)
+    diameter(msp, c, 0.5, angle=225)
+    msp.add_text("THK .5", dxfattribs={"height": 0.12, "insert": (0, 5.6)})
+    return doc
+
+
+def neoprene_gasket():
+    """A gasket drawn in one view, an 80 ring with a 50 bore and four 6 mm bolt holes on a 66
+    circle, its thickness only in its note "CUT FROM 3MM NEOPRENE SHEET": made 3 thick. Volume:
+    pi (40^2 - 25^2 - 4 x 3^2) x 3."""
+    doc, msp = setup(layers=[("OBJECT", "CONTINUOUS", 7)])
+    c = (50, 50)
+    msp.add_circle(c, 40, dxfattribs={"layer": "OBJECT"})
+    msp.add_circle(c, 25, dxfattribs={"layer": "OBJECT"})
+    for a in (45, 135, 225, 315):
+        msp.add_circle((50 + 33 * math.cos(math.radians(a)), 50 + 33 * math.sin(math.radians(a))), 3, dxfattribs={"layer": "OBJECT"})
+    diameter(msp, c, 40, angle=10)
+    diameter(msp, c, 25, angle=200)
+    msp.add_text("CUT FROM 3MM NEOPRENE SHEET", dxfattribs={"height": 3.5, "insert": (0, 100)})
+    return doc
+
+
 def misread_thickness():
     """A plate 80 x 50, 10 thick, front and top views (third-angle), its thickness printed "14"
     (mistyped) beside 80 and 50 that agree, and a 10 mm hole. Printed without a scale note, its
@@ -1640,6 +1708,93 @@ def radius_sign_bracket():
     return doc
 
 
+def corner_note_bracket(note=True):
+    """A sheet metal bracket drawn as its flat pattern, 100 x 60 x 2 with two 8 mm holes and one
+    bend line 25 from an end noted "UP 90° R2", its corners drawn sharp with "ALL CORNERS R5".
+    All four corners of the blank are rounded, the flange's too (rounded while the sheet is
+    unfolded, then folded back up): its volume is the sharp part's less four corners'
+    (1 - pi/4) 5^2 x 2."""
+    doc, msp = setup(layers=[("OBJECT", "CONTINUOUS", 7), ("CENTRE", "CENTER", 1)])
+    box_lines(msp, 0, 0, 100, 60, "OBJECT")
+    for x in (50, 75):
+        msp.add_circle((x, 30), 4, dxfattribs={"layer": "OBJECT"})
+    line(msp, (25, 0), (25, 60), layer="CENTRE")
+    msp.add_text("UP 90%%d R2", dxfattribs={"height": 2.5, "insert": (26, 62)})
+    dim(msp, (0, -12), (0, 0), (100, 0))
+    dim(msp, (0, -6), (0, 0), (25, 0))
+    dim(msp, (-12, 0), (0, 0), (0, 60), angle=90)
+    msp.add_text("THK 2", dxfattribs={"height": 3.5, "insert": (0, 80)})
+    if note:
+        msp.add_text("ALL CORNERS R5", dxfattribs={"height": 3.5, "insert": (0, 74)})
+    return doc
+
+
+def countersunk_bracket():
+    """A sheet metal bracket drawn as its flat pattern, 100 x 60 x 3 with two 6.6 mm holes for
+    countersunk screws and the note "2x Ø6.6 THRU ⌵Ø10 X 90°" on a leader to one, one bend line
+    25 from an end noted "UP 90° R3". Both holes are countersunk (made while the sheet is
+    unfolded, then folded back up): the volume is the plain part's less two cones from 10 down
+    to 6.6, 1.7 deep."""
+    doc, msp = setup(layers=[("OBJECT", "CONTINUOUS", 7), ("CENTRE", "CENTER", 1)])
+    box_lines(msp, 0, 0, 100, 60, "OBJECT")
+    for x in (50, 75):
+        msp.add_circle((x, 30), 3.3, dxfattribs={"layer": "OBJECT"})
+    line(msp, (25, 0), (25, 60), layer="CENTRE")
+    msp.add_text("UP 90%%d R3", dxfattribs={"height": 2.5, "insert": (26, 62)})
+    msp.add_mtext("2x %%c6.6 THRU \\U+2335%%c10 X 90%%d", dxfattribs={"char_height": 2.5, "insert": (80, 50)})
+    msp.add_leader([(77.3, 32.3), (78, 49), (80, 49)])
+    dim(msp, (0, -12), (0, 0), (100, 0))
+    dim(msp, (0, -6), (0, 0), (25, 0))
+    dim(msp, (-12, 0), (0, 0), (0, 60), angle=90)
+    msp.add_text("THK 3", dxfattribs={"height": 3.5, "insert": (0, 80)})
+    return doc
+
+
+def tapped_bracket():
+    """A sheet metal bracket drawn as its flat pattern, 100 x 60 x 3, one bend line 25 from an end
+    noted "UP 90° R3", with four holes drawn at their 5 mm tap drill, two on the panel and two on
+    the flange (10 from its end), and "4x M6 TAP THRU" on a leader to one. All four are marked as
+    M6 threads (marked while the sheet is unfolded, then folded back up: the flange's holes move as
+    it folds), the holes cut at their drawn size."""
+    doc, msp = setup(layers=[("OBJECT", "CONTINUOUS", 7), ("CENTRE", "CENTER", 1)])
+    box_lines(msp, 0, 0, 100, 60, "OBJECT")
+    for x in (50, 75):
+        msp.add_circle((x, 30), 2.5, dxfattribs={"layer": "OBJECT"})
+    for y in (15, 45):
+        msp.add_circle((10, y), 2.5, dxfattribs={"layer": "OBJECT"})
+    line(msp, (25, 0), (25, 60), layer="CENTRE")
+    msp.add_text("UP 90%%d R3", dxfattribs={"height": 2.5, "insert": (26, 62)})
+    msp.add_mtext("4x M6 TAP THRU", dxfattribs={"char_height": 2.5, "insert": (80, 50)})
+    msp.add_leader([(76.8, 31.8), (78, 49), (80, 49)])
+    dim(msp, (0, -12), (0, 0), (100, 0))
+    dim(msp, (0, -6), (0, 0), (25, 0))
+    dim(msp, (-12, 0), (0, 0), (0, 60), angle=90)
+    msp.add_text("THK 3", dxfattribs={"height": 3.5, "insert": (0, 80)})
+    return doc
+
+
+def pcd_bracket():
+    """A sheet metal mounting plate drawn as its flat pattern, 120 x 100 x 2: a 40 bore, one 6
+    mm hole drawn on its pitch circle with "6x Ø6 THRU EQ SP ON 60 PCD", and a bend line 20 from
+    one end noted "UP 90° R2". All six holes are cut round the bore's centre (each copy's circle
+    on the sheet's sketch), then the flange folded: the volume is the part with one hole less five
+    more, pi 3^2 x 2 each."""
+    doc, msp = setup(layers=[("OBJECT", "CONTINUOUS", 7), ("CENTRE", "CENTER", 1)])
+    box_lines(msp, 0, 0, 120, 100, "OBJECT")
+    msp.add_circle((50, 50), 20, dxfattribs={"layer": "OBJECT"})
+    msp.add_circle((80, 50), 3, dxfattribs={"layer": "OBJECT"})
+    msp.add_circle((50, 50), 30, dxfattribs={"layer": "CENTRE"})
+    line(msp, (100, 0), (100, 100), layer="CENTRE")
+    msp.add_text("UP 90%%d R2", dxfattribs={"height": 2.5, "insert": (101, 102)})
+    msp.add_mtext("6x %%c6 THRU EQ SP ON 60 PCD", dxfattribs={"char_height": 2.5, "insert": (86, 74)})
+    msp.add_leader([(82.0, 52.0), (85, 73), (86, 73)])
+    dim(msp, (0, -12), (0, 0), (120, 0))
+    dim(msp, (0, -6), (0, 0), (100, 0))
+    dim(msp, (-12, 0), (0, 0), (0, 100), angle=90)
+    msp.add_text("THK 2", dxfattribs={"height": 3.5, "insert": (0, 115)})
+    return doc
+
+
 def flat_channel():
     """A sheet metal channel drawn as its flat pattern: a 120 x 80 blank with four 5 mm holes,
     two bend lines as centre lines 20 in from each long side, no note on either, and in the
@@ -1836,6 +1991,56 @@ def cbore_words_plate():
     return doc
 
 
+def dash_count_plate():
+    """A plate drawn in one view the Japanese way: 80 x 50 with two 10 mm holes, one diameter
+    dimension reading "2-Ø10" (the count joined to the size by a dash) and "THK 5". The holes are
+    10, not 2. Volume: (80 x 50 - 2 pi 5^2) x 5."""
+    doc, msp = setup(layers=[("OBJECT", "CONTINUOUS", 7)])
+    box_lines(msp, 0, 0, 80, 50, "OBJECT")
+    for x in (20, 60):
+        msp.add_circle((x, 25), 5, dxfattribs={"layer": "OBJECT"})
+    diameter(msp, (60, 25), 5, angle=45, text="2-%%c10")
+    dim(msp, (0, -12), (0, 0), (80, 0))
+    dim(msp, (-12, 0), (0, 0), (0, 50), angle=90)
+    msp.add_text("THK 5", dxfattribs={"height": 3.5, "insert": (0, 70)})
+    return doc
+
+
+def exploded_leader_block():
+    """A block 20 thick drawn in one view, 60 x 40, with a hole drawn at its 5 mm tap drill and
+    the note "M6 x 12 DEEP" whose leader is drawn as plain lines (a slanted line and a landing,
+    as programs export an exploded leader), with no LEADER entity. The note is the hole's: it is
+    cut 12 deep, not through, and marked M6. Volume: 60 x 40 x 20 less pi 2.5^2 x 12."""
+    doc, msp = setup(layers=[("OBJECT", "CONTINUOUS", 7), ("DIM", "CONTINUOUS", 3)])
+    box_lines(msp, 0, 0, 60, 40, "OBJECT")
+    msp.add_circle((30, 20), 2.5, dxfattribs={"layer": "OBJECT"})
+    msp.add_text("M6 x 12 DEEP", dxfattribs={"height": 2.5, "insert": (48, 34)})
+    line(msp, (31.5, 21.5), (45, 33), layer="DIM")
+    line(msp, (45, 33), (48, 33), layer="DIM")
+    dim(msp, (0, -12), (0, 0), (60, 0))
+    dim(msp, (-12, 0), (0, 0), (0, 40), angle=90)
+    msp.add_text("THK 20", dxfattribs={"height": 3.5, "insert": (0, 60)})
+    return doc
+
+
+def phi_note_block():
+    """A block 20 thick drawn in one view the way Chinese drawings write a hole note: 60 x 40
+    with four 6 mm holes and "4-φ6 ↧8" on a leader to one (the count joined by a dash, the Greek
+    phi for the diameter sign). The holes are 8 deep, not through. Volume:
+    60 x 40 x 20 less 4 pi 3^2 x 8."""
+    doc, msp = setup(layers=[("OBJECT", "CONTINUOUS", 7)])
+    box_lines(msp, 0, 0, 60, 40, "OBJECT")
+    for x in (12, 48):
+        for y in (10, 30):
+            msp.add_circle((x, y), 3, dxfattribs={"layer": "OBJECT"})
+    msp.add_mtext("4-\\U+03C66 \\U+21A78", dxfattribs={"char_height": 2.5, "insert": (52, 38)})
+    msp.add_leader([(50.0, 32.0), (51, 37), (52, 37)])
+    dim(msp, (0, -12), (0, 0), (60, 0))
+    dim(msp, (-12, 0), (0, 0), (0, 40), angle=90)
+    msp.add_text("THK 20", dxfattribs={"height": 3.5, "insert": (0, 60)})
+    return doc
+
+
 def corner_note_plate():
     """A plate drawn in one view with sharp corners, as laser cutting drawings often are: an
     L-shaped outline 100 x 70 (a 40 x 30 notch off one corner) with two 8 mm holes, "THK 5" and
@@ -1852,6 +2057,24 @@ def corner_note_plate():
     dim(msp, (-12, 0), (0, 0), (0, 70), angle=90)
     msp.add_text("THK 5", dxfattribs={"height": 3.5, "insert": (0, 90)})
     msp.add_text("ALL CORNERS R5", dxfattribs={"height": 3.5, "insert": (0, 84)})
+    return doc
+
+
+def inside_corner_plate():
+    """The L-shaped plate of corner_note_plate (100 x 70 with a 40 x 30 notch, two 8 mm holes,
+    "THK 5") noted "ALL INSIDE CORNERS R5": only the notch's inside corner is filleted, the five
+    outside corners left sharp. Volume: (100 x 70 - 40 x 30 - 2 pi 4^2) x 5 plus (1 - pi/4) 5^2
+    x 5 at the inside corner."""
+    doc, msp = setup(layers=[("OBJECT", "CONTINUOUS", 7)])
+    pts = [(0, 0), (100, 0), (100, 40), (60, 40), (60, 70), (0, 70)]
+    for a, b in zip(pts, pts[1:] + pts[:1]):
+        line(msp, a, b, layer="OBJECT")
+    for x in (20, 80):
+        msp.add_circle((x, 20), 4, dxfattribs={"layer": "OBJECT"})
+    dim(msp, (0, -12), (0, 0), (100, 0))
+    dim(msp, (-12, 0), (0, 0), (0, 70), angle=90)
+    msp.add_text("THK 5", dxfattribs={"height": 3.5, "insert": (0, 90)})
+    msp.add_text("ALL INSIDE CORNERS R5", dxfattribs={"height": 3.5, "insert": (0, 84)})
     return doc
 
 
@@ -1970,6 +2193,10 @@ DRAWINGS = {
     "plain-layers-bush": plain_layers_bush,
     "flat-bracket": flat_bracket,
     "radius-sign-bracket": radius_sign_bracket,
+    "corner-note-bracket": corner_note_bracket,
+    "countersunk-bracket": countersunk_bracket,
+    "tapped-bracket": tapped_bracket,
+    "pcd-bracket": pcd_bracket,
     "flat-channel": flat_channel,
     "pcd-flange": pcd_flange,
     "pcd-tapped-flange": pcd_tapped_flange,
@@ -1980,7 +2207,11 @@ DRAWINGS = {
     "gauge-bracket": gauge_bracket,
     "thread-class-plate": thread_class_plate,
     "cbore-words-plate": cbore_words_plate,
+    "dash-count-plate": dash_count_plate,
+    "exploded-leader-block": exploded_leader_block,
+    "phi-note-block": phi_note_block,
     "corner-note-plate": corner_note_plate,
+    "inside-corner-plate": inside_corner_plate,
     "typ-corner-plate": typ_corner_plate,
     "chamfer-corner-plate": chamfer_corner_plate,
     "spur-gear": spur_gear,
@@ -1990,6 +2221,10 @@ DRAWINGS = {
     "turned-bush": turned_bush,
     "ligature-note-plate": ligature_note_plate,
     "material-note-plate": material_note_plate,
+    "inch-drill-block": inch_drill_block,
+    "inch-thin-plate": inch_thin_plate,
+    "bolt-circle-flange": bolt_circle_flange,
+    "neoprene-gasket": neoprene_gasket,
     "misread-thickness": misread_thickness,
 }
 

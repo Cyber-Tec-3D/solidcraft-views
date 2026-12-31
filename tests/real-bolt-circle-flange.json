@@ -1,0 +1,19 @@
+{
+  "entry": "drawing",
+  "description": "An inch flange with one hole drawn and the note \"4X Ø.257 THRU EQUALLY SPACED ON Ø2.500 B.C.\" (a bolt circle, as American drawings say a pitch circle), no pitch circle drawn: the hole is patterned four times round the bore's centre.",
+  "file": "drawings/real/bolt-circle-flange.dxf",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 94827.62463589823
+      }
+    },
+    "reply": {
+      "loss_report": {
+        "summary": "Made the part from its one view as a plate 12.7 mm thick (from the note on the drawing), cut 5 holes and placed 2 dimensions."
+      }
+    },
+    "tolerance": 1e-06
+  }
+}
