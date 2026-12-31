@@ -1968,6 +1968,23 @@ def dash_count_plate():
     return doc
 
 
+def exploded_leader_block():
+    """A block 20 thick drawn in one view, 60 x 40, with a hole drawn at its 5 mm tap drill and
+    the note "M6 x 12 DEEP" whose leader is drawn as plain lines (a slanted line and a landing,
+    as programs export an exploded leader), with no LEADER entity. The note is the hole's: it is
+    cut 12 deep, not through, and marked M6. Volume: 60 x 40 x 20 less pi 2.5^2 x 12."""
+    doc, msp = setup(layers=[("OBJECT", "CONTINUOUS", 7), ("DIM", "CONTINUOUS", 3)])
+    box_lines(msp, 0, 0, 60, 40, "OBJECT")
+    msp.add_circle((30, 20), 2.5, dxfattribs={"layer": "OBJECT"})
+    msp.add_text("M6 x 12 DEEP", dxfattribs={"height": 2.5, "insert": (48, 34)})
+    line(msp, (31.5, 21.5), (45, 33), layer="DIM")
+    line(msp, (45, 33), (48, 33), layer="DIM")
+    dim(msp, (0, -12), (0, 0), (60, 0))
+    dim(msp, (-12, 0), (0, 0), (0, 40), angle=90)
+    msp.add_text("THK 20", dxfattribs={"height": 3.5, "insert": (0, 60)})
+    return doc
+
+
 def corner_note_plate():
     """A plate drawn in one view with sharp corners, as laser cutting drawings often are: an
     L-shaped outline 100 x 70 (a 40 x 30 notch off one corner) with two 8 mm holes, "THK 5" and
@@ -2116,6 +2133,7 @@ DRAWINGS = {
     "thread-class-plate": thread_class_plate,
     "cbore-words-plate": cbore_words_plate,
     "dash-count-plate": dash_count_plate,
+    "exploded-leader-block": exploded_leader_block,
     "corner-note-plate": corner_note_plate,
     "typ-corner-plate": typ_corner_plate,
     "chamfer-corner-plate": chamfer_corner_plate,

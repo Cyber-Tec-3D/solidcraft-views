@@ -391,6 +391,22 @@ fn read(text: &str) -> Option<Callout> {
 
 /// The hole callouts on a drawing, each with its leader's tip where a LEADER starts by it.
 pub fn find(drawing: &Drawing) -> Vec<Callout> {
+    let lines: Vec<(Point, Point)> = drawing
+        .entities
+        .iter()
+        .filter_map(|e| match e.shape {
+            Shape::Line { a, b } if (a[0] - b[0]).hypot(a[1] - b[1]) > 1e-9 => Some((a, b)),
+            _ => None,
+        })
+        .collect();
+    let circles: Vec<(Point, f64)> = drawing
+        .entities
+        .iter()
+        .filter_map(|e| match e.shape {
+            Shape::Circle { centre, radius } => Some((centre, radius)),
+            _ => None,
+        })
+        .collect();
     let leaders: Vec<&Vec<Point>> = drawing
         .entities
         .iter()
@@ -414,10 +430,51 @@ pub fn find(drawing: &Drawing) -> Vec<Callout> {
                 let d = |p: Point| (p[0] - at[0]).hypot(p[1] - at[1]);
                 d(*a.last().unwrap()).total_cmp(&d(*b.last().unwrap()))
             })
-            .map(|l| l[0]);
+            .map(|l| l[0])
+            // Else a leader drawn as plain lines (exploded, as many programs export one): a
+            // line, or two or three joined end to end, from by the note out to its tip. Only
+            // for a note giving no diameter, which nothing else can place (one that gives a
+            // diameter goes to the holes of that size).
+            .or_else(|| c.diameter.is_none().then(|| plain_leader(&lines, &circles, near)).flatten());
         out.push(c);
     }
     out
+}
+
+/// A leader drawn as plain lines: from an end by the note (`near`), through up to two more lines
+/// joined end to end, the chain's far end, where it points into a circle (a hole's note's leader
+/// does; an outline's edge passing by the note does not). The one most nearly at a centre.
+fn plain_leader(lines: &[(Point, Point)], circles: &[(Point, f64)], near: impl Fn(Point) -> bool) -> Option<Point> {
+    let joined = |p: Point, q: Point| (p[0] - q[0]).hypot(p[1] - q[1]) < 1e-6;
+    let mut best: Option<(f64, Point)> = None;
+    for (i, &(a, b)) in lines.iter().enumerate() {
+        for (start, mut end) in [(a, b), (b, a)] {
+            if !near(start) || near(end) {
+                continue;
+            }
+            let mut len = (end[0] - start[0]).hypot(end[1] - start[1]);
+            let mut used = vec![i];
+            for _ in 0..2 {
+                let next = lines.iter().enumerate().find(|(j, (p, q))| !used.contains(j) && (joined(*p, end) || joined(*q, end)));
+                let Some((j, &(p, q))) = next else { break };
+                let far = if joined(p, end) { q } else { p };
+                // (Not back towards the note: a box round it, or the note's underline.)
+                if near(far) {
+                    break;
+                }
+                len += (far[0] - end[0]).hypot(far[1] - end[1]);
+                used.push(j);
+                end = far;
+            }
+            let _ = len;
+            // How far into a circle it points, as a share of the radius (within 1.5).
+            let into = circles.iter().map(|&(c, r)| (end[0] - c[0]).hypot(end[1] - c[1]) / r.max(1e-9)).fold(f64::MAX, f64::min);
+            if into <= 1.5 && best.is_none_or(|(b, _)| into < b) {
+                best = Some((into, end));
+            }
+        }
+    }
+    best.map(|(_, tip)| tip)
 }
 
 /// What part of a note a circle is: the hole itself, or the counterbore around it.
@@ -617,5 +674,11 @@ mod tests {
         assert!(for_hole(&notes, [75.0, 30.0], 5.0, &holes).is_some());
         assert!(for_hole(&notes, [10.0, 15.0], 5.0, &holes).is_some());
         assert!(for_hole(&notes, [90.0, 50.0], 8.0, &holes).is_none());
+        // A leader drawn as plain lines: the chain from by the note into the hole, not the
+        // outline's edge that also passes by the note.
+        let lines = vec![([31.5, 21.5], [45.0, 33.0]), ([45.0, 33.0], [48.0, 33.0]), ([60.0, 40.0], [60.0, 0.0])];
+        let near = |p: Point| (p[0] - 48.0).abs() < 48.0 && (p[1] - 34.0).abs() < 8.0;
+        assert_eq!(plain_leader(&lines, &[([30.0, 20.0], 2.5)], near), Some([31.5, 21.5]));
+        assert_eq!(plain_leader(&lines, &[], near), None);
     }
 }
