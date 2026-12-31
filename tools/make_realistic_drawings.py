@@ -576,6 +576,20 @@ def inch_drill_block():
     return doc
 
 
+def inch_thin_plate():
+    """An inch plate drawn in one view, 3 x 2 with two .25 holes, its thickness noted the way
+    inch drawings write a fraction of an inch, "THK .25" (no whole part): a quarter inch, not
+    25. Volume, in mm: (3 x 2 - 2 pi .125^2) x .25 x 25.4^3."""
+    doc, msp = setup(units=1, metric=0, layers=[("OBJECT", "CONTINUOUS", 7)])
+    box_lines(msp, 0, 0, 3, 2, "OBJECT")
+    for x in (0.75, 2.25):
+        msp.add_circle((x, 1), 0.125, dxfattribs={"layer": "OBJECT"})
+    dim(msp, (0, -0.4), (0, 0), (3, 0))
+    dim(msp, (-0.4, 0), (0, 0), (0, 2), angle=90)
+    msp.add_text("THK .25", dxfattribs={"height": 0.12, "insert": (0, 2.6)})
+    return doc
+
+
 def misread_thickness():
     """A plate 80 x 50, 10 thick, front and top views (third-angle), its thickness printed "14"
     (mistyped) beside 80 and 50 that agree, and a 10 mm hole. Printed without a scale note, its
@@ -2008,6 +2022,7 @@ DRAWINGS = {
     "ligature-note-plate": ligature_note_plate,
     "material-note-plate": material_note_plate,
     "inch-drill-block": inch_drill_block,
+    "inch-thin-plate": inch_thin_plate,
     "misread-thickness": misread_thickness,
 }
 

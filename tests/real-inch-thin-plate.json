@@ -1,0 +1,19 @@
+{
+  "entry": "drawing",
+  "description": "An inch plate whose thickness is noted \"THK .25\", a number with no whole part: a quarter inch (before, it was read as 25 inches).",
+  "file": "drawings/real/inch-thin-plate.dxf",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 24178.39693846636
+      }
+    },
+    "reply": {
+      "loss_report": {
+        "summary": "Made the part from its one view as a plate 6.35 mm thick (from the note on the drawing), cut 2 holes and placed 2 dimensions."
+      }
+    },
+    "tolerance": 1e-06
+  }
+}

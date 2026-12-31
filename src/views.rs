@@ -1225,8 +1225,11 @@ fn thickness_in(text: &str) -> Option<(f64, Option<f64>)> {
     let t = text.to_ascii_uppercase();
     let mut words: Vec<String> = Vec::new();
     let mut kind = 0u8;
-    for c in t.chars() {
-        let k = if c.is_ascii_digit() || ((c == '.' || c == ',' || c == '/') && kind == 2) {
+    let chars: Vec<char> = t.chars().collect();
+    for (j, &c) in chars.iter().enumerate() {
+        // (A decimal point starts a number too, ".5" as inch drawings write a half.)
+        let leading_point = c == '.' && kind != 2 && chars.get(j + 1).is_some_and(|d| d.is_ascii_digit());
+        let k = if c.is_ascii_digit() || leading_point || ((c == '.' || c == ',' || c == '/') && kind == 2) {
             2
         } else if c.is_ascii_alphabetic() {
             1
@@ -1749,6 +1752,10 @@ mod tests {
         assert_eq!(t("FINISH ZINC PLATE"), None);
         assert_eq!(t("T 6"), None);
         assert_eq!(t("4 HOLES DIA 8"), None);
+        // A number with no whole part, as inch drawings write it.
+        assert_eq!(t("THK .5"), Some((0.5, None)));
+        assert_eq!(t(".25 THK"), Some((0.25, None)));
+        assert_eq!(t("PLATE .375\""), Some((0.375, Some(25.4))));
         // A sheet's gauge.
         assert_eq!(gauge_in("16 GA"), Some(16));
         assert_eq!(gauge_in("MATERIAL: 14GA MILD STEEL"), Some(14));
