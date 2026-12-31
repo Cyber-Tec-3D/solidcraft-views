@@ -97,9 +97,12 @@ pub fn axes(role: Role) -> Option<([Axis; 2], Axis)> {
     }
 }
 
-/// The pitch circle's diameter a note gives: "ON 50 PCD", "PCD 50", "ON Ø50 PCD", "50 BCD".
+/// The pitch circle's diameter a note gives: "ON 50 PCD", "PCD 50", "ON Ø50 PCD", "50 BCD", and
+/// as American drawings write a bolt circle, "ON Ø2.500 B.C.", "ON 2.5 BOLT CIRCLE".
 fn pcd_value(text: &str) -> Option<f64> {
     let u = crate::callouts::plain(text).to_uppercase().replace("P.C.D.", "PCD").replace("P.C.D", "PCD").replace("B.C.D.", "PCD").replace("B.C.D", "PCD").replace("BCD", "PCD");
+    let u = u.replace("BOLT CIRCLE", "PCD").replace("B.C.", "PCD").replace("B/C", "PCD");
+    let u: String = u.split_whitespace().map(|w| if w.trim_end_matches(['.', ',']) == "BC" { "PCD" } else { w }).collect::<Vec<_>>().join(" ");
     let words: Vec<String> = u.split_whitespace().map(|w| w.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '.' && c != 'Ø').to_string()).collect();
     let k = words.iter().position(|w| w == "PCD")?;
     let number = |w: &String| w.trim_start_matches('Ø').parse::<f64>().ok();
@@ -395,7 +398,7 @@ pub fn find(drawing: &Drawing, layout: &Layout) -> Found {
     // the note's PCD from.
     let pitched = |t: &str| {
         let u = t.to_uppercase();
-        ["EQ SP", "EQ. SP", "EQUI", "EQUALLY", "PCD", "P.C.D", "BCD", "B.C.D", "PITCH"].iter().any(|k| u.contains(k))
+        ["EQ SP", "EQ. SP", "EQUI", "EQUALLY", "PCD", "P.C.D", "BCD", "B.C.D", "PITCH", "B.C.", "BOLT CIRCLE"].iter().any(|k| u.contains(k))
     };
     let centre_of = |i: usize| {
         cuts[i].circle.map(|(c, _)| c).or_else(|| {
@@ -1261,6 +1264,9 @@ mod tests {
         assert_eq!(pcd_value("4 HOLES Ø6 ON P.C.D. 50"), Some(50.0));
         assert_eq!(pcd_value("8x M6 ON Ø120 BCD"), Some(120.0));
         assert_eq!(pcd_value("6x Ø8 EQ SP"), None);
+        assert_eq!(pcd_value("4X Ø.257 THRU EQUALLY SPACED ON Ø2.500 B.C."), Some(2.5));
+        assert_eq!(pcd_value("6X Ø.25 THRU ON 4.0 BOLT CIRCLE"), Some(4.0));
+        assert_eq!(pcd_value("4X Ø.257 ON Ø3 BC"), Some(3.0));
     }
 
     #[test]

@@ -590,6 +590,27 @@ def inch_thin_plate():
     return doc
 
 
+def bolt_circle_flange():
+    """An inch flange drawn in one view, 4 across with a 1 bore and one .257 hole drawn, its note
+    "4X Ø.257 THRU EQUALLY SPACED ON Ø2.500 B.C." (a bolt circle, as American drawings say a
+    pitch circle) and "THK .5". No pitch circle is drawn: the hole lies the note's 2.5 across
+    from the bore's centre, round which it is patterned four times. Volume, in mm:
+    pi (2^2 - .5^2 - 4 x .1285^2) x .5 x 25.4^3."""
+    doc, msp = setup(units=1, metric=0, layers=[("OBJECT", "CONTINUOUS", 7), ("CENTRE", "CENTER", 1)])
+    c = (3, 3)
+    msp.add_circle(c, 2, dxfattribs={"layer": "OBJECT"})
+    msp.add_circle(c, 0.5, dxfattribs={"layer": "OBJECT"})
+    msp.add_circle((4.25, 3), 0.1285, dxfattribs={"layer": "OBJECT"})
+    line(msp, (0.8, 3), (5.2, 3), layer="CENTRE")
+    line(msp, (3, 0.8), (3, 5.2), layer="CENTRE")
+    msp.add_mtext("4X %%c.257 THRU EQUALLY SPACED ON %%c2.500 B.C.", dxfattribs={"char_height": 0.1, "insert": (4.6, 4.3)})
+    msp.add_leader([(4.34, 3.09), (4.5, 4.25), (4.6, 4.25)])
+    diameter(msp, c, 2, angle=135)
+    diameter(msp, c, 0.5, angle=225)
+    msp.add_text("THK .5", dxfattribs={"height": 0.12, "insert": (0, 5.6)})
+    return doc
+
+
 def misread_thickness():
     """A plate 80 x 50, 10 thick, front and top views (third-angle), its thickness printed "14"
     (mistyped) beside 80 and 50 that agree, and a 10 mm hole. Printed without a scale note, its
@@ -2023,6 +2044,7 @@ DRAWINGS = {
     "material-note-plate": material_note_plate,
     "inch-drill-block": inch_drill_block,
     "inch-thin-plate": inch_thin_plate,
+    "bolt-circle-flange": bolt_circle_flange,
     "misread-thickness": misread_thickness,
 }
 
