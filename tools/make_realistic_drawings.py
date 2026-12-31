@@ -559,6 +559,23 @@ def material_note_plate():
     return doc
 
 
+def inch_drill_block():
+    """An inch drawing of a block 1" thick in one view, 3 x 2, with two holes drawn at their
+    .201 drill size and the American note "2X .201 DRILL x .75 DP" on a leader to one: no
+    diameter sign, so the size is the number before DRILL. The holes are .75 deep, not through.
+    Volume, in mm: (3 x 2 x 1 - 2 pi .1005^2 x .75) x 25.4^3."""
+    doc, msp = setup(units=1, metric=0, layers=[("OBJECT", "CONTINUOUS", 7)])
+    box_lines(msp, 0, 0, 3, 2, "OBJECT")
+    for x in (0.75, 2.25):
+        msp.add_circle((x, 1), 0.1005, dxfattribs={"layer": "OBJECT"})
+    msp.add_mtext("2X .201 DRILL x .75 DP", dxfattribs={"char_height": 0.1, "insert": (2.5, 1.8)})
+    msp.add_leader([(2.32, 1.07), (2.45, 1.75), (2.5, 1.75)])
+    dim(msp, (0, -0.4), (0, 0), (3, 0))
+    dim(msp, (-0.4, 0), (0, 0), (0, 2), angle=90)
+    msp.add_text("THK 1", dxfattribs={"height": 0.12, "insert": (0, 2.6)})
+    return doc
+
+
 def misread_thickness():
     """A plate 80 x 50, 10 thick, front and top views (third-angle), its thickness printed "14"
     (mistyped) beside 80 and 50 that agree, and a 10 mm hole. Printed without a scale note, its
@@ -1990,6 +2007,7 @@ DRAWINGS = {
     "turned-bush": turned_bush,
     "ligature-note-plate": ligature_note_plate,
     "material-note-plate": material_note_plate,
+    "inch-drill-block": inch_drill_block,
     "misread-thickness": misread_thickness,
 }
 

@@ -118,6 +118,40 @@ fn number_at(s: &str) -> Option<(f64, usize)> {
     crate::geom::number_at(s)
 }
 
+/// The last number at the end of `t`: "4", "6.5", ".201", a fraction "1/4" or "1 1/4".
+fn last_number(t: &str) -> Option<f64> {
+    let ws: Vec<&str> = t.split_whitespace().collect();
+    let w = *ws.last()?;
+    let one = |w: &str| -> Option<f64> {
+        if let Some((a, b)) = w.split_once('/') {
+            let (a, b) = (a.parse::<f64>().ok()?, b.parse::<f64>().ok()?);
+            return (b > 0.0 && a.fract() == 0.0 && b.fract() == 0.0).then(|| a / b);
+        }
+        w.parse::<f64>().ok()
+    };
+    let v = one(w)?;
+    // "1 1/4": a whole number before the fraction.
+    match ws.len().checked_sub(2).map(|k| ws[k]) {
+        Some(whole) if w.contains('/') && whole.chars().all(|c| c.is_ascii_digit()) => whole.parse::<f64>().ok().map(|n| n + v),
+        _ => Some(v),
+    }
+}
+
+/// A unified screw thread written as its size and pitch alone, "1/4-20" or "#10-32": with its
+/// series (UNC or UNF), for the standard sizes only.
+fn unified_series(word: &str) -> Option<String> {
+    const UNC: [&str; 17] = ["#2-56", "#4-40", "#5-40", "#6-32", "#8-32", "#10-24", "#12-24", "1/4-20", "5/16-18", "3/8-16", "7/16-14", "1/2-13", "9/16-12", "5/8-11", "3/4-10", "7/8-9", "1-8"];
+    const UNF: [&str; 16] = ["#2-64", "#4-48", "#6-40", "#8-36", "#10-32", "#12-28", "1/4-28", "5/16-24", "3/8-24", "7/16-20", "1/2-20", "9/16-18", "5/8-18", "3/4-16", "7/8-14", "1-12"];
+    let w = word.trim_end_matches(|c: char| c == ',' || c == '.').replace('"', "");
+    // (A class after the pitch, "1/4-20-2B", is not part of it.)
+    let w: String = w.splitn(3, '-').take(2).collect::<Vec<_>>().join("-");
+    let numbered = if w.starts_with('#') { w.clone() } else { format!("#{w}") };
+    if let Some(u) = UNC.iter().find(|u| **u == w || **u == numbered) {
+        return Some(format!("{u} UNC"));
+    }
+    UNF.iter().find(|u| **u == w || **u == numbered).map(|u| format!("{u} UNF"))
+}
+
 /// A note's thread as SolidCraft's Thread writes its size: "M6", "M6x1", "#10-24 UNC",
 /// "1/4-20 UNC". None for a tap of no size given ("tapped"): the app then picks the size the hole
 /// is drilled for.
@@ -273,12 +307,20 @@ fn read(text: &str) -> Option<Callout> {
             let after = &upper[i + 3..];
             let after = after.trim_start_matches(['.', 'M', 'E', 'T', 'R']);
             c.diameter = number_at(after).map(|(v, _)| v).or_else(|| {
-                // "4 DIA" / "4mm dia": the number before it.
-                let before = upper[..i].trim_end().trim_end_matches("MM").trim_end();
-                let n: String = before.chars().rev().take_while(|ch| ch.is_ascii_digit() || *ch == '.').collect::<Vec<_>>().into_iter().rev().collect();
-                n.parse().ok()
+                // "4 DIA" / "4mm dia" / "1/4 DIA": the number before it.
+                last_number(upper[..i].trim_end().trim_end_matches("MM").trim_end())
             });
         }
+    }
+    // An inch drawing's drill size with no sign: ".201 DRILL", "DRILL .201", ".397 THRU". (Not a
+    // count, "4 THRU" being no size, so only a number with a decimal point or a fraction.)
+    if c.diameter.is_none() && c.thread.is_none() {
+        let ws: Vec<&str> = upper.split(|ch: char| ch.is_whitespace() || ch == ',').filter(|w| !w.is_empty()).collect();
+        let sized = |w: &str| (w.contains('.') || w.contains('/')).then(|| number_at(w).filter(|(_, used)| *used == w.len()).map(|(v, _)| v)).flatten().filter(|v| *v > 0.0);
+        c.diameter = ws.windows(2).find_map(|p| {
+            let word = p[1].trim_end_matches('.');
+            (["DRILL", "THRU", "THROUGH", "DR", "REAM"].contains(&word)).then(|| sized(p[0])).flatten()
+        }).or_else(|| ws.windows(2).find_map(|p| (p[0] == "DRILL" || p[0] == "REAM").then(|| sized(p[1])).flatten()));
     }
     // A depth: "↧6", "DEPTH 6.7", "DP 6", "6 DEEP".
     if let Some(i) = s.find('↧') {
@@ -326,6 +368,9 @@ fn read(text: &str) -> Option<Callout> {
         let unified = ws.iter().position(|w| ["UNC", "UNF", "UNEF"].iter().any(|u| w.to_uppercase().trim_end_matches(|ch: char| ch == '-' || ch.is_ascii_alphanumeric() && ch != 'C' && ch != 'F').starts_with(u)));
         if let Some(k) = unified.filter(|&k| k > 0 && ws[k - 1].contains('-') && ws[k - 1].chars().next().is_some_and(|ch| ch.is_ascii_digit() || ch == '#')) {
             c.thread = Some(format!("{} {}", ws[k - 1], ws[k]));
+        } else if let Some(t) = ws.iter().find_map(|w| unified_series(w)) {
+            // "1/4-20 TAP", "#10-32 THRU": a standard size and pitch, its series known from them.
+            c.thread = Some(t);
         } else if upper.split(|ch: char| !ch.is_ascii_alphanumeric() && ch != '&').any(|w| w == "TAP" || w == "TAPPED" || w == "D&T") {
             c.thread = Some("tapped".into());
         }
@@ -476,6 +521,19 @@ mod tests {
         assert!(!parse("%%C5 OR %%C1/4\"\\PTHRU ONE SIDE\\PDRAIN HOLE").is_some_and(|c| c.through));
         assert!(parse("L-BRACKET 100 x 72 x 60").is_none());
         assert!(parse("R2 (4x)").is_none());
+        // Inch notes: a fraction before DIA, a drill size with no sign, a thread by size and
+        // pitch alone.
+        assert_eq!(parse("1/4 DIA THRU").unwrap().diameter, Some(0.25));
+        let c = parse("2X .201 DRILL x .75 DP").unwrap();
+        assert_eq!((c.count, c.diameter, c.depth), (Some(2), Some(0.201), Some(0.75)));
+        assert_eq!(parse(".397 THRU").unwrap().diameter, Some(0.397));
+        assert_eq!(parse("DRILL .257 THRU").unwrap().diameter, Some(0.257));
+        assert_eq!(parse("1/4-20 TAP .50 DP").unwrap().thread.as_deref(), Some("1/4-20 UNC"));
+        assert_eq!(parse("#10-32 THRU").unwrap().thread.as_deref(), Some("#10-32 UNF"));
+        assert_eq!(parse("10-24 TAP THRU").unwrap().thread.as_deref(), Some("#10-24 UNC"));
+        // A count is no size, and a thread's note keeps its thread.
+        assert_eq!(parse("4 THRU"), None);
+        assert_eq!(parse("2X 1/4-20 THRU").unwrap().diameter, None);
         // Letters whose capitals are longer or several ("ß", the ligature "ﬁ" a PDF can give,
         // "İ"): read without splitting a character.
         for t in ["  ﬁ", " .MODΐ⌴ß\\POFF", " /MODİPLATE.{ﬁ", "Ø6 THRU ﬁNISH", "GROß Ø8 THRU"] {
