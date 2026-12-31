@@ -236,9 +236,35 @@ pub fn sharpen(drawing: &Drawing, layout: &Layout, cuts: &[Cut], scale: f64) -> 
         if let (true, Some((chamfer, r))) = (layout.flat(), corner_note(drawing)) {
             let [lo, hi] = view.extent;
             let ends: Vec<Point> = lines.iter().filter(|l| !in_cuts.contains(l)).filter_map(|&l| match sharp.entities[l].shape { Shape::Line { a, b } => Some([a, b]), _ => None }).flatten().collect();
+            // "ALL INSIDE CORNERS R3", "OUTSIDE CORNERS R5": only the corners of that kind. An
+            // inside corner's edges, carried on past it, run through the plate's material; a
+            // point just off the corner between its edges is outside the plate there.
+            let which = corner_kind(drawing);
+            let segs: Vec<[Point; 2]> = lines.iter().filter(|l| !in_cuts.contains(l)).filter_map(|&l| match sharp.entities[l].shape { Shape::Line { a, b } => Some([a, b]), _ => None }).collect();
+            // (The outline's every piece, arcs as their chords, for the test.)
+            let outline: Vec<[Point; 2]> = view.entities.iter().filter(|e| !in_cuts.contains(e) && sharp.entities[**e].style == Style::Solid).flat_map(|&e| crate::geom::segments(&sharp.entities[e].shape)).collect();
+            let inside_part = |x: Point| outline.iter().filter(|[a, b]| (a[1] > x[1]) != (b[1] > x[1]) && x[0] < a[0] + (x[1] - a[1]) / (b[1] - a[1]) * (b[0] - a[0])).count() % 2 == 1;
             for &p in &ends {
                 if ends.iter().filter(|&&q| dist(p, q) <= tol).count() != 2 {
                     continue;
+                }
+                if which != 0 {
+                    let far: Vec<Point> = segs.iter().filter_map(|[a, b]| if dist(*a, p) <= tol { Some(*b) } else if dist(*b, p) <= tol { Some(*a) } else { None }).collect();
+                    if far.len() != 2 {
+                        continue;
+                    }
+                    let unit = |q: Point| {
+                        let l = dist(q, p).max(1e-12);
+                        [(q[0] - p[0]) / l, (q[1] - p[1]) / l]
+                    };
+                    let (u, v) = (unit(far[0]), unit(far[1]));
+                    let step = (r * 0.1).max(tol);
+                    let probe = [p[0] + (u[0] + v[0]) * step, p[1] + (u[1] + v[1]) * step];
+                    // (Outside corners have material between their edges.)
+                    let outside_corner = inside_part(probe);
+                    if (which == 1 && outside_corner) || (which == 2 && !outside_corner) {
+                        continue;
+                    }
                 }
                 let on_part = match view.role {
                     Role::Bottom => [p[0] - lo[0], hi[1] - p[1]],
@@ -307,6 +333,23 @@ pub fn corner_note(drawing: &Drawing) -> Option<(bool, f64)> {
         Shape::Dimension { kind: DimensionKind::Radius, value, text: Some(t), .. } if typical(t) => crate::design::dimension_value(*value, Some(t)).filter(|r| *r > 0.0).map(|r| (false, r)),
         _ => None,
     })
+}
+
+/// Which corners a note for all corners is for: 0 all, 1 the inside ones ("ALL INSIDE CORNERS
+/// R3", "INTERNAL CORNERS"), 2 the outside ones ("OUTSIDE CORNERS R5", "EXTERNAL").
+pub fn corner_kind(drawing: &Drawing) -> u8 {
+    drawing
+        .entities
+        .iter()
+        .find_map(|e| match &e.shape {
+            Shape::Text { text, .. } if corner_radius(text).is_some() || corner_chamfer(text).is_some() => {
+                let t = crate::callouts::plain(text).to_uppercase();
+                let has = |ks: &[&str]| t.split(|c: char| !c.is_ascii_alphabetic()).any(|w| ks.contains(&w));
+                Some(if has(&["INSIDE", "INTERNAL", "INNER"]) { 1 } else if has(&["OUTSIDE", "EXTERNAL", "OUTER"]) { 2 } else { 0 })
+            }
+            _ => None,
+        })
+        .unwrap_or(0)
 }
 
 /// Whether a dimension's text marks it typical: "R5 TYP", "R5 TYP.", "R5 (TYP)", "R5 TYPICAL".
@@ -659,7 +702,8 @@ fn design_params(design: &Value) -> u64 {
 mod tests {
     #[test]
     fn a_note_for_all_corners_gives_their_radius() {
-        use super::{corner_chamfer, corner_radius, end_chamfer, end_round, typical};
+        use super::{corner_chamfer, corner_kind, corner_radius, end_chamfer, end_round, typical};
+        use crate::dxf::{Shape, Style};
         let note = corner_radius;
         assert_eq!(note("ALL CORNERS R5"), Some(5.0));
         assert_eq!(note("ALL SHARP CORNERS R2.5"), Some(2.5));
@@ -668,6 +712,12 @@ mod tests {
         assert_eq!(note("BREAK ALL SHARP EDGES"), None);
         assert_eq!(note("CORNERS SQUARE"), None);
         assert!(typical("R5 TYP") && typical("<> TYP.") && typical("R5 (TYP)") && typical("R5 TYPICAL"));
+        let kind = |t: &str| {
+            let mut d = crate::dxf::read(b"0\nSECTION\n2\nENTITIES\n0\nENDSEC\n0\nEOF\n").unwrap();
+            d.entities.push(crate::dxf::Entity { shape: Shape::Text { at: [0.0, 0.0], text: t.into() }, layer: "0".into(), style: Style::Solid });
+            corner_kind(&d)
+        };
+        assert_eq!((kind("ALL CORNERS R5"), kind("ALL INSIDE CORNERS R3"), kind("INTERNAL CORNERS R2"), kind("OUTSIDE CORNERS R5"), kind("EXTERNAL CORNERS 2 X 45°")), (0, 1, 1, 2, 2));
         assert_eq!(corner_chamfer("ALL CORNERS 5 X 45°"), Some(5.0));
         assert_eq!(corner_chamfer("ALL CORNERS 2.5x45"), Some(2.5));
         assert_eq!(corner_chamfer("CHAMFER ALL CORNERS 3"), Some(3.0));

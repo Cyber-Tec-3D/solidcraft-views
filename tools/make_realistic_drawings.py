@@ -2042,6 +2042,24 @@ def corner_note_plate():
     return doc
 
 
+def inside_corner_plate():
+    """The L-shaped plate of corner_note_plate (100 x 70 with a 40 x 30 notch, two 8 mm holes,
+    "THK 5") noted "ALL INSIDE CORNERS R5": only the notch's inside corner is filleted, the five
+    outside corners left sharp. Volume: (100 x 70 - 40 x 30 - 2 pi 4^2) x 5 plus (1 - pi/4) 5^2
+    x 5 at the inside corner."""
+    doc, msp = setup(layers=[("OBJECT", "CONTINUOUS", 7)])
+    pts = [(0, 0), (100, 0), (100, 40), (60, 40), (60, 70), (0, 70)]
+    for a, b in zip(pts, pts[1:] + pts[:1]):
+        line(msp, a, b, layer="OBJECT")
+    for x in (20, 80):
+        msp.add_circle((x, 20), 4, dxfattribs={"layer": "OBJECT"})
+    dim(msp, (0, -12), (0, 0), (100, 0))
+    dim(msp, (-12, 0), (0, 0), (0, 70), angle=90)
+    msp.add_text("THK 5", dxfattribs={"height": 3.5, "insert": (0, 90)})
+    msp.add_text("ALL INSIDE CORNERS R5", dxfattribs={"height": 3.5, "insert": (0, 84)})
+    return doc
+
+
 def typ_corner_plate():
     """A plate drawn in one view, 80 x 50 with two 6 mm holes and "THK 3": one corner drawn
     rounded R4 with its radius dimension "R4 TYP", the other three drawn sharp. "TYP" (typical)
@@ -2174,6 +2192,7 @@ DRAWINGS = {
     "dash-count-plate": dash_count_plate,
     "exploded-leader-block": exploded_leader_block,
     "corner-note-plate": corner_note_plate,
+    "inside-corner-plate": inside_corner_plate,
     "typ-corner-plate": typ_corner_plate,
     "chamfer-corner-plate": chamfer_corner_plate,
     "spur-gear": spur_gear,

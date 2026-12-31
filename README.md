@@ -129,7 +129,8 @@ teeth. The report gives the teeth, module and pressure angle.
 R5", "CORNER RAD 3") has each corner of its outline (inside corners too, not its cut-outs')
 filleted that radius through its thickness, each fillet's radius a parameter. A radius dimension
 marked typical ("R4 TYP") on one corner does the same for all of them. A chamfer note ("ALL
-CORNERS 5 X 45°", "CHAMFER ALL CORNERS 3", "ALL CORNERS C2") chamfers each corner instead.
+CORNERS 5 X 45°", "CHAMFER ALL CORNERS 3", "ALL CORNERS C2") chamfers each corner instead. A note for
+one kind ("ALL INSIDE CORNERS R3", "OUTSIDE CORNERS R5") does only the corners of that kind.
 A turned part's ends drawn sharp with "1 X 45° BOTH ENDS" (or "C1 BOTH ENDS") have each end's
 outer edge chamfered that size; with "R2 BOTH ENDS", rounded that radius.
 
