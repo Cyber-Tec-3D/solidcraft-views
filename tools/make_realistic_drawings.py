@@ -1888,6 +1888,21 @@ def cbore_words_plate():
     return doc
 
 
+def dash_count_plate():
+    """A plate drawn in one view the Japanese way: 80 x 50 with two 10 mm holes, one diameter
+    dimension reading "2-Ø10" (the count joined to the size by a dash) and "THK 5". The holes are
+    10, not 2. Volume: (80 x 50 - 2 pi 5^2) x 5."""
+    doc, msp = setup(layers=[("OBJECT", "CONTINUOUS", 7)])
+    box_lines(msp, 0, 0, 80, 50, "OBJECT")
+    for x in (20, 60):
+        msp.add_circle((x, 25), 5, dxfattribs={"layer": "OBJECT"})
+    diameter(msp, (60, 25), 5, angle=45, text="2-%%c10")
+    dim(msp, (0, -12), (0, 0), (80, 0))
+    dim(msp, (-12, 0), (0, 0), (0, 50), angle=90)
+    msp.add_text("THK 5", dxfattribs={"height": 3.5, "insert": (0, 70)})
+    return doc
+
+
 def corner_note_plate():
     """A plate drawn in one view with sharp corners, as laser cutting drawings often are: an
     L-shaped outline 100 x 70 (a 40 x 30 notch off one corner) with two 8 mm holes, "THK 5" and
@@ -2032,6 +2047,7 @@ DRAWINGS = {
     "gauge-bracket": gauge_bracket,
     "thread-class-plate": thread_class_plate,
     "cbore-words-plate": cbore_words_plate,
+    "dash-count-plate": dash_count_plate,
     "corner-note-plate": corner_note_plate,
     "typ-corner-plate": typ_corner_plate,
     "chamfer-corner-plate": chamfer_corner_plate,

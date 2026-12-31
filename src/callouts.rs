@@ -293,7 +293,9 @@ fn read(text: &str) -> Option<Callout> {
         }
         let rest = &w[digits.len()..];
         let n: usize = digits.parse().unwrap_or(0);
-        if (rest == "X" || rest == "×") || (rest.is_empty() && words.get(k + 1).is_some_and(|x| *x == "X" || *x == "×" || x.starts_with("HOLE") || ["OFF", "PLCS", "PLCS.", "PLC", "PLACES", "PL", "PL."].contains(x))) {
+        // ("2-Ø10", "4-M6": a count joined by a dash, as Japanese and Chinese drawings write it.)
+        let dashed = rest.strip_prefix('-').is_some_and(|r| r.starts_with('Ø') || r.starts_with('⌀') || (r.starts_with('M') && r[1..].starts_with(|ch: char| ch.is_ascii_digit())));
+        if dashed || (rest == "X" || rest == "×") || (rest.is_empty() && words.get(k + 1).is_some_and(|x| *x == "X" || *x == "×" || x.starts_with("HOLE") || ["OFF", "PLCS", "PLCS.", "PLC", "PLACES", "PL", "PL."].contains(x))) {
             c.count = Some(n).filter(|&n| n > 0);
             break;
         }
@@ -352,7 +354,12 @@ fn read(text: &str) -> Option<Callout> {
     c.through = ["THRU", "THROUGH", "THRO'"].iter().any(|k| upper.contains(k)) && !upper.contains("ONE SIDE");
     // A thread: "M3", "M3x0.5", "M10" (a word of its own), "10-24 UNC", or a tap.
     for w in s.split([' ', ',', '(', ')']) {
-        // (A tolerance class after a dash, "M6x1.0-6H", is not part of the size.)
+        // (A count before a dash, "4-M6", and a tolerance class after one, "M6x1.0-6H", are not
+        // part of the size.)
+        let w = match w.split_once('-') {
+            Some((n, rest)) if !n.is_empty() && n.chars().all(|ch| ch.is_ascii_digit()) => rest,
+            _ => w,
+        };
         let w = w.split('-').next().unwrap_or(w);
         let w2 = w.to_uppercase();
         if let Some(rest) = w2.strip_prefix('M') {
@@ -521,6 +528,11 @@ mod tests {
         assert!(!parse("%%C5 OR %%C1/4\"\\PTHRU ONE SIDE\\PDRAIN HOLE").is_some_and(|c| c.through));
         assert!(parse("L-BRACKET 100 x 72 x 60").is_none());
         assert!(parse("R2 (4x)").is_none());
+        // A count joined by a dash.
+        let c = parse("2-Ø10 THRU").unwrap();
+        assert_eq!((c.count, c.diameter, c.through), (Some(2), Some(10.0), true));
+        let c = parse("4-M6 THRU").unwrap();
+        assert_eq!((c.count, c.thread.as_deref()), (Some(4), Some("M6")));
         // Inch notes: a fraction before DIA, a drill size with no sign, a thread by size and
         // pitch alone.
         assert_eq!(parse("1/4 DIA THRU").unwrap().diameter, Some(0.25));

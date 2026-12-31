@@ -1062,6 +1062,21 @@ pub fn dimension_value(measured: Option<f64>, text: Option<&str>) -> Option<f64>
             t = t[skip..].trim_start().to_string();
         }
     }
+    // A count joined by a dash, as Japanese and Chinese drawings write it: "2-Ø10", "8-R2", "4-M6".
+    // (Not a fraction's "1-1/2": a sign or a letter follows the dash.)
+    {
+        let digits = t.chars().take_while(|c| c.is_ascii_digit()).count();
+        if digits > 0 {
+            let rest = t[digits..].trim_start();
+            if let Some(after) = rest.strip_prefix('-') {
+                let after = after.trim_start();
+                let upper = after.to_uppercase();
+                if ["R", "Ø", "⌀", "%%C", "M", "DIA", "PHI", "Φ"].iter().any(|k| upper.starts_with(k)) && after.chars().any(|c| c.is_ascii_digit()) {
+                    t = after.to_string();
+                }
+            }
+        }
+    }
     // A count in words in front: "4 OFF Ø6", "4 HOLES Ø6", "2 PLCS R3", the size after it.
     let lower = lower_aligned(&t);
     let digits = lower.chars().take_while(|c| c.is_ascii_digit()).count();
@@ -2733,6 +2748,11 @@ mod tests {
         // A number and a word that is no count keep the number.
         assert_eq!(dimension_value(Some(9.9), Some("10 OFFSET")), Some(10.0));
         assert_eq!(dimension_value(Some(9.9), Some("4 OFF")), Some(4.0));
+        // A count joined by a dash.
+        assert_eq!(dimension_value(Some(2.1), Some("8-R2")), Some(2.0));
+        assert_eq!(dimension_value(Some(9.9), Some("2-Ø10")), Some(10.0));
+        assert_eq!(dimension_value(Some(9.9), Some("4- %%c10")), Some(10.0));
+        assert_eq!(dimension_value(Some(1.4), Some("1-1/2")), Some(1.5));
         assert_eq!(dimension_value(Some(2.9), Some("%%c3.000 B.C.")), Some(3.0));
         assert_eq!(dimension_value(Some(10.9), Some("%%c11 \\X4 DEEP")), Some(11.0));
         assert_eq!(dimension_value(Some(29.0), Some("{\\fArial;30}")), Some(30.0));
