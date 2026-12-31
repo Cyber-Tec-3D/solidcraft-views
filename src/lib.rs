@@ -227,6 +227,9 @@ impl Guest for Importer {
                 let expected = layout.part_size().map(|v| v.map(|v| v * scale));
                 let mut trial = design::build(stem, &sharp, &sharp_layout, scale, true, &found.cuts);
                 let sharp_volume = check(&trial.design, expected);
+                // Sheet metal: rounded while unfolded, where every corner of the blank is where
+                // the drawing has it, then folded back up (a flange's corners move as it folds).
+                let unfolded = trial.folds > 0 && sheet_step(&mut trial.design, false);
                 if trial.cuts == built.cuts && sharp_volume.is_ok() {
                     if let Ok(listing) = list_edges(&trial.design) {
                         let edges = fillets::edges(&listing);
@@ -235,6 +238,9 @@ impl Guest for Importer {
                         let step = if drawing.precision > 0.0 { 0.5 } else { 1e-3 };
                         let driven = trial.radii.clone();
                         let mut made = fillets::add(&mut trial.design, &corners, &edges, &driven, scale, tol, |r| ((r / step).round() * step).max(step));
+                        if unfolded {
+                            sheet_step(&mut trial.design, true);
+                        }
                         // A round the app cannot make along all of its corner (a face beside
                         // one piece of the edge leaves too little room) is kept along the
                         // pieces it can: each piece left out in turn while the round fails.
@@ -383,6 +389,20 @@ fn list_edges(design: &Value) -> Result<Value, String> {
     let reply = evaluate::run("model.edges", r#"{"body":"Body1"}"#).map_err(|e| format!("{e:?}"));
     evaluate::reset();
     serde_json::from_str(&reply?).map_err(|e| e.to_string())
+}
+
+/// Adds to a sheet metal design an unfold of all its bends, or (`refold`) the refold after it.
+fn sheet_step(design: &mut Value, refold: bool) -> bool {
+    let id = design["next_id"].as_u64().unwrap_or(1);
+    let Some(list) = design["features"].as_array_mut() else { return false };
+    let feature = if refold {
+        serde_json::json!({"type": "sheet_unfold", "id": id, "name": "Fold back up", "refold": true, "suppressed": false})
+    } else {
+        serde_json::json!({"type": "sheet_unfold", "id": id, "name": "Unfold for the corners", "suppressed": false})
+    };
+    list.push(feature);
+    design["next_id"] = serde_json::json!(id + 1);
+    true
 }
 
 /// Builds `design` in SolidCraft: its volume (mm³) when it makes one solid about the size the

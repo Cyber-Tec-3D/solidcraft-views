@@ -1,0 +1,19 @@
+{
+  "entry": "drawing",
+  "description": "A flat pattern folded as sheet metal whose corners are drawn sharp with \"ALL CORNERS R5\": all four corners of the blank are rounded, the flange's too (rounded while the sheet is unfolded, then folded back up). Before, only the two on the panel that stays put were.",
+  "file": "drawings/real/corner-note-bracket.dxf",
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 11778.63716995559
+      }
+    },
+    "reply": {
+      "loss_report": {
+        "summary": "Made the part from its one view as sheet metal 2 mm thick (from the note on the drawing), folded along 1 bend, cut 2 holes, filleted 4 corners and placed 3 dimensions."
+      }
+    },
+    "tolerance": 1e-06
+  }
+}

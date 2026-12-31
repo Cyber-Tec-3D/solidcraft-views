@@ -140,7 +140,9 @@ says) and folded along each noted bend line at its centre, with the radius its n
 the thickness), so the flat pattern SolidCraft shows is the drawing's blank. The dimensions
 placing the bend lines move them. A note for all the bends ("ALL BENDS UP 90° R1", "BENDS UP 90°
 UNLESS NOTED") is taken by each bend line with no note of its own; a bend line with no note at
-all is left flat, and the report says so.
+all is left flat, and the report says so. A note for all corners ("ALL CORNERS R5", "ALL CORNERS 5 X 45°")
+rounds or chamfers every corner of the blank, a flange's too: they are made while the sheet is
+unfolded, then it is folded back up.
 
 **One view of a turned part.** Shafts, pins and bushes are often drawn as their side view
 alone, with a centre line through it and their diameters ("Ø") measured across it. When the

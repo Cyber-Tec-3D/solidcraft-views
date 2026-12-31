@@ -1692,6 +1692,27 @@ def radius_sign_bracket():
     return doc
 
 
+def corner_note_bracket(note=True):
+    """A sheet metal bracket drawn as its flat pattern, 100 x 60 x 2 with two 8 mm holes and one
+    bend line 25 from an end noted "UP 90° R2", its corners drawn sharp with "ALL CORNERS R5".
+    All four corners of the blank are rounded, the flange's too (rounded while the sheet is
+    unfolded, then folded back up): its volume is the sharp part's less four corners'
+    (1 - pi/4) 5^2 x 2."""
+    doc, msp = setup(layers=[("OBJECT", "CONTINUOUS", 7), ("CENTRE", "CENTER", 1)])
+    box_lines(msp, 0, 0, 100, 60, "OBJECT")
+    for x in (50, 75):
+        msp.add_circle((x, 30), 4, dxfattribs={"layer": "OBJECT"})
+    line(msp, (25, 0), (25, 60), layer="CENTRE")
+    msp.add_text("UP 90%%d R2", dxfattribs={"height": 2.5, "insert": (26, 62)})
+    dim(msp, (0, -12), (0, 0), (100, 0))
+    dim(msp, (0, -6), (0, 0), (25, 0))
+    dim(msp, (-12, 0), (0, 0), (0, 60), angle=90)
+    msp.add_text("THK 2", dxfattribs={"height": 3.5, "insert": (0, 80)})
+    if note:
+        msp.add_text("ALL CORNERS R5", dxfattribs={"height": 3.5, "insert": (0, 74)})
+    return doc
+
+
 def flat_channel():
     """A sheet metal channel drawn as its flat pattern: a 120 x 80 blank with four 5 mm holes,
     two bend lines as centre lines 20 in from each long side, no note on either, and in the
@@ -2037,6 +2058,7 @@ DRAWINGS = {
     "plain-layers-bush": plain_layers_bush,
     "flat-bracket": flat_bracket,
     "radius-sign-bracket": radius_sign_bracket,
+    "corner-note-bracket": corner_note_bracket,
     "flat-channel": flat_channel,
     "pcd-flange": pcd_flange,
     "pcd-tapped-flange": pcd_tapped_flange,
