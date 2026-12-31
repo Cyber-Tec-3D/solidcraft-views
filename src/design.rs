@@ -865,6 +865,49 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
                     features.push(fold);
                     next_id += 1;
                 }
+                // Countersinks (the base leaves the holes out, so nothing else cuts them): each a
+                // chamfer on its hole's top edge, made while the sheet is unfolded, where every
+                // hole is where the drawing has it, then folded back up.
+                let circle_of = |c: &Cut| {
+                    c.circle.or_else(|| {
+                        c.entities.iter().find_map(|&e| match drawing.entities[e].shape {
+                            Shape::Circle { centre, radius } => Some((centre, 2.0 * radius)),
+                            _ => None,
+                        })
+                    })
+                };
+                let t = layout.thickness.map(|(t, _)| t * scale);
+                let sinks: Vec<([f64; 3], f64, f64)> = cuts
+                    .iter()
+                    .filter_map(|c| match c.kind {
+                        Kind::Countersink { diameter, angle } => Some((c, diameter, angle)),
+                        _ => None,
+                    })
+                    .filter_map(|(c, diameter, angle)| {
+                        let (centre, _) = circle_of(c)?;
+                        // Its hole: the cut round the same centre, smaller.
+                        let hole = cuts.iter().filter(|h| matches!(h.kind, Kind::Hole { .. })).filter_map(circle_of).filter(|(hc, d)| (hc[0] - centre[0]).hypot(hc[1] - centre[1]) < 1e-3 * diameter.max(1.0) && *d < diameter).map(|(_, d)| d).next()?;
+                        let w = crate::features::world(view, centre);
+                        let r = hole / 2.0 * scale;
+                        let edge = [w[0] * scale + r, w[1] * scale, t?];
+                        Some((edge, (diameter - hole) / 2.0 * scale, angle))
+                    })
+                    .collect();
+                if !sinks.is_empty() {
+                    features.push(json!({"type": "sheet_unfold", "id": next_id, "name": "Unfold for the countersinks", "suppressed": false}));
+                    next_id += 1;
+                    for (n, (edge, width, angle)) in sinks.iter().enumerate() {
+                        let mut chamfer = json!({"distance": format!("{width}"), "edges": [edge], "id": next_id, "name": format!("Countersink {}", n + 1), "suppressed": false, "type": "chamfer"});
+                        // (Its cone's side, from the face: square to it less half the angle.)
+                        if (angle - 90.0).abs() > 1e-6 {
+                            chamfer["angle"] = json!(format!("{} deg", 90.0 - angle / 2.0));
+                        }
+                        features.push(chamfer);
+                        next_id += 1;
+                    }
+                    features.push(json!({"type": "sheet_unfold", "id": next_id, "name": "Fold back up", "refold": true, "suppressed": false}));
+                    next_id += 1;
+                }
                 continue;
             }
             write_extrude(&extrudes[e], sketch_id, &mut next_id, &mut next_param, &mut features, &mut linked);

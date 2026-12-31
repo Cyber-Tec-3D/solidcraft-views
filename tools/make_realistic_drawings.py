@@ -1713,6 +1713,27 @@ def corner_note_bracket(note=True):
     return doc
 
 
+def countersunk_bracket():
+    """A sheet metal bracket drawn as its flat pattern, 100 x 60 x 3 with two 6.6 mm holes for
+    countersunk screws and the note "2x Ø6.6 THRU ⌵Ø10 X 90°" on a leader to one, one bend line
+    25 from an end noted "UP 90° R3". Both holes are countersunk (made while the sheet is
+    unfolded, then folded back up): the volume is the plain part's less two cones from 10 down
+    to 6.6, 1.7 deep."""
+    doc, msp = setup(layers=[("OBJECT", "CONTINUOUS", 7), ("CENTRE", "CENTER", 1)])
+    box_lines(msp, 0, 0, 100, 60, "OBJECT")
+    for x in (50, 75):
+        msp.add_circle((x, 30), 3.3, dxfattribs={"layer": "OBJECT"})
+    line(msp, (25, 0), (25, 60), layer="CENTRE")
+    msp.add_text("UP 90%%d R3", dxfattribs={"height": 2.5, "insert": (26, 62)})
+    msp.add_mtext("2x %%c6.6 THRU \\U+2335%%c10 X 90%%d", dxfattribs={"char_height": 2.5, "insert": (80, 50)})
+    msp.add_leader([(77.3, 32.3), (78, 49), (80, 49)])
+    dim(msp, (0, -12), (0, 0), (100, 0))
+    dim(msp, (0, -6), (0, 0), (25, 0))
+    dim(msp, (-12, 0), (0, 0), (0, 60), angle=90)
+    msp.add_text("THK 3", dxfattribs={"height": 3.5, "insert": (0, 80)})
+    return doc
+
+
 def flat_channel():
     """A sheet metal channel drawn as its flat pattern: a 120 x 80 blank with four 5 mm holes,
     two bend lines as centre lines 20 in from each long side, no note on either, and in the
@@ -2059,6 +2080,7 @@ DRAWINGS = {
     "flat-bracket": flat_bracket,
     "radius-sign-bracket": radius_sign_bracket,
     "corner-note-bracket": corner_note_bracket,
+    "countersunk-bracket": countersunk_bracket,
     "flat-channel": flat_channel,
     "pcd-flange": pcd_flange,
     "pcd-tapped-flange": pcd_tapped_flange,
