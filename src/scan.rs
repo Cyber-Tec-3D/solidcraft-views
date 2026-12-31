@@ -3264,6 +3264,8 @@ fn radial_from_numbers(entities: &[Entity], words: &[(String, Point, f64, f64)],
     let mut out = Vec::new();
     let mut used = Vec::new();
     let mut circle_used = vec![false; circles.len()];
+    // (Each diameter given: its place in `out`, its circle and its tip.)
+    let mut given: Vec<(usize, usize, Point)> = Vec::new();
     for (k, (text, centre, text_angle, height)) in words.iter().enumerate() {
         if taken.contains(&k) || text.contains('°') {
             continue;
@@ -3437,7 +3439,44 @@ fn radial_from_numbers(entities: &[Entity], words: &[(String, Point, f64, f64)],
         };
         circle_used[c] = true;
         used.push(k);
+        given.push((out.len(), c, tip));
         out.push(Entity { shape, layer: pdf::DIMENSION_LAYER.into(), style: Style::Solid });
+    }
+    // Two diameters on circles round one centre (a boss and its bore, both leaders on one line
+    // through it, the bore's crossing the boss's edge): the larger number is the larger
+    // circle's. A leader traced in pieces where it crosses the outer circle can point the inner
+    // circle's number at the outer one.
+    for i in 0..given.len() {
+        for j in i + 1..given.len() {
+            let ((oi, ci, ti), (oj, cj, tj)) = (given[i], given[j]);
+            let (cc_i, r_i, _) = circles[ci];
+            let (cc_j, r_j, _) = circles[cj];
+            if dist(cc_i, cc_j) > 0.05 * r_i.min(r_j) || (r_i - r_j).abs() < 0.05 * r_i.max(r_j) {
+                continue;
+            }
+            let value = |o: usize| match &out[o].shape {
+                Shape::Dimension { kind: crate::dxf::DimensionKind::Diameter, text: Some(t), .. } => crate::design::dimension_value(None, Some(t)),
+                _ => None,
+            };
+            let (Some(vi), Some(vj)) = (value(oi), value(oj)) else { continue };
+            if (vi - vj) * (r_i - r_j) < 0.0 {
+                // Swap the circles: each number's tip moves to the other circle, along its own line.
+                let moved = |tip: Point, cc: Point, r: f64| {
+                    let d = dist(tip, cc).max(1e-9);
+                    [cc[0] + (tip[0] - cc[0]) / d * r, cc[1] + (tip[1] - cc[1]) / d * r]
+                };
+                for (o, tip, cc, r) in [(oi, ti, cc_j, r_j), (oj, tj, cc_i, r_i)] {
+                    let t = moved(tip, cc, r);
+                    if let Shape::Dimension { at, from, to, .. } = &mut out[o].shape {
+                        *at = Some(t);
+                        *from = Some(t);
+                        *to = Some([2.0 * cc[0] - t[0], 2.0 * cc[1] - t[1]]);
+                    }
+                }
+                given[i].1 = cj;
+                given[j].1 = ci;
+            }
+        }
     }
     (out, used)
 }
@@ -5809,6 +5848,36 @@ mod tests {
         assert_eq!(es.len(), 3, "the edges and the arc: {es:?}");
         let ends: Vec<Point> = es.iter().filter(|e| matches!(e.shape, Shape::Line { .. })).flat_map(|e| geom_ends(&e.shape)).collect();
         assert!(ends.iter().any(|&p| dist(p, [8.0, 0.0]) < 0.05) && ends.iter().any(|&p| dist(p, [0.0, 8.0]) < 0.05), "{ends:?}");
+    }
+
+    #[test]
+    fn a_boss_and_its_bore_take_their_diameters_by_size() {
+        // A boss 42 across round a bore 20 across, both noted on leaders along one line through
+        // their centre, as the link's drawing has them: "Ø20" up and right, "Ø42" down and left,
+        // the line traced in pieces, a gap where it crosses each circle. The piece from Ø20 ends on the
+        // boss, so by its leader alone it would be the boss's.
+        let line = |a: Point, b: Point| Entity { shape: Shape::Line { a, b }, layer: THIN.into(), style: Style::Solid };
+        let s = std::f64::consts::FRAC_1_SQRT_2;
+        let entities = vec![
+            Entity { shape: Shape::Circle { centre: [0.0, 0.0], radius: 21.0 }, layer: "0".into(), style: Style::Solid },
+            Entity { shape: Shape::Circle { centre: [0.0, 0.0], radius: 10.0 }, layer: "0".into(), style: Style::Solid },
+            // (One line through the centre, both leaders on it, traced in pieces at each crossing.)
+            line([21.5 * s, 21.5 * s], [45.0, 45.0]),
+            line([10.0 * s, 10.0 * s], [20.5 * s, 20.5 * s]),
+            line([-10.0 * s, -10.0 * s], [-20.5 * s, -20.5 * s]),
+            line([-21.5 * s, -21.5 * s], [-45.0, -45.0]),
+        ];
+        let words = vec![("Ø20".to_string(), [47.0, 49.0], 45.0, 5.0), ("Ø42".to_string(), [-47.0, -45.0], 45.0, 5.0)];
+        let (dims, used) = radial_from_numbers(&entities, &words, &[], 3.5 / pdf::MM_PER_PT);
+        assert_eq!(used, vec![0, 1]);
+        let spans: Vec<(String, f64)> = dims
+            .iter()
+            .map(|d| match &d.shape {
+                Shape::Dimension { text: Some(t), from: Some(f), to: Some(o), .. } => (t.clone(), dist(*f, *o)),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert!((spans[0].1 - 20.0).abs() < 1e-9 && (spans[1].1 - 42.0).abs() < 1e-9, "{spans:?}");
     }
 
     #[test]
