@@ -611,6 +611,22 @@ def bolt_circle_flange():
     return doc
 
 
+def neoprene_gasket():
+    """A gasket drawn in one view, an 80 ring with a 50 bore and four 6 mm bolt holes on a 66
+    circle, its thickness only in its note "CUT FROM 3MM NEOPRENE SHEET": made 3 thick. Volume:
+    pi (40^2 - 25^2 - 4 x 3^2) x 3."""
+    doc, msp = setup(layers=[("OBJECT", "CONTINUOUS", 7)])
+    c = (50, 50)
+    msp.add_circle(c, 40, dxfattribs={"layer": "OBJECT"})
+    msp.add_circle(c, 25, dxfattribs={"layer": "OBJECT"})
+    for a in (45, 135, 225, 315):
+        msp.add_circle((50 + 33 * math.cos(math.radians(a)), 50 + 33 * math.sin(math.radians(a))), 3, dxfattribs={"layer": "OBJECT"})
+    diameter(msp, c, 40, angle=10)
+    diameter(msp, c, 25, angle=200)
+    msp.add_text("CUT FROM 3MM NEOPRENE SHEET", dxfattribs={"height": 3.5, "insert": (0, 100)})
+    return doc
+
+
 def misread_thickness():
     """A plate 80 x 50, 10 thick, front and top views (third-angle), its thickness printed "14"
     (mistyped) beside 80 and 50 that agree, and a 10 mm hole. Printed without a scale note, its
@@ -2170,6 +2186,7 @@ DRAWINGS = {
     "inch-drill-block": inch_drill_block,
     "inch-thin-plate": inch_thin_plate,
     "bolt-circle-flange": bolt_circle_flange,
+    "neoprene-gasket": neoprene_gasket,
     "misread-thickness": misread_thickness,
 }
 

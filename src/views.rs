@@ -1296,9 +1296,10 @@ fn thickness_in(text: &str) -> Option<(f64, Option<f64>)> {
     // A material note: one length in millimetres with the sheet or plate's material, "10mm MS
     // PLATE", "3MM ALUMINIUM SHEET", "MATL: 304 SS 1.2MM", "5 mm acrylic". Not a hole's or a
     // size's note (a diameter, a depth, "100 X 50").
-    const MATERIALS: [&str; 29] = [
+    const MATERIALS: [&str; 44] = [
         "PLATE", "SHEET", "MATERIAL", "MATL", "MS", "MILD", "STEEL", "ALI", "ALU", "ALUM", "ALUMINIUM", "ALUMINUM", "SS", "STAINLESS", "GALV", "ZINTEC",
         "ACRYLIC", "PERSPEX", "PLY", "PLYWOOD", "MDF", "HDPE", "ACETAL", "DELRIN", "NYLON", "BRASS", "COPPER", "POLYCARBONATE", "PVC",
+        "RUBBER", "NEOPRENE", "CORK", "FELT", "FOAM", "GASKET", "LEATHER", "PTFE", "UHMW", "POLYPROPYLENE", "TUFNOL", "G10", "FR4", "CARBON", "TITANIUM",
     ];
     let holey = ["Ø", "%%C", "DIA", "HOLE", "THRU", "DEEP", "DEPTH", "TAP", "R"].iter().any(|k| t.split(|c: char| !c.is_alphanumeric() && c != '%' && c != 'Ø').any(|w| w == *k || (k.len() > 1 && w.starts_with(k))));
     // (A radius or a thread, "R5", "M6".)
@@ -1779,6 +1780,8 @@ mod tests {
         assert_eq!(t("MATL: 304 SS 1.2MM"), Some((1.2, Some(1.0))));
         assert_eq!(t("5 mm acrylic"), Some((5.0, Some(1.0))));
         assert_eq!(t("3mm S/S"), Some((3.0, Some(1.0))));
+        assert_eq!(t("USE 2MM OR 3/32\" ADHESIVE BACKED RUBBER."), Some((2.0, Some(1.0))));
+        assert_eq!(t("3MM NEOPRENE GASKET"), Some((3.0, Some(1.0))));
         // Not a hole's or a size's note, and not two lengths.
         assert_eq!(t("Ø10 MM HOLES IN STEEL"), None);
         assert_eq!(t("100 X 50 X 6 MM STEEL"), None);
