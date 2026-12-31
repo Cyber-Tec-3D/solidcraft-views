@@ -289,6 +289,26 @@ pub fn build(name: &str, drawing: &Drawing, layout: &Layout, scale: f64, solid: 
             // (Sheet metal's base leaves its holes out: nothing to cut. Its threads, marked while
             // it is unfolded, are where the drawing has them.)
             if sheet.is_some() {
+                // Holes drawn once round a pitch circle: each copy's circle on the sketch, which
+                // the base leaves out as it does the holes drawn.
+                if let (Some((count, origin)), Kind::Hole { diameter }) = (cut.pattern, &cut.kind) {
+                    let centre = cut.circle.map(|(c, _)| c).or_else(|| {
+                        cut.entities.iter().find_map(|&e| match drawing.entities[e].shape {
+                            Shape::Circle { centre, .. } => Some(centre),
+                            _ => None,
+                        })
+                    });
+                    if let Some(c) = centre {
+                        let (dx, dy) = (c[0] - origin[0], c[1] - origin[1]);
+                        for n in 1..count {
+                            let a = std::f64::consts::TAU * n as f64 / count as f64;
+                            let p = [origin[0] + dx * a.cos() - dy * a.sin(), origin[1] + dx * a.sin() + dy * a.cos()];
+                            let at = steps[k].placement.place(p);
+                            let r = diameter / 2.0 * steps[k].placement.scale;
+                            steps[k].sketch.circle(at, r, false);
+                        }
+                    }
+                }
                 continue;
             }
             // A circle no line draws (a counterbore only a note gives): drawn on the view's

@@ -1757,6 +1757,28 @@ def tapped_bracket():
     return doc
 
 
+def pcd_bracket():
+    """A sheet metal mounting plate drawn as its flat pattern, 120 x 100 x 2: a 40 bore, one 6
+    mm hole drawn on its pitch circle with "6x Ø6 THRU EQ SP ON 60 PCD", and a bend line 20 from
+    one end noted "UP 90° R2". All six holes are cut round the bore's centre (each copy's circle
+    on the sheet's sketch), then the flange folded: the volume is the part with one hole less five
+    more, pi 3^2 x 2 each."""
+    doc, msp = setup(layers=[("OBJECT", "CONTINUOUS", 7), ("CENTRE", "CENTER", 1)])
+    box_lines(msp, 0, 0, 120, 100, "OBJECT")
+    msp.add_circle((50, 50), 20, dxfattribs={"layer": "OBJECT"})
+    msp.add_circle((80, 50), 3, dxfattribs={"layer": "OBJECT"})
+    msp.add_circle((50, 50), 30, dxfattribs={"layer": "CENTRE"})
+    line(msp, (100, 0), (100, 100), layer="CENTRE")
+    msp.add_text("UP 90%%d R2", dxfattribs={"height": 2.5, "insert": (101, 102)})
+    msp.add_mtext("6x %%c6 THRU EQ SP ON 60 PCD", dxfattribs={"char_height": 2.5, "insert": (86, 74)})
+    msp.add_leader([(82.0, 52.0), (85, 73), (86, 73)])
+    dim(msp, (0, -12), (0, 0), (120, 0))
+    dim(msp, (0, -6), (0, 0), (100, 0))
+    dim(msp, (-12, 0), (0, 0), (0, 100), angle=90)
+    msp.add_text("THK 2", dxfattribs={"height": 3.5, "insert": (0, 115)})
+    return doc
+
+
 def flat_channel():
     """A sheet metal channel drawn as its flat pattern: a 120 x 80 blank with four 5 mm holes,
     two bend lines as centre lines 20 in from each long side, no note on either, and in the
@@ -2122,6 +2144,7 @@ DRAWINGS = {
     "corner-note-bracket": corner_note_bracket,
     "countersunk-bracket": countersunk_bracket,
     "tapped-bracket": tapped_bracket,
+    "pcd-bracket": pcd_bracket,
     "flat-channel": flat_channel,
     "pcd-flange": pcd_flange,
     "pcd-tapped-flange": pcd_tapped_flange,
